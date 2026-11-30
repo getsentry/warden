@@ -394,7 +394,11 @@ async function analyzeHunk(
     return primary;
   }
   if (!primary) return { ...fallback, model: fallbackModel };
-  const kept = outputLimited && fallback.failed ? primary : { ...fallback, model: fallbackModel };
+  // Keep the output-limited primary only when the retry hit an uncounted outage;
+  // other fallback failures, such as a budget cap, must surface.
+  const kept = outputLimited && fallback.failureCode === 'provider_unavailable'
+    ? primary
+    : { ...fallback, model: fallbackModel };
   return {
     ...kept,
     usage: aggregateUsage([primary.usage, fallback.usage]),

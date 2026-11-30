@@ -1079,6 +1079,35 @@ describe('analyzeFile fallback model', () => {
     expect(result.usage.inputTokens).toBe(makeUsage().inputTokens * 4);
   });
 
+  it('surfaces a budget cap hit by the output-limit retry', async () => {
+    const runSkill = vi.fn(async (request: SkillRunRequest) => ({
+      result: request.options.model === PRIMARY
+        ? { status: 'output_limit', text: '', errors: ['max tokens'], usage: makeUsage() }
+        : { status: 'provider_error', text: '', errors: ['403: {"message":"Budget limit exceeded (daily limit)."}'], usage: makeUsage() },
+    }));
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const controller = new AbortController();
+    const circuitBreaker = new ProviderFailureCircuitBreaker({ abortController: controller });
+
+    const result = await analyzeFile(skill, makePreparedFile(1), '/tmp/repo', {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      abortController: controller,
+      circuitBreaker,
+      concurrency: 1,
+      retry: noRetry,
+    });
+
+    expect(circuitBreaker.reason?.code).toBe('budget_exceeded');
+    expect(result.hunkFailures[0]?.code).toBe('budget_exceeded');
+  });
+
   it('tracks primary failures per model', async () => {
     const OTHER = 'anthropic/claude-sonnet-4-6';
     const calledModels = mockModels({ [FALLBACK]: true, [OTHER]: true });
