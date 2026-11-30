@@ -1191,6 +1191,26 @@ describe('resolveLayeredSkillConfigs', () => {
     });
   });
 
+  it('passes the agent fallback model through layered configs', () => {
+    const baseConfig: WardenConfig = {
+      version: 1,
+      defaults: { agent: { model: 'openrouter/x-ai/grok-4.5', fallbackModel: 'openrouter/openai/gpt-5.6-luna' } },
+      skills: [{ name: 'org-skill' }],
+    };
+    const resolve = (repoDefaults: WardenConfig['defaults']) => {
+      const repoConfig: WardenConfig = { version: 1, defaults: repoDefaults, skills: [{ name: 'repo-skill' }] };
+      return resolveLayeredSkillConfigs({
+        config: mergeWardenConfigs(baseConfig, repoConfig),
+        baseConfig,
+        repoConfig,
+      })[1];
+    };
+
+    expect(resolve({ agent: { effort: 'low' } })?.fallbackModel).toBe('openrouter/openai/gpt-5.6-luna');
+    expect(resolve({ agent: { fallbackModel: 'anthropic/claude-sonnet-4-6' } })?.fallbackModel)
+      .toBe('anthropic/claude-sonnet-4-6');
+  });
+
   it('lets a repo-layer skill override inherited base verification defaults', () => {
     const baseConfig: WardenConfig = {
       version: 1,

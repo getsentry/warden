@@ -189,11 +189,13 @@ function effectiveAgentDefaults(defaults?: Defaults): AgentRuntimeConfig | undef
   const model = emptyToUndefined(defaults?.agent?.model) ?? emptyToUndefined(defaults?.model);
   const maxTurns = defaults?.agent?.maxTurns ?? defaults?.maxTurns;
   const effort = defaults?.agent?.effort;
+  const fallbackModel = emptyToUndefined(defaults?.agent?.fallbackModel);
   const effective: AgentRuntimeConfig = {};
 
   if (model !== undefined) effective.model = model;
   if (maxTurns !== undefined) effective.maxTurns = maxTurns;
   if (effort !== undefined) effective.effort = effort;
+  if (fallbackModel !== undefined) effective.fallbackModel = fallbackModel;
 
   return Object.keys(effective).length > 0 ? effective : undefined;
 }
