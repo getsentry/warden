@@ -1219,7 +1219,7 @@ function withStreamIdleTimeout(stream, idleMs) {
             if (finished)
                 return;
             finished = true;
-            const base = partial ?? { role: 'assistant', content: [] };
+            const base = partial ?? emptyAssistantMessage(model);
             outer.push({ type: 'error', reason: 'error', error: { ...base, stopReason: 'error', errorMessage } });
             outer.end();
         };
@@ -1255,6 +1255,26 @@ function withStreamIdleTimeout(stream, idleMs) {
             }
         })();
         return outer;
+    };
+}
+/** Match the message Pi builds before a stream starts, so usage and model accounting still work. */
+function emptyAssistantMessage(model) {
+    return {
+        role: 'assistant',
+        content: [],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: 'error',
+        timestamp: Date.now(),
     };
 }
 
