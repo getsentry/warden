@@ -1289,7 +1289,8 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
  *
  * A skill check that completes cleanly records a fingerprint of the skill and
  * its effective config in the check run `external_id`. On a later push, Warden
- * finds the newest earlier PR commit with a matching check, rebuilds that
+ * finds the newest earlier PR commit with a matching check (including the
+ * previous head, which a force-push drops from the PR commits), rebuilds that
  * commit's PR diff, and skips current hunks whose content was already
  * reviewed there. Hunks match on file path plus hunk body, not line numbers,
  * so rebases and merges from the base branch do not trigger re-review of
@@ -1533,6 +1534,10 @@ function createIncrementalBaselineSource(octokit, options) {
                 .filter((sha) => sha !== options.headSha)
                 .reverse()
                 .slice(0, MAX_BASELINE_COMMITS);
+            const { beforeSha } = options;
+            if (beforeSha && beforeSha !== options.headSha && !candidates.includes(beforeSha)) {
+                candidates.unshift(beforeSha);
+            }
             for (const [rank, sha] of candidates.entries()) {
                 const { data } = await octokit.checks.listForRef({
                     owner: options.owner,
@@ -3871,6 +3876,7 @@ function checkHistoryFor(octokit, context, matchedTriggers) {
         pullNumber: context.pullRequest.number,
         headSha: context.pullRequest.headSha,
         baseSha: context.pullRequest.baseSha,
+        beforeSha: context.pullRequest.beforeSha,
         warn: _cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6,
     });
 }
@@ -11333,8 +11339,9 @@ async function buildEventContext(eventName, eventPayload, repoPath, octokit) {
         const pr = payload.pull_request;
         // Fetch files changed in the PR
         const files = await fetchPullRequestFiles(octokit, repository.owner, repository.name, pr.number);
-        const push = payload.action === 'synchronize' && payload.before
-            ? await fetchPushChanges(octokit, repository.owner, repository.name, payload.before, pr.head.sha)
+        const beforeSha = payload.action === 'synchronize' ? payload.before : undefined;
+        const push = beforeSha
+            ? await fetchPushChanges(octokit, repository.owner, repository.name, beforeSha, pr.head.sha)
             : undefined;
         pullRequest = {
             number: pr.number,
@@ -11347,6 +11354,7 @@ async function buildEventContext(eventName, eventPayload, repoPath, octokit) {
             headBranch: pr.head.ref,
             headSha: pr.head.sha,
             baseSha: pr.base.sha,
+            ...(beforeSha ? { beforeSha } : {}),
             files,
             ...(push ? { push } : {}),
         };
