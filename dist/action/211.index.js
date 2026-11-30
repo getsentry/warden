@@ -9881,6 +9881,7 @@ function effectiveAgentDefaults(defaults) {
     const model = emptyToUndefined(defaults?.agent?.model) ?? emptyToUndefined(defaults?.model);
     const maxTurns = defaults?.agent?.maxTurns ?? defaults?.maxTurns;
     const effort = defaults?.agent?.effort;
+    const fallbackModel = emptyToUndefined(defaults?.agent?.fallbackModel);
     const effective = {};
     if (model !== undefined)
         effective.model = model;
@@ -9888,6 +9889,8 @@ function effectiveAgentDefaults(defaults) {
         effective.maxTurns = maxTurns;
     if (effort !== undefined)
         effective.effort = effort;
+    if (fallbackModel !== undefined)
+        effective.fallbackModel = fallbackModel;
     return Object.keys(effective).length > 0 ? effective : undefined;
 }
 function effectiveAuxiliaryDefaults(defaults) {
@@ -13769,7 +13772,11 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
     }
     if (!primary)
         return { ...fallback, model: fallbackModel };
-    const kept = outputLimited && fallback.failed ? primary : { ...fallback, model: fallbackModel };
+    // Keep the output-limited primary only when the retry hit an uncounted outage;
+    // other fallback failures, such as a budget cap, must surface.
+    const kept = outputLimited && fallback.failureCode === 'provider_unavailable'
+        ? primary
+        : { ...fallback, model: fallbackModel };
     return {
         ...kept,
         usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)([primary.usage, fallback.usage]),
