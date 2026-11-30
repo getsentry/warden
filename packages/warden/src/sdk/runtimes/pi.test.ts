@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
 import { z } from 'zod';
+import { createAssistantMessageEventStream, type AssistantMessage } from '@earendil-works/pi-ai';
 import {
   DefaultResourceLoader,
   ModelRuntime,
@@ -75,7 +76,8 @@ const piMocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('@earendil-works/pi-ai', () => ({
+vi.mock('@earendil-works/pi-ai', async (importOriginal) => ({
+  ...await importOriginal<Record<string, unknown>>(),
   Type: {
     Unsafe: vi.fn((schema: unknown) => schema),
   },
@@ -470,6 +472,37 @@ describe('piRuntime.runSkill', () => {
       responseId: 'resp-1',
       responseModel: 'gpt-test-2026',
     });
+  });
+
+  it('fails a model call whose stream stalls behind provider keepalives', async () => {
+    // Regression: OpenRouter keepalive comments held a grok call open for 19 minutes.
+    vi.useFakeTimers();
+    try {
+      const stalled = createAssistantMessageEventStream();
+      const partial = assistantMessage({
+        content: [{ type: 'text', text: "I'll verify the pins." }],
+      }) as unknown as AssistantMessage;
+      let requestSignal: AbortSignal | undefined;
+      piMocks.session.agent.streamFunction = piMocks.streamFunction;
+      piMocks.streamFunction.mockImplementation((_model, _context, options: { signal?: AbortSignal }) => {
+        requestSignal = options.signal;
+        stalled.push({ type: 'start', partial });
+        return stalled;
+      });
+      piMocks.session.prompt.mockImplementation(async () => {
+        const response = await piMocks.session.agent.streamFunction(piMocks.model, { messages: [] }, {});
+        emitSuccessfulRun(await response.result());
+      });
+
+      const run = piRuntime.runSkill(baseSkillRequest());
+      await vi.advanceTimersByTimeAsync(120_000);
+      const { result } = await run;
+
+      expect(result).toMatchObject({ status: 'provider_error', errors: ['Provider stream stalled for 120s'] });
+      expect(requestSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('passes effort as Pi thinking level', async () => {
