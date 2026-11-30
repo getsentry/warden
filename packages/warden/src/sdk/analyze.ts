@@ -101,7 +101,7 @@ function recordCircuitFailure(
 ): CircuitBreakerReason | undefined {
   if (!isCircuitBreakerCode(code)) return undefined;
   // The fallback model's outcome decides whether this hunk counts as a provider failure.
-  if (pass.fallbackPending && code === 'provider_unavailable') return undefined;
+  if (pass.uncounted && code === 'provider_unavailable') return undefined;
   options.circuitBreaker?.recordFailure(
     code,
     message,
@@ -331,8 +331,8 @@ function attachSourceSnippets(findings: Finding[], hunkCtx: HunkWithContext): Fi
 /** One pass over a hunk with a single model. */
 interface HunkModelPass {
   model: string | undefined;
-  /** A fallback model retries this hunk if this pass hits a provider failure. */
-  fallbackPending?: boolean;
+  /** Provider failures on this pass do not count toward the circuit breaker. */
+  uncounted?: boolean;
   /** This pass runs on the fallback model. */
   fallback?: boolean;
 }
@@ -360,11 +360,12 @@ async function analyzeHunk(
   }
 
   const skipPrimary = circuitBreaker?.primaryUnavailable(primaryModel) ?? false;
-  const primary = skipPrimary ? undefined : await run({ model: options.model, fallbackPending: true });
+  const primary = skipPrimary ? undefined : await run({ model: options.model, uncounted: true });
+  // A runaway answer is not an outage: retry it once as best effort, leaving
+  // the failure streak and the circuit breaker alone.
+  const outputLimited = primary?.runStatus === 'output_limit';
   if (primary) {
     const providerFailed = primary.failureCode === 'provider_unavailable';
-    // A runaway answer is not an outage: retry it, but leave the failure streak alone.
-    const outputLimited = primary.runStatus === 'output_limit';
     if (!(providerFailed || outputLimited) || circuitBreaker?.reason) {
       if (!primary.failed) circuitBreaker?.recordPrimarySuccess(primaryModel);
       return primary;
@@ -380,7 +381,7 @@ async function analyzeHunk(
   });
   let fallback: HunkAnalysisResult;
   try {
-    fallback = await run({ model: fallbackModel, fallback: true });
+    fallback = await run({ model: fallbackModel, fallback: true, uncounted: outputLimited });
   } catch (error) {
     if (!(error instanceof WardenAuthenticationError)) throw error;
     // A missing or bad fallback key must not make a run worse than no fallback.
@@ -393,9 +394,9 @@ async function analyzeHunk(
     return primary;
   }
   if (!primary) return { ...fallback, model: fallbackModel };
+  const kept = outputLimited && fallback.failed ? primary : { ...fallback, model: fallbackModel };
   return {
-    ...fallback,
-    model: fallbackModel,
+    ...kept,
     usage: aggregateUsage([primary.usage, fallback.usage]),
     attempts: (primary.attempts ?? 0) + (fallback.attempts ?? 0),
   };

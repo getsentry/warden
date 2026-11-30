@@ -1044,6 +1044,41 @@ describe('analyzeFile fallback model', () => {
     expect(result.hunkFailures.map((failure) => failure.code)).toEqual(['provider_unavailable', 'provider_unavailable']);
   });
 
+  it('keeps the primary result when the output-limit retry hits a provider failure', async () => {
+    const runSkill = vi.fn(async (request: SkillRunRequest) => ({
+      result: request.options.model === PRIMARY
+        ? { status: 'output_limit', text: '', errors: ['max tokens'], usage: makeUsage() }
+        : { status: 'provider_error', text: '', errors: ['upstream failure'], usage: makeUsage() },
+    }));
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const controller = new AbortController();
+    const circuitBreaker = new ProviderFailureCircuitBreaker({
+      maxConsecutiveProviderFailures: 2,
+      abortController: controller,
+    });
+
+    const result = await analyzeFile(skill, makePreparedFile(2), '/tmp/repo', {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      abortController: controller,
+      circuitBreaker,
+      concurrency: 1,
+      retry: noRetry,
+    });
+
+    expect(runSkill).toHaveBeenCalledTimes(4);
+    expect(controller.signal.aborted).toBe(false);
+    expect(circuitBreaker.reason).toBeUndefined();
+    expect(result.hunkFailures.map((failure) => failure.code)).toEqual(['sdk_error', 'sdk_error']);
+    expect(result.usage.inputTokens).toBe(makeUsage().inputTokens * 4);
+  });
+
   it('tracks primary failures per model', async () => {
     const OTHER = 'anthropic/claude-sonnet-4-6';
     const calledModels = mockModels({ [FALLBACK]: true, [OTHER]: true });

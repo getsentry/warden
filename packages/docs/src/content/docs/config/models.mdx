@@ -185,30 +185,32 @@ structured helper calls currently ignore this field.
 
 ## Fallback Model
 
-`defaults.agent.fallbackModel` keeps reviews running when the main model's
-provider is down, over capacity, erroring, or stalled:
+`defaults.agent.fallbackModel` keeps reviews running when the main model is
+over capacity, erroring, or stalled:
 
 ```toml title="warden.toml"
 [defaults.agent]
 model = "openrouter/x-ai/grok-4.5"
-fallbackModel = "openai/gpt-5.6-luna"
+fallbackModel = "openrouter/openai/gpt-5.6-luna"
 ```
 
 When a hunk fails with a provider error after the runtime's own retries, Warden
 reviews that hunk again with the fallback model. After five provider failures
-in a row on the main model, the rest of the run uses the fallback model
+in a row on a main model, the rest of the run uses the fallback model for it
 directly. If the fallback model also fails five hunks in a row, Warden stops
-the run. A hunk whose answer hits the output token limit also gets one retry on
-the fallback model, but it does not count as a provider failure.
+the run. A hunk whose answer hits the output token limit gets one best-effort
+retry on the fallback model that never counts toward stopping the run.
 
-Auth failures and invalid model selectors still stop the run immediately. So
-does a provider spend cap, such as OpenRouter's "Budget limit exceeded": Warden
-fails with `budget_exceeded` instead of spending past the cap on the fallback.
-Auxiliary and synthesis calls keep their own models.
+Auth failures and invalid model selectors on the main model still stop the run
+immediately. So does a provider spend cap, such as OpenRouter's "Budget limit
+exceeded": Warden fails with `budget_exceeded` instead of spending past the cap
+on the fallback. If the fallback model fails auth, Warden warns and finishes the
+run without it. Auxiliary and synthesis calls keep their own models.
 
-Pick a fallback on a different provider than the main model. A fallback that
-goes through the same gateway, such as OpenRouter, fails with it. Set the
-fallback provider's `WARDEN_{PROVIDER}_API_KEY` too.
+Pick a fallback from a different model vendor than the main model. Routing both
+through one gateway, such as OpenRouter, covers model outages but not a gateway
+outage. To cover that too, use a direct provider model and set its
+`WARDEN_{PROVIDER}_API_KEY`.
 
 ## Overrides
 
