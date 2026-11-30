@@ -33,7 +33,9 @@ function budgetExceededMessage(message: string): string {
  */
 export class ProviderFailureCircuitBreaker {
   private consecutiveProviderFailures = 0;
-  private consecutivePrimaryFailures = 0;
+  /** Consecutive provider failures per primary model that a fallback retried. */
+  private readonly primaryFailures = new Map<string, number>();
+  private fallbackDisabled = false;
   private openReason?: CircuitBreakerReason;
   /** Avoid retaining sensitive runner options or adding them to the serializable reason. */
   private providerContextScope?: WeakRef<object>;
@@ -50,24 +52,34 @@ export class ProviderFailureCircuitBreaker {
     return this.openReason;
   }
 
+  /** False once the fallback model failed auth; the run then keeps using primaries. */
+  get fallbackAvailable(): boolean {
+    return !this.fallbackDisabled;
+  }
+
+  /** Stop using the fallback model for the rest of the run. */
+  disableFallback(): void {
+    this.fallbackDisabled = true;
+  }
+
   /**
-   * True once the primary model has failed enough times in a row that the run
-   * should go straight to the fallback model. It stays true for the rest of the
-   * run, so a flapping provider does not bounce work between models.
+   * True once `model` has failed enough times in a row that the run should go
+   * straight to the fallback model. It stays true for the rest of the run, so a
+   * flapping provider does not bounce work between models.
    */
-  get primaryUnavailable(): boolean {
-    return this.consecutivePrimaryFailures >= this.maxConsecutiveProviderFailures;
+  primaryUnavailable(model: string): boolean {
+    return (this.primaryFailures.get(model) ?? 0) >= this.maxConsecutiveProviderFailures;
   }
 
   /** Record a primary-model provider failure that a fallback model retries. */
-  recordPrimaryFailure(): void {
-    this.consecutivePrimaryFailures++;
+  recordPrimaryFailure(model: string): void {
+    this.primaryFailures.set(model, (this.primaryFailures.get(model) ?? 0) + 1);
   }
 
   /** Reset the primary-model failure streak, unless the run already gave up on it. */
-  recordPrimarySuccess(): void {
-    if (this.primaryUnavailable) return;
-    this.consecutivePrimaryFailures = 0;
+  recordPrimarySuccess(model: string): void {
+    if (this.primaryUnavailable(model)) return;
+    this.primaryFailures.delete(model);
   }
 
   recordSuccess(): void {

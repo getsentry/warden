@@ -111,6 +111,12 @@ function recordCircuitFailure(
   return options.circuitBreaker?.reason;
 }
 
+/** Auth failures on the fallback pass disable the fallback instead of stopping the run. */
+function recordAuthFailure(options: SkillRunnerOptions, pass: HunkModelPass, message: string): void {
+  if (pass.fallback) return;
+  options.circuitBreaker?.recordFailure('auth_failed', message);
+}
+
 function providerErrorContext(
   options: SkillRunnerOptions,
   requestedModel: string | undefined,
@@ -327,6 +333,8 @@ interface HunkModelPass {
   model: string | undefined;
   /** A fallback model retries this hunk if this pass hits a provider failure. */
   fallbackPending?: boolean;
+  /** This pass runs on the fallback model. */
+  fallback?: boolean;
 }
 
 /**
@@ -346,32 +354,48 @@ async function analyzeHunk(
   const run = (pass: HunkModelPass) =>
     analyzeHunkWithModel(skill, hunkCtx, repoPath, options, pass, callbacks, prContext, parentSpan);
   const { fallbackModel, circuitBreaker } = options;
-  if (!fallbackModel || fallbackModel === options.model) {
+  const primaryModel = options.model ?? '';
+  if (!fallbackModel || fallbackModel === options.model || circuitBreaker?.fallbackAvailable === false) {
     return run({ model: options.model });
   }
-  if (circuitBreaker?.primaryUnavailable) {
-    return run({ model: fallbackModel });
+
+  const skipPrimary = circuitBreaker?.primaryUnavailable(primaryModel) ?? false;
+  const primary = skipPrimary ? undefined : await run({ model: options.model, fallbackPending: true });
+  if (primary) {
+    const providerFailed = primary.failureCode === 'provider_unavailable';
+    // A runaway answer is not an outage: retry it, but leave the failure streak alone.
+    const outputLimited = primary.runStatus === 'output_limit';
+    if (!(providerFailed || outputLimited) || circuitBreaker?.reason) {
+      if (!primary.failed) circuitBreaker?.recordPrimarySuccess(primaryModel);
+      return primary;
+    }
+    if (providerFailed) circuitBreaker?.recordPrimaryFailure(primaryModel);
   }
 
-  const primary = await run({ model: options.model, fallbackPending: true });
-  const providerFailed = primary.failureCode === 'provider_unavailable';
-  // A runaway answer is not an outage: retry it, but leave the failure streak alone.
-  const outputLimited = primary.runStatus === 'output_limit';
-  if (!(providerFailed || outputLimited) || circuitBreaker?.reason) {
-    if (!primary.failed) circuitBreaker?.recordPrimarySuccess();
-    return primary;
-  }
-
-  if (providerFailed) circuitBreaker?.recordPrimaryFailure();
   Sentry.addBreadcrumb({
     category: 'model.fallback',
-    message: 'Retrying hunk on fallback model',
-    data: { skill: skill.name, filename: hunkCtx.filename, model: options.model, fallbackModel, reason: primary.runStatus ?? primary.failureCode },
+    message: 'Analyzing hunk on fallback model',
+    data: { skill: skill.name, filename: hunkCtx.filename, model: options.model, fallbackModel, reason: primary?.runStatus ?? primary?.failureCode },
     level: 'warning',
   });
-  const fallback = await run({ model: fallbackModel });
+  let fallback: HunkAnalysisResult;
+  try {
+    fallback = await run({ model: fallbackModel, fallback: true });
+  } catch (error) {
+    if (!(error instanceof WardenAuthenticationError)) throw error;
+    // A missing or bad fallback key must not make a run worse than no fallback.
+    circuitBreaker?.disableFallback();
+    console.error(`Fallback model ${fallbackModel} failed authentication; continuing without it.`);
+    if (!primary) return run({ model: options.model });
+    if (primary.failureCode === 'provider_unavailable') {
+      circuitBreaker?.recordFailure('provider_unavailable', primary.failureMessage ?? 'Provider unavailable');
+    }
+    return primary;
+  }
+  if (!primary) return { ...fallback, model: fallbackModel };
   return {
     ...fallback,
+    model: fallbackModel,
     usage: aggregateUsage([primary.usage, fallback.usage]),
     attempts: (primary.attempts ?? 0) + (fallback.attempts ?? 0),
   };
@@ -713,7 +737,7 @@ async function analyzeHunkWithModel(
           // Re-throw authentication errors (they shouldn't be retried)
           if (error instanceof WardenAuthenticationError) {
             const message = sanitizeErrorMessage(error.message);
-            options.circuitBreaker?.recordFailure('auth_failed', message);
+            recordAuthFailure(options, pass, message);
             throw error;
           }
 
@@ -721,7 +745,7 @@ async function analyzeHunkWithModel(
           // can't communicate — surface as an auth error with actionable guidance
           if (isSubprocessError(error)) {
             const errorMessage = error instanceof Error ? error.message : String(error);
-            options.circuitBreaker?.recordFailure('auth_failed', sanitizeErrorMessage(errorMessage));
+            recordAuthFailure(options, pass, sanitizeErrorMessage(errorMessage));
             throw new WardenAuthenticationError(
               `Claude Code subprocess failed (${errorMessage}).\n` +
               `This usually means the claude CLI cannot run in this environment.`,
@@ -732,7 +756,7 @@ async function analyzeHunkWithModel(
           // Authentication errors should surface immediately with helpful guidance
           if (isAuthenticationError(error)) {
             const errorMessage = error instanceof Error ? error.message : String(error);
-            options.circuitBreaker?.recordFailure('auth_failed', sanitizeErrorMessage(errorMessage));
+            recordAuthFailure(options, pass, sanitizeErrorMessage(errorMessage));
             throw new WardenAuthenticationError(undefined, { runtime: options.runtime ?? 'pi', cause: error });
           }
 
@@ -967,7 +991,7 @@ export async function analyzeFile(
           callbacks?.onHunkComplete?.(hunkIndex + 1, result.findings, result.usage);
           const chunkResult: ChunkAnalysisResult = {
             filename: file.filename,
-            model: options.model,
+            model: result.model ?? options.model,
             index: hunkIndex + 1,
             total: file.hunks.length,
             lineRange,

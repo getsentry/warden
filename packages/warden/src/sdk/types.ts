@@ -46,6 +46,8 @@ export interface HunkAnalysisResult {
   attempts?: number;
   /** Runtime status when the runtime returned a non-success result. */
   runStatus?: SkillRunStatus;
+  /** Model that produced this result, when it differs from the configured one. */
+  model?: string;
   /** Usage from auxiliary LLM calls (e.g., extraction repair) */
   auxiliaryUsage?: AuxiliaryUsageEntry[];
   /** Optional runtime trace captured for this hunk. */
