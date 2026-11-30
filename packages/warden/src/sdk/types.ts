@@ -1,7 +1,7 @@
 import type { Finding, UsageStats, SkippedFile, RetryConfig, ErrorCode, HunkFailure, HunkTrace } from '../types/index.js';
 import type { HunkWithContext } from '../diff/index.js';
 import type { ChunkingConfig, Effort, IgnoreConfig, ScanConfig } from '../config/schema.js';
-import type { RuntimeName } from './runtimes/index.js';
+import type { RuntimeName, SkillRunStatus } from './runtimes/index.js';
 import type { ProviderFailureCircuitBreaker } from './circuit-breaker.js';
 
 /** A single auxiliary usage entry, keyed by agent name (e.g. 'extraction', 'dedup'). */
@@ -44,6 +44,8 @@ export interface HunkAnalysisResult {
   failureMessage?: string;
   /** Retry attempts made before giving up (analysis failures only). */
   attempts?: number;
+  /** Runtime status when the runtime returned a non-success result. */
+  runStatus?: SkillRunStatus;
   /** Usage from auxiliary LLM calls (e.g., extraction repair) */
   auxiliaryUsage?: AuxiliaryUsageEntry[];
   /** Optional runtime trace captured for this hunk. */

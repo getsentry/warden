@@ -198,7 +198,8 @@ When a hunk fails with a provider error after the runtime's own retries, Warden
 reviews that hunk again with the fallback model. After five provider failures
 in a row on the main model, the rest of the run uses the fallback model
 directly. If the fallback model also fails five hunks in a row, Warden stops
-the run.
+the run. A hunk whose answer hits the output token limit also gets one retry on
+the fallback model, but it does not count as a provider failure.
 
 Auth failures and invalid model selectors still stop the run immediately.
 Auxiliary and synthesis calls keep their own models.

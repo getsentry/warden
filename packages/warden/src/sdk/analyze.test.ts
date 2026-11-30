@@ -878,14 +878,14 @@ describe('analyzeFile fallback model', () => {
     vi.restoreAllMocks();
   });
 
-  /** Mock a runtime where each model either answers or reports a provider error. */
-  function mockModels(healthy: Record<string, boolean>) {
+  /** Mock a runtime where each model answers, or fails with `failure` (a provider error by default). */
+  function mockModels(healthy: Record<string, boolean>, failure: 'provider_error' | 'output_limit' = 'provider_error') {
     const runSkill = vi.fn(async (request: SkillRunRequest) => {
       const model = request.options.model ?? '';
       return {
         result: healthy[model]
           ? { status: 'success', text: '{"findings":[]}', errors: [], usage: makeUsage(), responseModel: model }
-          : { status: 'provider_error', text: '', errors: ['403: Budget limit exceeded'], usage: makeUsage() },
+          : { status: failure, text: '', errors: ['upstream failure'], usage: makeUsage() },
       };
     });
     vi.mocked(getRuntime).mockReturnValue({
@@ -957,6 +957,26 @@ describe('analyzeFile fallback model', () => {
     expect(circuitBreaker.reason?.code).toBe('provider_unavailable');
     expect(controller.signal.aborted).toBe(true);
     expect(result.failedHunks).toBe(2);
+  });
+
+  it('retries an output-limited hunk on the fallback without counting a provider failure', async () => {
+    const calledModels = mockModels({ [FALLBACK]: true }, 'output_limit');
+    const circuitBreaker = new ProviderFailureCircuitBreaker({
+      maxConsecutiveProviderFailures: 1,
+      abortController: new AbortController(),
+    });
+
+    const result = await analyzeFile(skill, makePreparedFile(2), '/tmp/repo', {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      circuitBreaker,
+      concurrency: 1,
+      retry: noRetry,
+    });
+
+    expect(calledModels()).toEqual([PRIMARY, FALLBACK, PRIMARY, FALLBACK]);
+    expect(circuitBreaker.primaryUnavailable).toBe(false);
+    expect(result.failedHunks).toBe(0);
   });
 
   it('keeps the primary when it recovers before the failure limit', async () => {

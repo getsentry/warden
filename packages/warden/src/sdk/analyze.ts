@@ -328,7 +328,8 @@ interface HunkModelPass {
 
 /**
  * Analyze a single hunk, retrying it on the fallback model when the primary
- * model's provider fails. Once the primary fails repeatedly, the run skips it.
+ * model's provider fails or its answer hits the output limit. Once the primary
+ * provider fails repeatedly, the run skips it.
  */
 async function analyzeHunk(
   skill: SkillDefinition,
@@ -350,16 +351,19 @@ async function analyzeHunk(
   }
 
   const primary = await run({ model: options.model, fallbackPending: true });
-  if (primary.failureCode !== 'provider_unavailable' || circuitBreaker?.reason) {
+  const providerFailed = primary.failureCode === 'provider_unavailable';
+  // A runaway answer is not an outage: retry it, but leave the failure streak alone.
+  const outputLimited = primary.runStatus === 'output_limit';
+  if (!(providerFailed || outputLimited) || circuitBreaker?.reason) {
     if (!primary.failed) circuitBreaker?.recordPrimarySuccess();
     return primary;
   }
 
-  circuitBreaker?.recordPrimaryFailure();
+  if (providerFailed) circuitBreaker?.recordPrimaryFailure();
   Sentry.addBreadcrumb({
     category: 'model.fallback',
     message: 'Retrying hunk on fallback model',
-    data: { skill: skill.name, filename: hunkCtx.filename, model: options.model, fallbackModel },
+    data: { skill: skill.name, filename: hunkCtx.filename, model: options.model, fallbackModel, reason: primary.runStatus ?? primary.failureCode },
     level: 'warning',
   });
   const fallback = await run({ model: fallbackModel });
@@ -590,6 +594,7 @@ async function analyzeHunkWithModel(
               failureCode,
               failureMessage,
               attempts: attempt + 1,
+              runStatus: resultMessage.status,
               responseModel: resultMessage.responseModel,
               trace: buildHunkTrace({
                 enabled: options.captureTraces,
