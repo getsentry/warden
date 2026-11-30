@@ -10,6 +10,7 @@ interface TriggerErrorContext {
 function shouldFingerprintTriggerError(code: ErrorCode): boolean {
   return (
     code === 'provider_unavailable'
+    || code === 'budget_exceeded'
     || code === 'all_hunks_failed'
     || code === 'invalid_model_selector'
   );

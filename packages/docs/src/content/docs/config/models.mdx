@@ -186,7 +186,7 @@ structured helper calls currently ignore this field.
 ## Fallback Model
 
 `defaults.agent.fallbackModel` keeps reviews running when the main model's
-provider is down, rate limited, out of budget, or stalled:
+provider is down, over capacity, erroring, or stalled:
 
 ```toml title="warden.toml"
 [defaults.agent]
@@ -201,7 +201,9 @@ directly. If the fallback model also fails five hunks in a row, Warden stops
 the run. A hunk whose answer hits the output token limit also gets one retry on
 the fallback model, but it does not count as a provider failure.
 
-Auth failures and invalid model selectors still stop the run immediately.
+Auth failures and invalid model selectors still stop the run immediately. So
+does a provider spend cap, such as OpenRouter's "Budget limit exceeded": Warden
+fails with `budget_exceeded` instead of spending past the cap on the fallback.
 Auxiliary and synthesis calls keep their own models.
 
 Pick a fallback on a different provider than the main model. A fallback that

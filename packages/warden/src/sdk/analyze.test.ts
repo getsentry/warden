@@ -979,6 +979,39 @@ describe('analyzeFile fallback model', () => {
     expect(result.failedHunks).toBe(0);
   });
 
+  it('stops the run on a provider budget cap without trying the fallback', async () => {
+    const budgetError = '403: {"message":"Budget limit exceeded (daily limit). Contact your org admin. $5005.01 of $5000.00 used; resets 2026-11-25T00:00:00.000Z.","code":403}';
+    const runSkill = vi.fn(async () => ({
+      result: { status: 'provider_error', text: '', errors: [budgetError], usage: makeUsage() },
+    }));
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const controller = new AbortController();
+    const circuitBreaker = new ProviderFailureCircuitBreaker({ abortController: controller });
+
+    const result = await analyzeFile(skill, makePreparedFile(3), '/tmp/repo', {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      abortController: controller,
+      circuitBreaker,
+      concurrency: 1,
+      retry: noRetry,
+    });
+
+    expect(runSkill).toHaveBeenCalledTimes(1);
+    expect(controller.signal.aborted).toBe(true);
+    expect(circuitBreaker.primaryUnavailable).toBe(false);
+    expect(circuitBreaker.reason?.code).toBe('budget_exceeded');
+    expect(circuitBreaker.reason?.message).toContain('Provider budget cap reached');
+    expect(circuitBreaker.reason?.message).toContain('$5005.01 of $5000.00 used');
+    expect(result.hunkFailures[0]?.code).toBe('budget_exceeded');
+  });
+
   it('keeps the primary when it recovers before the failure limit', async () => {
     const healthy: Record<string, boolean> = { [FALLBACK]: true };
     const calledModels = mockModels(healthy);

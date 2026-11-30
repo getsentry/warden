@@ -4,7 +4,7 @@ import { isExtractionErrorCode } from '../types/index.js';
 import type { ErrorCode, Finding, RetryConfig } from '../types/index.js';
 import { getHunkLineRange, type HunkWithContext } from '../diff/index.js';
 import { Sentry, emitExtractionMetrics, emitRetryMetric, emitSkillMetrics, ensureLocalTracing } from '../sentry.js';
-import { SkillRunnerError, WardenAuthenticationError, isRetryableError, isAuthenticationError, isAuthenticationErrorMessage, isSubprocessError, classifyError, mapExtractionErrorCode, sanitizeErrorMessage, type ProviderErrorContext } from './errors.js';
+import { SkillRunnerError, WardenAuthenticationError, isBudgetLimitError, isRetryableError, isAuthenticationError, isAuthenticationErrorMessage, isSubprocessError, classifyError, mapExtractionErrorCode, sanitizeErrorMessage, type ProviderErrorContext } from './errors.js';
 import { genAiProviderName } from './otel.js';
 import type { CircuitBreakerReason } from './circuit-breaker.js';
 import { DEFAULT_RETRY_CONFIG, calculateRetryDelay, sleep } from './retry.js';
@@ -66,7 +66,10 @@ function isAbortRequested(error: unknown, abortController?: AbortController): bo
 }
 
 function isCircuitBreakerCode(code: ErrorCode | undefined): code is CircuitBreakerReason['code'] {
-  return code === 'auth_failed' || code === 'provider_unavailable' || code === 'invalid_model_selector';
+  return code === 'auth_failed'
+    || code === 'provider_unavailable'
+    || code === 'budget_exceeded'
+    || code === 'invalid_model_selector';
 }
 
 function hunkFailureFromCircuit(
@@ -555,7 +558,7 @@ async function analyzeHunkWithModel(
               resultMessage.status === 'turn_limit'
                 ? 'max_turns'
                 : resultMessage.status === 'provider_error'
-                  ? 'provider_unavailable'
+                  ? (isBudgetLimitError(errorSummary) ? 'budget_exceeded' : 'provider_unavailable')
                   : 'sdk_error';
             const failureMessage = `Runtime execution failed: ${errorSummary}`;
             const openReason = recordCircuitFailure(

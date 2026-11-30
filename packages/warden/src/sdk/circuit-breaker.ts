@@ -3,7 +3,7 @@ import { sanitizeErrorMessage, humanizeProviderError, type ProviderErrorContext 
 
 const DEFAULT_MAX_CONSECUTIVE_PROVIDER_FAILURES = 5;
 
-type CircuitBreakerCode = Extract<ErrorCode, 'auth_failed' | 'provider_unavailable' | 'invalid_model_selector'>;
+type CircuitBreakerCode = Extract<ErrorCode, 'auth_failed' | 'provider_unavailable' | 'budget_exceeded' | 'invalid_model_selector'>;
 
 export interface CircuitBreakerReason {
   code: CircuitBreakerCode;
@@ -20,6 +20,12 @@ function providerUnavailableMessage(count: number, lastMessage: string): string 
   const detail = humanizeProviderError(sanitizeErrorMessage(lastMessage)).trim();
   const suffix = detail ? ` ${detail}` : '';
   return `Provider unavailable after ${count} consecutive failures. Warden stopped early.${suffix}`;
+}
+
+function budgetExceededMessage(message: string): string {
+  const detail = humanizeProviderError(sanitizeErrorMessage(message)).trim();
+  const suffix = detail ? ` ${detail}` : '';
+  return `Provider budget cap reached. Warden stopped early instead of spending past it.${suffix}`;
 }
 
 /**
@@ -79,6 +85,11 @@ export class ProviderFailureCircuitBreaker {
 
     if (code === 'auth_failed' || code === 'invalid_model_selector') {
       this.open({ code, message });
+      return;
+    }
+
+    if (code === 'budget_exceeded') {
+      this.open({ code, message: budgetExceededMessage(message) });
       return;
     }
 

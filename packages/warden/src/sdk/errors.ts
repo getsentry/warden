@@ -158,6 +158,15 @@ function isProviderUnavailableError(error: unknown): boolean {
 }
 
 /**
+ * Check if a provider error is a spend cap, such as OpenRouter's org budget
+ * guardrail. A spend cap stops the run: it is never retried or sent to a
+ * fallback model, so the cap stays a cap.
+ */
+export function isBudgetLimitError(message: string): boolean {
+  return /Budget limit exceeded/i.test(message);
+}
+
+/**
  * Check if an error is an authentication failure.
  * These require user action (login or API key) and should not be retried.
  */
@@ -186,6 +195,9 @@ export function classifyError(error: unknown): { code: ErrorCode; message: strin
   }
   if (isSubprocessError(error)) {
     return { code: 'subprocess_failure', message };
+  }
+  if (isBudgetLimitError(message)) {
+    return { code: 'budget_exceeded', message: humanizeProviderError(message) };
   }
   if (isAuthenticationError(error)) {
     return { code: 'auth_failed', message };
