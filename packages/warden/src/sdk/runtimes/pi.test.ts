@@ -199,6 +199,18 @@ describe('piRuntime.runSkill', () => {
     );
   });
 
+  it('caps the output tokens of each skill model call', async () => {
+    piMocks.session.agent.streamFunction = piMocks.streamFunction;
+    piMocks.session.prompt.mockImplementation(async () => {
+      await piMocks.session.agent.streamFunction(piMocks.model, { messages: [] }, {});
+      emitSuccessfulRun();
+    });
+
+    await piRuntime.runSkill(baseSkillRequest());
+
+    expect(piMocks.streamFunction).toHaveBeenCalledWith(piMocks.model, { messages: [] }, { maxTokens: 64_000 });
+  });
+
   it('applies WARDEN_<PROVIDER>_BASE_URL to the resolved model', async () => {
     process.env['WARDEN_OPENAI_BASE_URL'] = 'https://gateway.internal/v1';
     try {
