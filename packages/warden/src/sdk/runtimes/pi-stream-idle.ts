@@ -36,39 +36,38 @@ export function withStreamIdleTimeout<M, C, O extends { signal?: AbortSignal }>(
     const inner = await stream(model, context, { ...options, signal: request.signal } as O);
     const outer = createAssistantMessageEventStream();
     let partial: AssistantMessage | undefined;
-    let stalled = false;
+    let finished = false;
     let timer: NodeJS.Timeout | undefined;
 
-    const onStall = (): void => {
-      stalled = true;
-      request.abort();
+    // End the call as a provider error that keeps whatever already streamed.
+    const fail = (errorMessage: string): void => {
+      if (finished) return;
+      finished = true;
       const base = partial ?? ({ role: 'assistant', content: [] } as unknown as AssistantMessage);
-      outer.push({
-        type: 'error',
-        reason: 'error',
-        error: {
-          ...base,
-          stopReason: 'error',
-          errorMessage: `Provider stream stalled: no data for ${Math.round(idleMs / 1000)}s`,
-        },
-      });
-      // Close even if the transport ignores the abort.
+      outer.push({ type: 'error', reason: 'error', error: { ...base, stopReason: 'error', errorMessage } });
       outer.end();
     };
     const resetTimer = (): void => {
       clearTimeout(timer);
-      timer = setTimeout(onStall, idleMs);
+      timer = setTimeout(() => {
+        fail(`Provider stream stalled: no data for ${Math.round(idleMs / 1000)}s`);
+        request.abort();
+      }, idleMs);
     };
 
     void (async () => {
       resetTimer();
       try {
         for await (const event of inner) {
-          if (stalled) break;
+          if (finished) break;
           if ('partial' in event) partial = event.partial;
+          if (event.type === 'done' || event.type === 'error') finished = true;
           resetTimer();
           outer.push(event);
         }
+        fail('Provider stream ended without a result');
+      } catch (error) {
+        fail(error instanceof Error ? error.message : String(error));
       } finally {
         clearTimeout(timer);
         callerSignal?.removeEventListener('abort', onCallerAbort);

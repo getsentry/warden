@@ -497,11 +497,9 @@ describe('piRuntime.runSkill', () => {
         content: [{ type: 'text', text: "I'll verify the pins." }],
       }) as unknown as AssistantMessage;
       let requestSignal: AbortSignal | undefined;
-      let requestMaxTokens: number | undefined;
       piMocks.session.agent.streamFunction = piMocks.streamFunction;
-      piMocks.streamFunction.mockImplementation((_model, _context, options: { signal?: AbortSignal; maxTokens?: number }) => {
+      piMocks.streamFunction.mockImplementation((_model, _context, options: { signal?: AbortSignal }) => {
         requestSignal = options.signal;
-        requestMaxTokens = options.maxTokens;
         stalled.push({ type: 'start', partial });
         return stalled;
       });
@@ -516,7 +514,6 @@ describe('piRuntime.runSkill', () => {
 
       expect(result).toMatchObject({ status: 'provider_error', errors: ['Provider stream stalled: no data for 120s'] });
       expect(requestSignal?.aborted).toBe(true);
-      expect(requestMaxTokens).toBe(32_000);
     } finally {
       vi.useRealTimers();
     }

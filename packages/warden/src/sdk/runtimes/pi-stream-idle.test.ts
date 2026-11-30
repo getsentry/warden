@@ -1,4 +1,8 @@
-import { createAssistantMessageEventStream, type AssistantMessage } from '@earendil-works/pi-ai';
+import {
+  createAssistantMessageEventStream,
+  type AssistantMessage,
+  type AssistantMessageEventStream,
+} from '@earendil-works/pi-ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withStreamIdleTimeout } from './pi-stream-idle.js';
 
@@ -23,6 +27,20 @@ describe('withStreamIdleTimeout', () => {
     inner.push({ type: 'done', reason: 'stop', message: partial });
 
     expect((await outer.result()).stopReason).toBe('stop');
+  });
+
+  it('ends the call as a provider error when the transport throws mid-stream', async () => {
+    const inner = {
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'start', partial };
+        throw new Error('socket hang up');
+      },
+    } as unknown as AssistantMessageEventStream;
+    const outer = await withStreamIdleTimeout(() => inner, 120_000)({}, {}, {});
+
+    const result = await outer.result();
+
+    expect(result).toMatchObject({ stopReason: 'error', errorMessage: 'socket hang up', content: partial.content });
   });
 
   it('forwards a caller abort to the request', async () => {
