@@ -488,7 +488,10 @@ describe('piRuntime.runSkill', () => {
     }));
   });
 
-  it('fails a model call whose stream stalls behind provider keepalives', async () => {
+  it.each([
+    ['after it starts streaming', true],
+    ['before any event', false],
+  ])('fails a model call whose stream stalls %s', async (_label, startsStreaming) => {
     // Regression: OpenRouter keepalive comments held a grok call open for 19 minutes.
     vi.useFakeTimers();
     try {
@@ -500,7 +503,7 @@ describe('piRuntime.runSkill', () => {
       piMocks.session.agent.streamFunction = piMocks.streamFunction;
       piMocks.streamFunction.mockImplementation((_model, _context, options: { signal?: AbortSignal }) => {
         requestSignal = options.signal;
-        stalled.push({ type: 'start', partial });
+        if (startsStreaming) stalled.push({ type: 'start', partial });
         return stalled;
       });
       piMocks.session.prompt.mockImplementation(async () => {

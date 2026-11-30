@@ -1,7 +1,9 @@
 import {
   createAssistantMessageEventStream,
+  type Api,
   type AssistantMessage,
   type AssistantMessageEventStream,
+  type Model,
 } from '@earendil-works/pi-ai';
 
 /** Longest gap between parsed stream events before a skill model call counts as stalled. */
@@ -22,7 +24,11 @@ type PiStreamFunction<M, C, O> = (
  * stream as a provider error. The message avoids Pi's retryable patterns, so
  * Warden's fallback handles recovery instead of Pi retrying the stalled model.
  */
-export function withStreamIdleTimeout<M, C, O extends { signal?: AbortSignal }>(
+export function withStreamIdleTimeout<
+  M extends Pick<Model<Api>, 'api' | 'provider' | 'id'>,
+  C,
+  O extends { signal?: AbortSignal },
+>(
   stream: PiStreamFunction<M, C, O>,
   idleMs: number,
 ): (model: M, context: C, options?: O) => Promise<AssistantMessageEventStream> {
@@ -43,7 +49,7 @@ export function withStreamIdleTimeout<M, C, O extends { signal?: AbortSignal }>(
     const fail = (errorMessage: string): void => {
       if (finished) return;
       finished = true;
-      const base = partial ?? ({ role: 'assistant', content: [] } as unknown as AssistantMessage);
+      const base = partial ?? emptyAssistantMessage(model);
       outer.push({ type: 'error', reason: 'error', error: { ...base, stopReason: 'error', errorMessage } });
       outer.end();
     };
@@ -76,5 +82,26 @@ export function withStreamIdleTimeout<M, C, O extends { signal?: AbortSignal }>(
     })();
 
     return outer;
+  };
+}
+
+/** Match the message Pi builds before a stream starts, so usage and model accounting still work. */
+function emptyAssistantMessage(model: Pick<Model<Api>, 'api' | 'provider' | 'id'>): AssistantMessage {
+  return {
+    role: 'assistant',
+    content: [],
+    api: model.api,
+    provider: model.provider,
+    model: model.id,
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: 'error',
+    timestamp: Date.now(),
   };
 }
