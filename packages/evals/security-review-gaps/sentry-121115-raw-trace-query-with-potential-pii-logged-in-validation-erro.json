@@ -1,0 +1,48 @@
+{
+  "given": "o11y(seer): fix query validation logs to be warning level",
+  "files": [
+    "fixtures/sentry-121115-raw-trace-query-with-potential-pii-logged-in-validation-erro/github/getsentry/sentry/src/sentry/seer/agent/tools.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121115-raw-trace-query-with-potential-pii-logged-in-validation-erro/github/getsentry/sentry/LICENSE.md",
+    "fixtures/sentry-121115-raw-trace-query-with-potential-pii-logged-in-validation-erro/github/getsentry/sentry/src/sentry/api/utils.py",
+    "fixtures/sentry-121115-raw-trace-query-with-potential-pii-logged-in-validation-erro/github/getsentry/sentry/src/sentry/search/eap/resolver.py"
+  ],
+  "should_find": [
+    {
+      "finding": "Raw trace query with potential PII logged in validation error: The `error` field in the log `extra` dict can contain the raw user query when the traces API returns a parse error, exposing potential personal identifiers to durable logs.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121115",
+    "repository": "getsentry/sentry",
+    "source_ref": "b1df381f3cf2d58178a40b64af2d4158113c5398",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121115-raw-trace-query-with-potential-pii-logged-in-validation-erro/github/getsentry/sentry/src/sentry/seer/agent/tools.py",
+        "sourcePath": "src/sentry/seer/agent/tools.py",
+        "ref": "b1df381f3cf2d58178a40b64af2d4158113c5398"
+      },
+      {
+        "fixturePath": "fixtures/sentry-121115-raw-trace-query-with-potential-pii-logged-in-validation-erro/github/getsentry/sentry/src/sentry/api/utils.py",
+        "sourcePath": "src/sentry/api/utils.py",
+        "ref": "b1df381f3cf2d58178a40b64af2d4158113c5398"
+      },
+      {
+        "fixturePath": "fixtures/sentry-121115-raw-trace-query-with-potential-pii-logged-in-validation-erro/github/getsentry/sentry/src/sentry/search/eap/resolver.py",
+        "sourcePath": "src/sentry/search/eap/resolver.py",
+        "ref": "b1df381f3cf2d58178a40b64af2d4158113c5398"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "MPE-S54",
+        "comment": "https://github.com/getsentry/sentry/pull/121115#discussion_r3708071687"
+      }
+    ]
+  }
+}

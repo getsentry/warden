@@ -1,0 +1,57 @@
+{
+  "given": "ref(envelope): Model envelope items as concrete variants",
+  "files": [
+    "fixtures/relay-6597-rejected-transactions-can-force-a-large-decompressed-json-sc/github/getsentry/relay/relay-server/src/envelope/item.rs",
+    "fixtures/relay-6597-rejected-transactions-can-force-a-large-decompressed-json-sc/github/getsentry/relay/relay-server/src/processing/spans/integrations/mod.rs"
+  ],
+  "supporting_files": [
+    "fixtures/relay-6597-rejected-transactions-can-force-a-large-decompressed-json-sc/github/getsentry/relay/LICENSE.md",
+    "fixtures/relay-6597-rejected-transactions-can-force-a-large-decompressed-json-sc/github/getsentry/relay/relay-config/src/config.rs"
+  ],
+  "should_find": [
+    {
+      "finding": "Rejected transactions can force a large decompressed JSON scan: A compressed envelope can expand to the configured envelope limit (200 MiB by default); if it contains a transaction without `span_count` that is rejected by a cached rate limit or zero quota, rejection accounting synchronously scans the payload before the event-size check.",
+      "required": true
+    },
+    {
+      "finding": "OTEL span integration expansion bypasses the configured operation limit: The OTLP trace path applies a payload-size limit but does not pass `max_expanded_span_operations` to the integration parser.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6597",
+    "repository": "getsentry/relay",
+    "source_ref": "d43831f45d6481f431ff47047e8b804819c934c4",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/relay-6597-rejected-transactions-can-force-a-large-decompressed-json-sc/github/getsentry/relay/relay-server/src/envelope/item.rs",
+        "sourcePath": "relay-server/src/envelope/item.rs",
+        "ref": "d43831f45d6481f431ff47047e8b804819c934c4"
+      },
+      {
+        "fixturePath": "fixtures/relay-6597-rejected-transactions-can-force-a-large-decompressed-json-sc/github/getsentry/relay/relay-server/src/processing/spans/integrations/mod.rs",
+        "sourcePath": "relay-server/src/processing/spans/integrations/mod.rs",
+        "ref": "d43831f45d6481f431ff47047e8b804819c934c4"
+      },
+      {
+        "fixturePath": "fixtures/relay-6597-rejected-transactions-can-force-a-large-decompressed-json-sc/github/getsentry/relay/relay-config/src/config.rs",
+        "sourcePath": "relay-config/src/config.rs",
+        "ref": "d43831f45d6481f431ff47047e8b804819c934c4"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "34N-W6L",
+        "comment": "https://github.com/getsentry/relay/pull/6597#discussion_r4550735861"
+      },
+      {
+        "skill": "wrdn-dos-review",
+        "id": "D2J-3BM",
+        "comment": "https://github.com/getsentry/relay/pull/6597#discussion_r4550735867"
+      }
+    ]
+  }
+}

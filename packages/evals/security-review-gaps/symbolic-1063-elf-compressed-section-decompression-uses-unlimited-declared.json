@@ -1,0 +1,42 @@
+{
+  "given": "fix(debuginfo): Remove recursive function parsing",
+  "files": [
+    "fixtures/symbolic-1063-elf-compressed-section-decompression-uses-unlimited-declared/github/getsentry/symbolic/symbolic-debuginfo/src/elf.rs"
+  ],
+  "supporting_files": [
+    "fixtures/symbolic-1063-elf-compressed-section-decompression-uses-unlimited-declared/github/getsentry/symbolic/LICENSE",
+    "fixtures/symbolic-1063-elf-compressed-section-decompression-uses-unlimited-declared/github/getsentry/symbolic/symbolic-debuginfo/src/object.rs"
+  ],
+  "should_find": [
+    {
+      "finding": "ELF compressed-section decompression uses unlimited declared output size by default: An attacker-controlled compressed ELF section declares its uncompressed size in the compression header.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/symbolic/pull/1063",
+    "repository": "getsentry/symbolic",
+    "source_ref": "7599615de1fc9fd4ae5f1d30f0ab8ba48191a852",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/symbolic-1063-elf-compressed-section-decompression-uses-unlimited-declared/github/getsentry/symbolic/symbolic-debuginfo/src/elf.rs",
+        "sourcePath": "symbolic-debuginfo/src/elf.rs",
+        "ref": "7599615de1fc9fd4ae5f1d30f0ab8ba48191a852"
+      },
+      {
+        "fixturePath": "fixtures/symbolic-1063-elf-compressed-section-decompression-uses-unlimited-declared/github/getsentry/symbolic/symbolic-debuginfo/src/object.rs",
+        "sourcePath": "symbolic-debuginfo/src/object.rs",
+        "ref": "7599615de1fc9fd4ae5f1d30f0ab8ba48191a852"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "LBH-FFQ",
+        "comment": "https://github.com/getsentry/symbolic/pull/1063#discussion_r3894133804"
+      }
+    ]
+  }
+}

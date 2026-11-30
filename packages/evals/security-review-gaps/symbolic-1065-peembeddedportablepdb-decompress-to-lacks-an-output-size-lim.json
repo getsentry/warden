@@ -1,0 +1,48 @@
+{
+  "given": "fix(debuginfo): Remove depth limits from function parsing",
+  "files": [
+    "fixtures/symbolic-1065-peembeddedportablepdb-decompress-to-lacks-an-output-size-lim/github/getsentry/symbolic/symbolic-debuginfo/src/pe.rs"
+  ],
+  "supporting_files": [
+    "fixtures/symbolic-1065-peembeddedportablepdb-decompress-to-lacks-an-output-size-lim/github/getsentry/symbolic/LICENSE",
+    "fixtures/symbolic-1065-peembeddedportablepdb-decompress-to-lacks-an-output-size-lim/github/getsentry/symbolic/symbolic-ppdb/src/format/mod.rs",
+    "fixtures/symbolic-1065-peembeddedportablepdb-decompress-to-lacks-an-output-size-lim/github/getsentry/symbolic/symbolic-wasm/src/debuginfo/mod.rs"
+  ],
+  "should_find": [
+    {
+      "finding": "PeEmbeddedPortablePDB::decompress_to lacks an output-size limit: Attacker-controlled PE debug-directory data reaches deflate inflation without enforcing the declared uncompressed size or any caller-side maximum.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/symbolic/pull/1065",
+    "repository": "getsentry/symbolic",
+    "source_ref": "76703447e4568cc4912c48038dcfd5e0792c22ea",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/symbolic-1065-peembeddedportablepdb-decompress-to-lacks-an-output-size-lim/github/getsentry/symbolic/symbolic-debuginfo/src/pe.rs",
+        "sourcePath": "symbolic-debuginfo/src/pe.rs",
+        "ref": "76703447e4568cc4912c48038dcfd5e0792c22ea"
+      },
+      {
+        "fixturePath": "fixtures/symbolic-1065-peembeddedportablepdb-decompress-to-lacks-an-output-size-lim/github/getsentry/symbolic/symbolic-ppdb/src/format/mod.rs",
+        "sourcePath": "symbolic-ppdb/src/format/mod.rs",
+        "ref": "76703447e4568cc4912c48038dcfd5e0792c22ea"
+      },
+      {
+        "fixturePath": "fixtures/symbolic-1065-peembeddedportablepdb-decompress-to-lacks-an-output-size-lim/github/getsentry/symbolic/symbolic-wasm/src/debuginfo/mod.rs",
+        "sourcePath": "symbolic-wasm/src/debuginfo/mod.rs",
+        "ref": "76703447e4568cc4912c48038dcfd5e0792c22ea"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "ARM-3EW",
+        "comment": "https://github.com/getsentry/symbolic/pull/1065#discussion_r3912768255"
+      }
+    ]
+  }
+}

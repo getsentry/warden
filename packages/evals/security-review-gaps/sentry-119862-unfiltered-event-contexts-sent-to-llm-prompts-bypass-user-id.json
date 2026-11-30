@@ -1,0 +1,66 @@
+{
+  "given": "chore(event formatter): add more to the event formatter",
+  "files": [
+    "fixtures/sentry-119862-unfiltered-event-contexts-sent-to-llm-prompts-bypass-user-id/github/getsentry/sentry/src/sentry/issues/formatting/sections.py",
+    "fixtures/sentry-119862-unfiltered-event-contexts-sent-to-llm-prompts-bypass-user-id/github/getsentry/sentry/src/sentry/issues/formatting/adapter.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-119862-unfiltered-event-contexts-sent-to-llm-prompts-bypass-user-id/github/getsentry/sentry/LICENSE.md",
+    "fixtures/sentry-119862-unfiltered-event-contexts-sent-to-llm-prompts-bypass-user-id/github/getsentry/sentry/src/sentry/notifications/utils/init__.py"
+  ],
+  "should_find": [
+    {
+      "finding": "Unfiltered event contexts sent to LLM prompts bypass user-identifier privacy boundary: `contexts_section` renders every key-value pair from `model.contexts` to the LLM-bound formatter without redacting device names, unique identifiers, or custom context values.",
+      "required": true
+    },
+    {
+      "finding": "Feedback PII leaks to LLM prompts through occurrence evidenceDisplay: _evidence() extracts unfiltered occurrence.evidenceDisplay values.",
+      "required": true
+    },
+    {
+      "finding": "`contexts_section` bypasses user identifier opt-in for LLM-bound event output: `contexts_section` is added to the default `EVENT_SECTIONS` and renders every key in `model.contexts` except the `\"type\"` key.",
+      "required": false
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/119862",
+    "repository": "getsentry/sentry",
+    "source_ref": "2306c6a7b361eb2f6d940d7b3c14d4285cbf20b8",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-119862-unfiltered-event-contexts-sent-to-llm-prompts-bypass-user-id/github/getsentry/sentry/src/sentry/issues/formatting/sections.py",
+        "sourcePath": "src/sentry/issues/formatting/sections.py",
+        "ref": "2306c6a7b361eb2f6d940d7b3c14d4285cbf20b8"
+      },
+      {
+        "fixturePath": "fixtures/sentry-119862-unfiltered-event-contexts-sent-to-llm-prompts-bypass-user-id/github/getsentry/sentry/src/sentry/issues/formatting/adapter.py",
+        "sourcePath": "src/sentry/issues/formatting/adapter.py",
+        "ref": "50aa68a3d3568c743427e1f9b5f78316e0d7563f"
+      },
+      {
+        "fixturePath": "fixtures/sentry-119862-unfiltered-event-contexts-sent-to-llm-prompts-bypass-user-id/github/getsentry/sentry/src/sentry/notifications/utils/init__.py",
+        "sourcePath": "src/sentry/notifications/utils/__init__.py",
+        "ref": "2306c6a7b361eb2f6d940d7b3c14d4285cbf20b8"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "XMP-FDW",
+        "comment": "https://github.com/getsentry/sentry/pull/119862#discussion_r3716259183"
+      },
+      {
+        "skill": "wrdn-pii",
+        "id": "VHX-YH9",
+        "comment": "https://github.com/getsentry/sentry/pull/119862#discussion_r3716559089"
+      },
+      {
+        "skill": "wrdn-pii",
+        "id": "AH6-5AF",
+        "comment": "https://github.com/getsentry/sentry/pull/119862#discussion_r3724675460"
+      }
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "given": "ref(oauth): Extract device request validation and sessions",
+  "files": [
+    "fixtures/sentry-127820-client-ip-logged-on-device-verification-rate-limit/github/getsentry/sentry/src/sentry/api/helpers/oauth_device.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-127820-client-ip-logged-on-device-verification-rate-limit/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Client IP logged on device verification rate limit: Remove or hash `client_ip` in the rate-limit warning; keep IP only in the rate-limit key, not durable logs.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/127820",
+    "repository": "getsentry/sentry",
+    "source_ref": "ed2389d26d21416367fe7b3183a3a62cad9cfe4b",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-127820-client-ip-logged-on-device-verification-rate-limit/github/getsentry/sentry/src/sentry/api/helpers/oauth_device.py",
+        "sourcePath": "src/sentry/api/helpers/oauth_device.py",
+        "ref": "ed2389d26d21416367fe7b3183a3a62cad9cfe4b"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "MJS-QS5",
+        "comment": "https://github.com/getsentry/sentry/pull/127820#discussion_r4297962796"
+      }
+    ]
+  }
+}

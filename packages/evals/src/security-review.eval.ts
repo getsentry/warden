@@ -10,12 +10,19 @@ import { formatEvalId, formatEvalTestName } from './names.js';
 import { resolveEvalProvider } from './provider.js';
 
 const provider = resolveEvalProvider();
-const evals = discoverEvalScenarios({
-  category: 'security-review',
+const suite = {
   skill: '../warden/src/builtin-skills/security-review/SKILL.md',
   runtime: 'pi',
   model: 'anthropic/claude-sonnet-4-6',
-});
+} as const;
+const evals = [
+  ...discoverEvalScenarios({ category: 'security-review', ...suite }),
+  // Opt-in: bugs only wrdn-* skills posted in production. Kept out of the CI
+  // score until security-review catches them.
+  ...(process.env['WARDEN_EVAL_GAPS'] === '1'
+    ? discoverEvalScenarios({ category: 'security-review-gaps', ...suite })
+    : []),
+];
 
 describeEval(
   'security-review',

@@ -1,0 +1,48 @@
+{
+  "given": "feat(browser reports): Read the release from the sentry_release query parameter",
+  "files": [
+    "fixtures/relay-6758-browser-report-release-is-cloned-into-every-log-before-size/github/getsentry/relay/relay-server/src/processing/logs/integrations/browser_reports.rs"
+  ],
+  "supporting_files": [
+    "fixtures/relay-6758-browser-report-release-is-cloned-into-every-log-before-size/github/getsentry/relay/LICENSE.md",
+    "fixtures/relay-6758-browser-report-release-is-cloned-into-every-log-before-size/github/getsentry/relay/relay-server/src/processing/logs/integrations/mod.rs",
+    "fixtures/relay-6758-browser-report-release-is-cloned-into-every-log-before-size/github/getsentry/relay/relay-server/src/processing/logs/mod.rs"
+  ],
+  "should_find": [
+    {
+      "finding": "Browser-report release is cloned into every log before size validation: An attacker supplies `sentry_release` separately from the capped JSON body, and `expand` makes an owned copy for every parsed report before serializing the full log container.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6758",
+    "repository": "getsentry/relay",
+    "source_ref": "e82e9b479e23f4a14f76f68df310bc1539cc8727",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/relay-6758-browser-report-release-is-cloned-into-every-log-before-size/github/getsentry/relay/relay-server/src/processing/logs/integrations/browser_reports.rs",
+        "sourcePath": "relay-server/src/processing/logs/integrations/browser_reports.rs",
+        "ref": "e82e9b479e23f4a14f76f68df310bc1539cc8727"
+      },
+      {
+        "fixturePath": "fixtures/relay-6758-browser-report-release-is-cloned-into-every-log-before-size/github/getsentry/relay/relay-server/src/processing/logs/integrations/mod.rs",
+        "sourcePath": "relay-server/src/processing/logs/integrations/mod.rs",
+        "ref": "e82e9b479e23f4a14f76f68df310bc1539cc8727"
+      },
+      {
+        "fixturePath": "fixtures/relay-6758-browser-report-release-is-cloned-into-every-log-before-size/github/getsentry/relay/relay-server/src/processing/logs/mod.rs",
+        "sourcePath": "relay-server/src/processing/logs/mod.rs",
+        "ref": "e82e9b479e23f4a14f76f68df310bc1539cc8727"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "3JW-BY5",
+        "comment": "https://github.com/getsentry/relay/pull/6758#discussion_r4693900746"
+      }
+    ]
+  }
+}

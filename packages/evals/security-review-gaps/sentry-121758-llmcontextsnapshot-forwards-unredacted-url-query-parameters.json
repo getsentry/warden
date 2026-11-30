@@ -1,0 +1,36 @@
+{
+  "given": "feat(seerExplorer): Report page location and timezone-aware send times",
+  "files": [
+    "fixtures/sentry-121758-llmcontextsnapshot-forwards-unredacted-url-query-parameters/github/getsentry/sentry/static/app/views/seerExplorer/contexts/llmContextTypes.ts"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121758-llmcontextsnapshot-forwards-unredacted-url-query-parameters/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "LLMContextSnapshot forwards unredacted URL query parameters to Seer LLM API: `readLocation()` in `llmContext.tsx` copies every key and value from `window.location.search` into `LLMContextLocation.query` with no filtering or redaction.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121758",
+    "repository": "getsentry/sentry",
+    "source_ref": "b70eca593c68958f165129079bc92e7219b5387e",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121758-llmcontextsnapshot-forwards-unredacted-url-query-parameters/github/getsentry/sentry/static/app/views/seerExplorer/contexts/llmContextTypes.ts",
+        "sourcePath": "static/app/views/seerExplorer/contexts/llmContextTypes.ts",
+        "ref": "b70eca593c68958f165129079bc92e7219b5387e"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "7JG-QF2",
+        "comment": "https://github.com/getsentry/sentry/pull/121758#discussion_r3760706944"
+      }
+    ]
+  }
+}

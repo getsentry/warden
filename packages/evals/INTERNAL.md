@@ -51,6 +51,10 @@ source finding is not actually a reachable bug under the target skill.
 - `packages/evals/*.yaml`: small full-pipeline suites using test skills.
 - `packages/evals/code-review/*.json`: one full-pipeline code-review scenario per file.
 - `packages/evals/security-review/*.json`: one full-pipeline security-review scenario per file.
+- `packages/evals/security-review-gaps/*.json`: real bugs that only a `wrdn-*` skill
+  posted in production (security-review and code-review did not), captured at the
+  commit Warden commented on. `security-review.eval.ts` adds them only with
+  `WARDEN_EVAL_GAPS=1`. Move a case into `security-review/` once it passes.
 - `packages/evals/verification/*.json`: one candidate finding sent directly to `verifyFindings`.
 - `packages/evals/fixtures/*`: checked-in fixture source code. Eval runs copy these files
   into temporary git repos under the OS temp directory, preserving paths under

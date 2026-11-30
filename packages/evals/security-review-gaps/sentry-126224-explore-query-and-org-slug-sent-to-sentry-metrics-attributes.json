@@ -1,0 +1,36 @@
+{
+  "given": "fix(explore): Load metrics graph high accuracy with better copy",
+  "files": [
+    "fixtures/sentry-126224-explore-query-and-org-slug-sent-to-sentry-metrics-attributes/github/getsentry/sentry/static/app/views/explore/metrics/hooks/useMetricTimeseries.tsx"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-126224-explore-query-and-org-slug-sent-to-sentry-metrics-attributes/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Explore query and org slug sent to Sentry metrics attributes: Drop free-form `search.formatString()` and customer `organization_slug` from Sentry metrics attributes; Explore queries often filter on emails, user IDs, or IPs and will persist unredacted in telemetry.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/126224",
+    "repository": "getsentry/sentry",
+    "source_ref": "179b6c359564bc973dce7630e475d377e01f1eb7",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-126224-explore-query-and-org-slug-sent-to-sentry-metrics-attributes/github/getsentry/sentry/static/app/views/explore/metrics/hooks/useMetricTimeseries.tsx",
+        "sourcePath": "static/app/views/explore/metrics/hooks/useMetricTimeseries.tsx",
+        "ref": "179b6c359564bc973dce7630e475d377e01f1eb7"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "3BM-YU2",
+        "comment": "https://github.com/getsentry/sentry/pull/126224#discussion_r4159911749"
+      }
+    ]
+  }
+}

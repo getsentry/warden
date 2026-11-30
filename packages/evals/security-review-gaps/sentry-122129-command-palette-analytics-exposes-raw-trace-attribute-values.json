@@ -1,0 +1,51 @@
+{
+  "given": "feat(cmdk): A Unified Querying Experience in the Command Palette",
+  "files": [
+    "fixtures/sentry-122129-command-palette-analytics-exposes-raw-trace-attribute-values/github/getsentry/sentry/static/app/components/commandPalette/ui/commandPalette.tsx",
+    "fixtures/sentry-122129-command-palette-analytics-exposes-raw-trace-attribute-values/github/getsentry/sentry/static/app/views/explore/spans/spansCommandPaletteActions.tsx"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-122129-command-palette-analytics-exposes-raw-trace-attribute-values/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Command palette analytics exposes raw trace attribute values: The new `FilterActions` in `spansCommandPaletteActions.tsx` creates leaf command-palette actions by fetching raw trace attribute values from `/trace-items/attributes/$key/values/` and assigning each result to `display.label` (e.g., actual `user.email` or `client.ip` values).",
+      "required": true
+    },
+    {
+      "finding": "Customer search query and org context exposed in analytics and URL routing: The `trackAnalytics` call passes the full `organization` object, and `generateExploreCompareRoute` embeds `draftQuery` (user-constructed search filters) into a URL.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/122129",
+    "repository": "getsentry/sentry",
+    "source_ref": "788cbe1c2b3020d9cbe94c6c93615ed275e5321c",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-122129-command-palette-analytics-exposes-raw-trace-attribute-values/github/getsentry/sentry/static/app/components/commandPalette/ui/commandPalette.tsx",
+        "sourcePath": "static/app/components/commandPalette/ui/commandPalette.tsx",
+        "ref": "788cbe1c2b3020d9cbe94c6c93615ed275e5321c"
+      },
+      {
+        "fixturePath": "fixtures/sentry-122129-command-palette-analytics-exposes-raw-trace-attribute-values/github/getsentry/sentry/static/app/views/explore/spans/spansCommandPaletteActions.tsx",
+        "sourcePath": "static/app/views/explore/spans/spansCommandPaletteActions.tsx",
+        "ref": "f9d6a8fbf0eb3238eabc4bf1e2bb538ceffa86a8"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "JK5-9GP",
+        "comment": "https://github.com/getsentry/sentry/pull/122129#discussion_r3795930822"
+      },
+      {
+        "skill": "wrdn-pii",
+        "id": "LP2-PF6",
+        "comment": "https://github.com/getsentry/sentry/pull/122129#discussion_r3813572310"
+      }
+    ]
+  }
+}

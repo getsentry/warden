@@ -1,0 +1,42 @@
+{
+  "given": "feat(admin): report ad hoc job executions to Slack",
+  "files": [
+    "fixtures/snuba-8249-manual-job-params-with-customer-identifiers-posted-to-slack/github/getsentry/snuba/snuba/admin/notifications/slack/utils.py"
+  ],
+  "supporting_files": [
+    "fixtures/snuba-8249-manual-job-params-with-customer-identifiers-posted-to-slack/github/getsentry/snuba/LICENSE.md",
+    "fixtures/snuba-8249-manual-job-params-with-customer-identifiers-posted-to-slack/github/getsentry/snuba/snuba/admin/views.py"
+  ],
+  "should_find": [
+    {
+      "finding": "Manual job params with customer identifiers posted to Slack: The Slack message embeds the full `params` JSON blob, which can contain customer `organization_ids`, `project_ids`, and other account-specific identifiers from manual job runs.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/snuba/pull/8249",
+    "repository": "getsentry/snuba",
+    "source_ref": "7dfaf655e825dcb43562f8b91233b56efa2ee2c2",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/snuba-8249-manual-job-params-with-customer-identifiers-posted-to-slack/github/getsentry/snuba/snuba/admin/notifications/slack/utils.py",
+        "sourcePath": "snuba/admin/notifications/slack/utils.py",
+        "ref": "7dfaf655e825dcb43562f8b91233b56efa2ee2c2"
+      },
+      {
+        "fixturePath": "fixtures/snuba-8249-manual-job-params-with-customer-identifiers-posted-to-slack/github/getsentry/snuba/snuba/admin/views.py",
+        "sourcePath": "snuba/admin/views.py",
+        "ref": "7dfaf655e825dcb43562f8b91233b56efa2ee2c2"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "4D7-UNG",
+        "comment": "https://github.com/getsentry/snuba/pull/8249#discussion_r3817339404"
+      }
+    ]
+  }
+}

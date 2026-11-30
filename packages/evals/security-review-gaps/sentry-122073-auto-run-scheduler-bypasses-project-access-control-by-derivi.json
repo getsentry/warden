@@ -1,0 +1,36 @@
+{
+  "given": "feat(investigations): add breached metric investigation APIs",
+  "files": [
+    "fixtures/sentry-122073-auto-run-scheduler-bypasses-project-access-control-by-derivi/github/getsentry/sentry/src/sentry/investigations/services/auto_run.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-122073-auto-run-scheduler-bypasses-project-access-control-by-derivi/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Auto-run scheduler bypasses project access control by deriving accessible_project_ids from mutable investigation projects: `schedule_eligible_auto_run_blocks` passes `accessible_project_ids=set(project_ids)` where `project_ids` come from the investigation's mutable project list, trivially satisfying the subset check in `create_block_execution` and bypassing intended project access validation.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/122073",
+    "repository": "getsentry/sentry",
+    "source_ref": "efd78c4813cfff7b91d1a967287c783990a040d5",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-122073-auto-run-scheduler-bypasses-project-access-control-by-derivi/github/getsentry/sentry/src/sentry/investigations/services/auto_run.py",
+        "sourcePath": "src/sentry/investigations/services/auto_run.py",
+        "ref": "efd78c4813cfff7b91d1a967287c783990a040d5"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-authz",
+        "id": "B2G-VES",
+        "comment": "https://github.com/getsentry/sentry/pull/122073#discussion_r3787334308"
+      }
+    ]
+  }
+}

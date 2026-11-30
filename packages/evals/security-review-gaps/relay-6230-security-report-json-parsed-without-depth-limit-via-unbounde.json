@@ -1,0 +1,48 @@
+{
+  "given": "ref(security): Stop accepting Expect-CT, HPKP, and Expect-Staple reports",
+  "files": [
+    "fixtures/relay-6230-security-report-json-parsed-without-depth-limit-via-unbounde/github/getsentry/relay/relay-server/src/processing/errors/errors/raw_security.rs"
+  ],
+  "supporting_files": [
+    "fixtures/relay-6230-security-report-json-parsed-without-depth-limit-via-unbounde/github/getsentry/relay/LICENSE.md",
+    "fixtures/relay-6230-security-report-json-parsed-without-depth-limit-via-unbounde/github/getsentry/relay/relay-event-schema/src/protocol/security_report.rs",
+    "fixtures/relay-6230-security-report-json-parsed-without-depth-limit-via-unbounde/github/getsentry/relay/relay-server/src/utils/rmp.rs"
+  ],
+  "should_find": [
+    {
+      "finding": "Security report JSON parsed without depth limit via unbounded serde_json deserialization: Attacker-controlled payload bytes reach `serde_json::from_slice` through an untagged enum (`CspVariant`) with no caller-side nesting or depth guard, allowing a deeply-nested JSON payload to overflow the stack during parsing.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6230",
+    "repository": "getsentry/relay",
+    "source_ref": "63b4b99918925e935c80a8fa8fc15a4af06d5885",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/relay-6230-security-report-json-parsed-without-depth-limit-via-unbounde/github/getsentry/relay/relay-server/src/processing/errors/errors/raw_security.rs",
+        "sourcePath": "relay-server/src/processing/errors/errors/raw_security.rs",
+        "ref": "63b4b99918925e935c80a8fa8fc15a4af06d5885"
+      },
+      {
+        "fixturePath": "fixtures/relay-6230-security-report-json-parsed-without-depth-limit-via-unbounde/github/getsentry/relay/relay-event-schema/src/protocol/security_report.rs",
+        "sourcePath": "relay-event-schema/src/protocol/security_report.rs",
+        "ref": "63b4b99918925e935c80a8fa8fc15a4af06d5885"
+      },
+      {
+        "fixturePath": "fixtures/relay-6230-security-report-json-parsed-without-depth-limit-via-unbounde/github/getsentry/relay/relay-server/src/utils/rmp.rs",
+        "sourcePath": "relay-server/src/utils/rmp.rs",
+        "ref": "63b4b99918925e935c80a8fa8fc15a4af06d5885"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "FJM-GJW",
+        "comment": "https://github.com/getsentry/relay/pull/6230#discussion_r3714493087"
+      }
+    ]
+  }
+}

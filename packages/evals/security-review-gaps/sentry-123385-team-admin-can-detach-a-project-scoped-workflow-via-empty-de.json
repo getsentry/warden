@@ -1,0 +1,42 @@
+{
+  "given": "fix(workflows): allow team admins to update alerts solely connected to their projects",
+  "files": [
+    "fixtures/sentry-123385-team-admin-can-detach-a-project-scoped-workflow-via-empty-de/github/getsentry/sentry/src/sentry/workflow_engine/endpoints/validators/utils.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-123385-team-admin-can-detach-a-project-scoped-workflow-via-empty-de/github/getsentry/sentry/LICENSE.md",
+    "fixtures/sentry-123385-team-admin-can-detach-a-project-scoped-workflow-via-empty-de/github/getsentry/sentry/src/sentry/workflow_engine/endpoints/urls.py"
+  ],
+  "should_find": [
+    {
+      "finding": "Team admin can detach a project-scoped workflow via empty detectorIds: The detail PUT authorizes the workflow using only its existing detector connections, then permits a team admin to submit detectorIds: [] and remove every connection, converting the workflow into an organization-level workflow despite the POST path rejecting detached workflows without an organization-level write scope.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/123385",
+    "repository": "getsentry/sentry",
+    "source_ref": "624822487b0e7f6ec76efce20d5e97fbeb613f61",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-123385-team-admin-can-detach-a-project-scoped-workflow-via-empty-de/github/getsentry/sentry/src/sentry/workflow_engine/endpoints/validators/utils.py",
+        "sourcePath": "src/sentry/workflow_engine/endpoints/validators/utils.py",
+        "ref": "624822487b0e7f6ec76efce20d5e97fbeb613f61"
+      },
+      {
+        "fixturePath": "fixtures/sentry-123385-team-admin-can-detach-a-project-scoped-workflow-via-empty-de/github/getsentry/sentry/src/sentry/workflow_engine/endpoints/urls.py",
+        "sourcePath": "src/sentry/workflow_engine/endpoints/urls.py",
+        "ref": "624822487b0e7f6ec76efce20d5e97fbeb613f61"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-authz",
+        "id": "6GZ-UEV",
+        "comment": "https://github.com/getsentry/sentry/pull/123385#discussion_r3909544496"
+      }
+    ]
+  }
+}

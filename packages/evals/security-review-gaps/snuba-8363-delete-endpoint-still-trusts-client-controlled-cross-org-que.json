@@ -1,0 +1,42 @@
+{
+  "given": "fix: Client-controlled cross_org_query flag bypasses allocation quotas",
+  "files": [
+    "fixtures/snuba-8363-delete-endpoint-still-trusts-client-controlled-cross-org-que/github/getsentry/snuba/snuba/request/validation.py"
+  ],
+  "supporting_files": [
+    "fixtures/snuba-8363-delete-endpoint-still-trusts-client-controlled-cross-org-que/github/getsentry/snuba/LICENSE.md",
+    "fixtures/snuba-8363-delete-endpoint-still-trusts-client-controlled-cross-org-que/github/getsentry/snuba/snuba/web/delete_query.py"
+  ],
+  "should_find": [
+    {
+      "finding": "DELETE endpoint still trusts client-controlled cross_org_query to bypass quotas: The `cross_org_query` strip added for SNQL requests is not mirrored on the `DELETE` endpoint, so an authenticated caller can still skip delete allocation quotas by sending the flag in `tenant_ids`.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/snuba/pull/8363",
+    "repository": "getsentry/snuba",
+    "source_ref": "3dec2be1e863eca08189e5fcbe039b2b27191af1",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/snuba-8363-delete-endpoint-still-trusts-client-controlled-cross-org-que/github/getsentry/snuba/snuba/request/validation.py",
+        "sourcePath": "snuba/request/validation.py",
+        "ref": "3dec2be1e863eca08189e5fcbe039b2b27191af1"
+      },
+      {
+        "fixturePath": "fixtures/snuba-8363-delete-endpoint-still-trusts-client-controlled-cross-org-que/github/getsentry/snuba/snuba/web/delete_query.py",
+        "sourcePath": "snuba/web/delete_query.py",
+        "ref": "3dec2be1e863eca08189e5fcbe039b2b27191af1"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-authz",
+        "id": "CXU-YGN",
+        "comment": "https://github.com/getsentry/snuba/pull/8363#discussion_r3818203857"
+      }
+    ]
+  }
+}

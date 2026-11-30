@@ -1,0 +1,120 @@
+{
+  "given": "fix(relay): Bounds all log expansions/deserializations",
+  "files": [
+    "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-server/src/processing/logs/integrations/otel.rs",
+    "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-server/src/processing/logs/integrations/vercel.rs",
+    "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-server/src/processing/logs/integrations/nel.rs"
+  ],
+  "supporting_files": [
+    "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/LICENSE.md",
+    "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-otel/src/lib.rs",
+    "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-config/src/config.rs",
+    "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-ourlogs/src/size.rs",
+    "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-server/src/endpoints/integrations/vercel.rs",
+    "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-event-normalization/src/normalize/nel.rs",
+    "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-event-schema/src/protocol/nel.rs"
+  ],
+  "should_find": [
+    {
+      "finding": "max_expanded_log_count bounds log count, not amplified attribute bytes: Each expanded log deep-clones shared OTEL resource/scope attributes, so a large shared attribute set times max_logs can materialize multi-GB heap before any per-log byte-size check runs.",
+      "required": true
+    },
+    {
+      "finding": "Vercel expand never enforces max_expanded_log_count: Unlike OTEL, Vercel process/expand only takes max_ops and never caps how many OurLogs are retained; a single drain payload can expand into far more than the configured 1000 logs before create_intermediates re-materializes them.",
+      "required": true
+    },
+    {
+      "finding": "max_expanded_logs_size enforced only after full OTEL parse materialization: The new byte-size cap runs only after `parse_logs_data` fully builds `LogsData` under the 3M-ops budget, so a compact protobuf/JSON payload of empty log records can force hundreds of MB of peak heap before any size check runs; prefer bounding retained bytes (or record count) during/before decode, or lower max_ops to a memory-safe ceiling.",
+      "required": false
+    },
+    {
+      "finding": "Vercel log expansion cap omits each log’s in-memory struct size: Vercel expansion totals canonical data bytes with `calculate_size`, while NEL and OTEL use the memory estimate that also includes each `OurLog` struct.",
+      "required": false
+    },
+    {
+      "finding": "NEL deserialization retains a large report Vec outside the expanded-log byte cap: A compact NEL payload containing empty report objects can deserialize into a large `Vec<NetworkReportRaw>` before the log-size limit is checked.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6652",
+    "repository": "getsentry/relay",
+    "source_ref": "9428627647461dc33aae94f3dda6c694d4519207",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-server/src/processing/logs/integrations/otel.rs",
+        "sourcePath": "relay-server/src/processing/logs/integrations/otel.rs",
+        "ref": "9428627647461dc33aae94f3dda6c694d4519207"
+      },
+      {
+        "fixturePath": "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-server/src/processing/logs/integrations/vercel.rs",
+        "sourcePath": "relay-server/src/processing/logs/integrations/vercel.rs",
+        "ref": "9428627647461dc33aae94f3dda6c694d4519207"
+      },
+      {
+        "fixturePath": "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-server/src/processing/logs/integrations/nel.rs",
+        "sourcePath": "relay-server/src/processing/logs/integrations/nel.rs",
+        "ref": "9f4c6588b6463d422efd792077b47c5eaf077896"
+      },
+      {
+        "fixturePath": "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-otel/src/lib.rs",
+        "sourcePath": "relay-otel/src/lib.rs",
+        "ref": "9428627647461dc33aae94f3dda6c694d4519207"
+      },
+      {
+        "fixturePath": "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-config/src/config.rs",
+        "sourcePath": "relay-config/src/config.rs",
+        "ref": "9428627647461dc33aae94f3dda6c694d4519207"
+      },
+      {
+        "fixturePath": "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-ourlogs/src/size.rs",
+        "sourcePath": "relay-ourlogs/src/size.rs",
+        "ref": "9428627647461dc33aae94f3dda6c694d4519207"
+      },
+      {
+        "fixturePath": "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-server/src/endpoints/integrations/vercel.rs",
+        "sourcePath": "relay-server/src/endpoints/integrations/vercel.rs",
+        "ref": "9428627647461dc33aae94f3dda6c694d4519207"
+      },
+      {
+        "fixturePath": "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-event-normalization/src/normalize/nel.rs",
+        "sourcePath": "relay-event-normalization/src/normalize/nel.rs",
+        "ref": "9428627647461dc33aae94f3dda6c694d4519207"
+      },
+      {
+        "fixturePath": "fixtures/relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib/github/getsentry/relay/relay-event-schema/src/protocol/nel.rs",
+        "sourcePath": "relay-event-schema/src/protocol/nel.rs",
+        "ref": "9428627647461dc33aae94f3dda6c694d4519207"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "G7W-QLF",
+        "comment": "https://github.com/getsentry/relay/pull/6652#discussion_r4486657854"
+      },
+      {
+        "skill": "wrdn-dos-review",
+        "id": "C5B-FYW",
+        "comment": "https://github.com/getsentry/relay/pull/6652#discussion_r4486657864"
+      },
+      {
+        "skill": "wrdn-dos-review",
+        "id": "Z2P-JVE",
+        "comment": "https://github.com/getsentry/relay/pull/6652#discussion_r4518623356"
+      },
+      {
+        "skill": "wrdn-dos-review",
+        "id": "ZS9-M62",
+        "comment": "https://github.com/getsentry/relay/pull/6652#discussion_r4671225670"
+      },
+      {
+        "skill": "wrdn-dos-review",
+        "id": "F88-V7D",
+        "comment": "https://github.com/getsentry/relay/pull/6652#discussion_r4697629563"
+      }
+    ]
+  }
+}

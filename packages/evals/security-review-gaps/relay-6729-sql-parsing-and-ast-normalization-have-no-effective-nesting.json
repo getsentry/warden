@@ -1,0 +1,48 @@
+{
+  "given": "feat(spans): Bump sqlparser library",
+  "files": [
+    "fixtures/relay-6729-sql-parsing-and-ast-normalization-have-no-effective-nesting/github/getsentry/relay/relay-event-normalization/src/normalize/span/description/sql/parser.rs"
+  ],
+  "supporting_files": [
+    "fixtures/relay-6729-sql-parsing-and-ast-normalization-have-no-effective-nesting/github/getsentry/relay/LICENSE.md",
+    "fixtures/relay-6729-sql-parsing-and-ast-normalization-have-no-effective-nesting/github/getsentry/relay/relay-config/src/config.rs",
+    "fixtures/relay-6729-sql-parsing-and-ast-normalization-have-no-effective-nesting/github/getsentry/relay/relay-event-normalization/src/normalize/span/description/mod.rs"
+  ],
+  "should_find": [
+    {
+      "finding": "SQL parsing and AST normalization have no effective nesting-depth bound: Attacker-controlled span SQL is passed to `sqlparser` and then traversed by `NormalizeVisitor` before the expression-depth visitor runs.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6729",
+    "repository": "getsentry/relay",
+    "source_ref": "16274c3a7adc8bf028736a448f60108ea5e248e2",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/relay-6729-sql-parsing-and-ast-normalization-have-no-effective-nesting/github/getsentry/relay/relay-event-normalization/src/normalize/span/description/sql/parser.rs",
+        "sourcePath": "relay-event-normalization/src/normalize/span/description/sql/parser.rs",
+        "ref": "16274c3a7adc8bf028736a448f60108ea5e248e2"
+      },
+      {
+        "fixturePath": "fixtures/relay-6729-sql-parsing-and-ast-normalization-have-no-effective-nesting/github/getsentry/relay/relay-config/src/config.rs",
+        "sourcePath": "relay-config/src/config.rs",
+        "ref": "16274c3a7adc8bf028736a448f60108ea5e248e2"
+      },
+      {
+        "fixturePath": "fixtures/relay-6729-sql-parsing-and-ast-normalization-have-no-effective-nesting/github/getsentry/relay/relay-event-normalization/src/normalize/span/description/mod.rs",
+        "sourcePath": "relay-event-normalization/src/normalize/span/description/mod.rs",
+        "ref": "16274c3a7adc8bf028736a448f60108ea5e248e2"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "LRU-9NB",
+        "comment": "https://github.com/getsentry/relay/pull/6729#discussion_r4640991857"
+      }
+    ]
+  }
+}

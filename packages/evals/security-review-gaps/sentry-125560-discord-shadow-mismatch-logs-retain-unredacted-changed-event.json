@@ -1,0 +1,36 @@
+{
+  "given": "feat(np): Shadow rendering of new issue/metric alerts",
+  "files": [
+    "fixtures/sentry-125560-discord-shadow-mismatch-logs-retain-unredacted-changed-event/github/getsentry/sentry/src/sentry/integrations/discord/actions/issue_alert/notification.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-125560-discord-shadow-mismatch-logs-retain-unredacted-changed-event/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Discord shadow mismatch logs retain unredacted changed event values: When Discord issue shadow sampling is enabled, the legacy render captures the message built from the live event, including configured tag values that may contain user identifiers such as email addresses.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/125560",
+    "repository": "getsentry/sentry",
+    "source_ref": "93b9bd28bb579ccd47313f248148a9d14ba7635a",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-125560-discord-shadow-mismatch-logs-retain-unredacted-changed-event/github/getsentry/sentry/src/sentry/integrations/discord/actions/issue_alert/notification.py",
+        "sourcePath": "src/sentry/integrations/discord/actions/issue_alert/notification.py",
+        "ref": "93b9bd28bb579ccd47313f248148a9d14ba7635a"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "DK7-ENP",
+        "comment": "https://github.com/getsentry/sentry/pull/125560#discussion_r4099556881"
+      }
+    ]
+  }
+}

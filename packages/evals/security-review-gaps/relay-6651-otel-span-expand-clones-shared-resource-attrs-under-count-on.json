@@ -1,0 +1,51 @@
+{
+  "given": "fix(relay): Bound all span expansions/deserializations",
+  "files": [
+    "fixtures/relay-6651-otel-span-expand-clones-shared-resource-attrs-under-count-on/github/getsentry/relay/relay-server/src/processing/spans/mod.rs",
+    "fixtures/relay-6651-otel-span-expand-clones-shared-resource-attrs-under-count-on/github/getsentry/relay/relay-server/src/processing/spans/process.rs"
+  ],
+  "supporting_files": [
+    "fixtures/relay-6651-otel-span-expand-clones-shared-resource-attrs-under-count-on/github/getsentry/relay/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "OTEL span expand clones shared resource attrs under count-only cap: max_expanded_span_count bounds span count, not amplified bytes: otel_to_sentry_span_v2 copies resource/scope attributes into every span, so one ~10MB shared resource plus 1000 tiny spans (within the 12MB/3M-ops caps) can materialize multi-GB before optional late trimming.",
+      "required": true
+    },
+    {
+      "finding": "Span container expansion ignores max_spans count cap: `expand` takes `max_spans` but only forwards it to the integration path; container expansion is limited by `max_ops` alone, so one 12MiB container of tiny spans can still materialize far more than `max_expanded_span_count` (default 1000) and run full normalize/scrub/filter before quotas.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6651",
+    "repository": "getsentry/relay",
+    "source_ref": "bf3a55b30510a2dd9a42ce846843749b041d5d1e",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/relay-6651-otel-span-expand-clones-shared-resource-attrs-under-count-on/github/getsentry/relay/relay-server/src/processing/spans/mod.rs",
+        "sourcePath": "relay-server/src/processing/spans/mod.rs",
+        "ref": "bf3a55b30510a2dd9a42ce846843749b041d5d1e"
+      },
+      {
+        "fixturePath": "fixtures/relay-6651-otel-span-expand-clones-shared-resource-attrs-under-count-on/github/getsentry/relay/relay-server/src/processing/spans/process.rs",
+        "sourcePath": "relay-server/src/processing/spans/process.rs",
+        "ref": "bf3a55b30510a2dd9a42ce846843749b041d5d1e"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "455-D2Q",
+        "comment": "https://github.com/getsentry/relay/pull/6651#discussion_r4485625286"
+      },
+      {
+        "skill": "wrdn-dos-review",
+        "id": "3D4-3DG",
+        "comment": "https://github.com/getsentry/relay/pull/6651#discussion_r4485625294"
+      }
+    ]
+  }
+}

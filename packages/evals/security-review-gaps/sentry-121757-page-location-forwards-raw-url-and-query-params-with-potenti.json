@@ -1,0 +1,36 @@
+{
+  "given": "feat(seer): Accept page location and timezone-aware send times",
+  "files": [
+    "fixtures/sentry-121757-page-location-forwards-raw-url-and-query-params-with-potenti/github/getsentry/sentry/src/sentry/seer/endpoints/organization_seer_agent_chat.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121757-page-location-forwards-raw-url-and-query-params-with-potenti/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "page_location forwards raw URL and query params with potential PII to Seer: page_location captures raw frontend URL and query parameters and forwards them unredacted to the Seer outbox, where query strings may contain user.email: or other identifiers.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121757",
+    "repository": "getsentry/sentry",
+    "source_ref": "399c7bf16e334e88777d705dc2fe39a3b5054c78",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121757-page-location-forwards-raw-url-and-query-params-with-potenti/github/getsentry/sentry/src/sentry/seer/endpoints/organization_seer_agent_chat.py",
+        "sourcePath": "src/sentry/seer/endpoints/organization_seer_agent_chat.py",
+        "ref": "399c7bf16e334e88777d705dc2fe39a3b5054c78"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "KNE-ZJT",
+        "comment": "https://github.com/getsentry/sentry/pull/121757#discussion_r3761197901"
+      }
+    ]
+  }
+}

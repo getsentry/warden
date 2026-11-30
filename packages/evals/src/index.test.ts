@@ -230,6 +230,7 @@ describe('standalone scenario files', () => {
     const scenarioFiles = [
       ...discoverEvalScenarioFiles('code-review', evalsDir),
       ...discoverEvalScenarioFiles('security-review', evalsDir),
+      ...discoverEvalScenarioFiles('security-review-gaps', evalsDir),
       ...discoverEvalScenarioFiles('verification', evalsDir),
     ];
     const missingMetadata: string[] = [];

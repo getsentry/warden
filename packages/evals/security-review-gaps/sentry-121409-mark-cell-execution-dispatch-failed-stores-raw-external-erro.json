@@ -1,0 +1,36 @@
+{
+  "given": "feat(investigations): add execution persistence [8/13]",
+  "files": [
+    "fixtures/sentry-121409-mark-cell-execution-dispatch-failed-stores-raw-external-erro/github/getsentry/sentry/src/sentry/investigations/services/executions.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121409-mark-cell-execution-dispatch-failed-stores-raw-external-erro/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "mark_cell_execution_dispatch_failed stores raw external errors in user-visible execution state: The `error` parameter in `mark_cell_execution_dispatch_failed` is stored verbatim (truncated to 1000 characters) in `InvestigationCellExecution.error`, which `serialize_cell` returns to API clients without scrubbing.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121409",
+    "repository": "getsentry/sentry",
+    "source_ref": "796efeb38293e43171048d7c520b1d477dd9fa95",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121409-mark-cell-execution-dispatch-failed-stores-raw-external-erro/github/getsentry/sentry/src/sentry/investigations/services/executions.py",
+        "sourcePath": "src/sentry/investigations/services/executions.py",
+        "ref": "796efeb38293e43171048d7c520b1d477dd9fa95"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-data-exfil",
+        "id": "XM5-3ES",
+        "comment": "https://github.com/getsentry/sentry/pull/121409#discussion_r3726964943"
+      }
+    ]
+  }
+}

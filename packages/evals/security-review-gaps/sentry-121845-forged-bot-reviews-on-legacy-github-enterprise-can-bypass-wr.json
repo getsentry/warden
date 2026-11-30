@@ -1,0 +1,36 @@
+{
+  "given": "fix(seer): accept PR reviews from bot authors",
+  "files": [
+    "fixtures/sentry-121845-forged-bot-reviews-on-legacy-github-enterprise-can-bypass-wr/github/getsentry/sentry/src/sentry/tasks/seer/pr_iteration.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121845-forged-bot-reviews-on-legacy-github-enterprise-can-bypass-wr/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Forged bot reviews on legacy GitHub Enterprise can bypass write-access gate: The write-access gate is skipped for `author_is_bot`, but on GitHub Enterprise legacy hosts that skip webhook signature verification an attacker can forge a `user.type: Bot` payload to bypass the authorization check and drive Autofix iterations.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121845",
+    "repository": "getsentry/sentry",
+    "source_ref": "50a9913b0c45d1bb14678387e32067421383760d",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121845-forged-bot-reviews-on-legacy-github-enterprise-can-bypass-wr/github/getsentry/sentry/src/sentry/tasks/seer/pr_iteration.py",
+        "sourcePath": "src/sentry/tasks/seer/pr_iteration.py",
+        "ref": "50a9913b0c45d1bb14678387e32067421383760d"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-authz",
+        "id": "SNW-DBU",
+        "comment": "https://github.com/getsentry/sentry/pull/121845#discussion_r3767644997"
+      }
+    ]
+  }
+}

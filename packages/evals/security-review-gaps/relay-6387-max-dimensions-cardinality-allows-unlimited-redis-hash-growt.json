@@ -1,0 +1,42 @@
+{
+  "given": "feat(relay): Introduce dimension-based rate-limiting",
+  "files": [
+    "fixtures/relay-6387-max-dimensions-cardinality-allows-unlimited-redis-hash-growt/github/getsentry/relay/relay-quotas/src/redis.rs"
+  ],
+  "supporting_files": [
+    "fixtures/relay-6387-max-dimensions-cardinality-allows-unlimited-redis-hash-growt/github/getsentry/relay/LICENSE.md",
+    "fixtures/relay-6387-max-dimensions-cardinality-allows-unlimited-redis-hash-growt/github/getsentry/relay/relay-server/src/processing/check_ins/mod.rs"
+  ],
+  "should_find": [
+    {
+      "finding": "max_dimensions_cardinality allows unlimited Redis hash growth: When a dimensioned quota has max_cardinality=None, each attacker-chosen check-in slug/environment creates a new Redis hash field with no cap, so cheap unique values can exhaust shared Redis memory for the quota window.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6387",
+    "repository": "getsentry/relay",
+    "source_ref": "656468e6f4cd43c88a46bb0923d95695223f4a52",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/relay-6387-max-dimensions-cardinality-allows-unlimited-redis-hash-growt/github/getsentry/relay/relay-quotas/src/redis.rs",
+        "sourcePath": "relay-quotas/src/redis.rs",
+        "ref": "656468e6f4cd43c88a46bb0923d95695223f4a52"
+      },
+      {
+        "fixturePath": "fixtures/relay-6387-max-dimensions-cardinality-allows-unlimited-redis-hash-growt/github/getsentry/relay/relay-server/src/processing/check_ins/mod.rs",
+        "sourcePath": "relay-server/src/processing/check_ins/mod.rs",
+        "ref": "656468e6f4cd43c88a46bb0923d95695223f4a52"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "2SV-GV2",
+        "comment": "https://github.com/getsentry/relay/pull/6387#discussion_r4018665292"
+      }
+    ]
+  }
+}

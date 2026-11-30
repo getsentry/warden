@@ -1,0 +1,36 @@
+{
+  "given": "feat(investigations): add investigation schema [1/13]",
+  "files": [
+    "fixtures/sentry-121401-inactive-team-memberships-still-grant-investigation-edit-per/github/getsentry/sentry/src/sentry/investigations/models/permissions.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121401-inactive-team-memberships-still-grant-investigation-edit-per/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Inactive team memberships still grant investigation edit permissions: `has_edit_permissions` checks team membership via `organizationmemberteam` but does not filter for `is_active=True`, so users removed from a team retain edit access.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121401",
+    "repository": "getsentry/sentry",
+    "source_ref": "1e4e2afd62c5148cf43fbb4029bab96affa1b0a7",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121401-inactive-team-memberships-still-grant-investigation-edit-per/github/getsentry/sentry/src/sentry/investigations/models/permissions.py",
+        "sourcePath": "src/sentry/investigations/models/permissions.py",
+        "ref": "1e4e2afd62c5148cf43fbb4029bab96affa1b0a7"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-authz",
+        "id": "FSM-D2U",
+        "comment": "https://github.com/getsentry/sentry/pull/121401#discussion_r3726978782"
+      }
+    ]
+  }
+}

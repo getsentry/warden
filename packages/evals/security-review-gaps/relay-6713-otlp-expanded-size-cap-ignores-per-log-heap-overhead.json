@@ -1,0 +1,66 @@
+{
+  "given": "fix(logs): Limit the expanded size of OTLP log requests",
+  "files": [
+    "fixtures/relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead/github/getsentry/relay/relay-server/src/processing/logs/integrations/otel.rs"
+  ],
+  "supporting_files": [
+    "fixtures/relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead/github/getsentry/relay/LICENSE.md",
+    "fixtures/relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead/github/getsentry/relay/relay-config/src/config.rs",
+    "fixtures/relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead/github/getsentry/relay/relay-otel/tests/bounded_decode.rs",
+    "fixtures/relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead/github/getsentry/relay/relay-ourlogs/src/size.rs",
+    "fixtures/relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead/github/getsentry/relay/relay-server/src/endpoints/integrations/otlp.rs",
+    "fixtures/relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead/github/getsentry/relay/relay-server/src/processing/logs/integrations/mod.rs"
+  ],
+  "should_find": [
+    {
+      "finding": "OTLP expanded-size cap ignores per-log heap overhead: A sub-12 MiB OTLP payload can expand into millions of retained `OurLog` objects: the default operation limit is 3 million, while the expanded-size check counts canonical field bytes rather than object and container overhead.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6713",
+    "repository": "getsentry/relay",
+    "source_ref": "9f593903a9bacbabd64ef5cd3fd9547291cb975e",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead/github/getsentry/relay/relay-server/src/processing/logs/integrations/otel.rs",
+        "sourcePath": "relay-server/src/processing/logs/integrations/otel.rs",
+        "ref": "9f593903a9bacbabd64ef5cd3fd9547291cb975e"
+      },
+      {
+        "fixturePath": "fixtures/relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead/github/getsentry/relay/relay-config/src/config.rs",
+        "sourcePath": "relay-config/src/config.rs",
+        "ref": "9f593903a9bacbabd64ef5cd3fd9547291cb975e"
+      },
+      {
+        "fixturePath": "fixtures/relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead/github/getsentry/relay/relay-otel/tests/bounded_decode.rs",
+        "sourcePath": "relay-otel/tests/bounded_decode.rs",
+        "ref": "9f593903a9bacbabd64ef5cd3fd9547291cb975e"
+      },
+      {
+        "fixturePath": "fixtures/relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead/github/getsentry/relay/relay-ourlogs/src/size.rs",
+        "sourcePath": "relay-ourlogs/src/size.rs",
+        "ref": "9f593903a9bacbabd64ef5cd3fd9547291cb975e"
+      },
+      {
+        "fixturePath": "fixtures/relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead/github/getsentry/relay/relay-server/src/endpoints/integrations/otlp.rs",
+        "sourcePath": "relay-server/src/endpoints/integrations/otlp.rs",
+        "ref": "9f593903a9bacbabd64ef5cd3fd9547291cb975e"
+      },
+      {
+        "fixturePath": "fixtures/relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead/github/getsentry/relay/relay-server/src/processing/logs/integrations/mod.rs",
+        "sourcePath": "relay-server/src/processing/logs/integrations/mod.rs",
+        "ref": "9f593903a9bacbabd64ef5cd3fd9547291cb975e"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "KUU-LVW",
+        "comment": "https://github.com/getsentry/relay/pull/6713#discussion_r4615924776"
+      }
+    ]
+  }
+}

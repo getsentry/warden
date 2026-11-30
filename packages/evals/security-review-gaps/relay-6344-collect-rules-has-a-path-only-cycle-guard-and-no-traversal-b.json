@@ -1,0 +1,60 @@
+{
+  "given": "fix(pii): Prevent cycles in rule collection",
+  "files": [
+    "fixtures/relay-6344-collect-rules-has-a-path-only-cycle-guard-and-no-traversal-b/github/getsentry/relay/relay-pii/src/compiledconfig.rs"
+  ],
+  "supporting_files": [
+    "fixtures/relay-6344-collect-rules-has-a-path-only-cycle-guard-and-no-traversal-b/github/getsentry/relay/LICENSE.md",
+    "fixtures/relay-6344-collect-rules-has-a-path-only-cycle-guard-and-no-traversal-b/github/getsentry/relay/relay-cabi/src/processing.rs",
+    "fixtures/relay-6344-collect-rules-has-a-path-only-cycle-guard-and-no-traversal-b/github/getsentry/relay/relay-pii/src/config.rs",
+    "fixtures/relay-6344-collect-rules-has-a-path-only-cycle-guard-and-no-traversal-b/github/getsentry/relay/relay-server/src/processing/utils/event.rs",
+    "fixtures/relay-6344-collect-rules-has-a-path-only-cycle-guard-and-no-traversal-b/github/getsentry/relay/relay-server/src/service.rs"
+  ],
+  "should_find": [
+    {
+      "finding": "collect_rules has a path-only cycle guard and no traversal bound: An attacker-controlled PII rule graph can define nested Multiple nodes that repeatedly reference the same non-leaf child.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6344",
+    "repository": "getsentry/relay",
+    "source_ref": "c38f8930f01a09b1f9bfb1d1e7a726f70bc3256a",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/relay-6344-collect-rules-has-a-path-only-cycle-guard-and-no-traversal-b/github/getsentry/relay/relay-pii/src/compiledconfig.rs",
+        "sourcePath": "relay-pii/src/compiledconfig.rs",
+        "ref": "c38f8930f01a09b1f9bfb1d1e7a726f70bc3256a"
+      },
+      {
+        "fixturePath": "fixtures/relay-6344-collect-rules-has-a-path-only-cycle-guard-and-no-traversal-b/github/getsentry/relay/relay-cabi/src/processing.rs",
+        "sourcePath": "relay-cabi/src/processing.rs",
+        "ref": "c38f8930f01a09b1f9bfb1d1e7a726f70bc3256a"
+      },
+      {
+        "fixturePath": "fixtures/relay-6344-collect-rules-has-a-path-only-cycle-guard-and-no-traversal-b/github/getsentry/relay/relay-pii/src/config.rs",
+        "sourcePath": "relay-pii/src/config.rs",
+        "ref": "c38f8930f01a09b1f9bfb1d1e7a726f70bc3256a"
+      },
+      {
+        "fixturePath": "fixtures/relay-6344-collect-rules-has-a-path-only-cycle-guard-and-no-traversal-b/github/getsentry/relay/relay-server/src/processing/utils/event.rs",
+        "sourcePath": "relay-server/src/processing/utils/event.rs",
+        "ref": "c38f8930f01a09b1f9bfb1d1e7a726f70bc3256a"
+      },
+      {
+        "fixturePath": "fixtures/relay-6344-collect-rules-has-a-path-only-cycle-guard-and-no-traversal-b/github/getsentry/relay/relay-server/src/service.rs",
+        "sourcePath": "relay-server/src/service.rs",
+        "ref": "c38f8930f01a09b1f9bfb1d1e7a726f70bc3256a"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "Z2S-FSJ",
+        "comment": "https://github.com/getsentry/relay/pull/6344#discussion_r3914741457"
+      }
+    ]
+  }
+}

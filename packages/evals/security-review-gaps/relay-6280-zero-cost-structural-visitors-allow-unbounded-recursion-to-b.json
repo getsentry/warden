@@ -1,0 +1,72 @@
+{
+  "given": "feat(relay): Add a serialization crate for bounded deserializers",
+  "files": [
+    "fixtures/relay-6280-zero-cost-structural-visitors-allow-unbounded-recursion-to-b/github/getsentry/relay/relay-serialization/src/serde/de.rs",
+    "fixtures/relay-6280-zero-cost-structural-visitors-allow-unbounded-recursion-to-b/github/getsentry/relay/relay-serialization/src/serde/mod.rs"
+  ],
+  "supporting_files": [
+    "fixtures/relay-6280-zero-cost-structural-visitors-allow-unbounded-recursion-to-b/github/getsentry/relay/LICENSE.md",
+    "fixtures/relay-6280-zero-cost-structural-visitors-allow-unbounded-recursion-to-b/github/getsentry/relay/relay-event-normalization/src/trimming.rs",
+    "fixtures/relay-6280-zero-cost-structural-visitors-allow-unbounded-recursion-to-b/github/getsentry/relay/relay-event-schema/src/protocol/replay.rs"
+  ],
+  "should_find": [
+    {
+      "finding": "Zero-cost structural visitors allow unbounded recursion to bypass the operation budget: `deserialize_option` and `deserialize_newtype_struct` in the forward macro delegate to `visit_some` and `visit_newtype_struct`, which charge zero operations.",
+      "required": true
+    },
+    {
+      "finding": "`MeteredVisitor` charges one unit for arbitrarily large strings and byte buffers: `visit_string`, `visit_byte_buf`, and sibling methods charge a single operation after the inner deserializer has already materialized the value, so a huge string or byte buffer bypasses the operation budget and can trigger an allocator abort / OOM.",
+      "required": true
+    },
+    {
+      "finding": "MeteredDeserializer under-counts memory: huge allocations bypass the operation budget: The meter counts deserialized values, not bytes.",
+      "required": false
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6280",
+    "repository": "getsentry/relay",
+    "source_ref": "5015df22e76609b7d030f5426bb2e3c1d8423d1b",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/relay-6280-zero-cost-structural-visitors-allow-unbounded-recursion-to-b/github/getsentry/relay/relay-serialization/src/serde/de.rs",
+        "sourcePath": "relay-serialization/src/serde/de.rs",
+        "ref": "5015df22e76609b7d030f5426bb2e3c1d8423d1b"
+      },
+      {
+        "fixturePath": "fixtures/relay-6280-zero-cost-structural-visitors-allow-unbounded-recursion-to-b/github/getsentry/relay/relay-serialization/src/serde/mod.rs",
+        "sourcePath": "relay-serialization/src/serde/mod.rs",
+        "ref": "5015df22e76609b7d030f5426bb2e3c1d8423d1b"
+      },
+      {
+        "fixturePath": "fixtures/relay-6280-zero-cost-structural-visitors-allow-unbounded-recursion-to-b/github/getsentry/relay/relay-event-normalization/src/trimming.rs",
+        "sourcePath": "relay-event-normalization/src/trimming.rs",
+        "ref": "5015df22e76609b7d030f5426bb2e3c1d8423d1b"
+      },
+      {
+        "fixturePath": "fixtures/relay-6280-zero-cost-structural-visitors-allow-unbounded-recursion-to-b/github/getsentry/relay/relay-event-schema/src/protocol/replay.rs",
+        "sourcePath": "relay-event-schema/src/protocol/replay.rs",
+        "ref": "5015df22e76609b7d030f5426bb2e3c1d8423d1b"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "EWA-4KF",
+        "comment": "https://github.com/getsentry/relay/pull/6280#discussion_r3713472968"
+      },
+      {
+        "skill": "wrdn-dos-review",
+        "id": "X9C-Q25",
+        "comment": "https://github.com/getsentry/relay/pull/6280#discussion_r3713472974"
+      },
+      {
+        "skill": "wrdn-dos-review",
+        "id": "868-FTK",
+        "comment": "https://github.com/getsentry/relay/pull/6280#discussion_r3713472984"
+      }
+    ]
+  }
+}

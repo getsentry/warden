@@ -1,0 +1,36 @@
+{
+  "given": "ref: Begin deprecating `category` from localities",
+  "files": [
+    "fixtures/sentry-123250-organization-creation-ignores-signup-visibility-restrictions/github/getsentry/sentry/src/sentry/core/endpoints/organization_index.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-123250-organization-creation-ignores-signup-visibility-restrictions/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Organization creation ignores signup visibility restrictions: An authenticated user permitted to create organizations can submit a locality with signup_visible=false directly to the organization API and provision an organization there, bypassing the signup locality allowlist; enforce signup_visible for non-staff callers.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/123250",
+    "repository": "getsentry/sentry",
+    "source_ref": "53c570f647b8c8591fbb65ebb50f7ad420f42bb2",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-123250-organization-creation-ignores-signup-visibility-restrictions/github/getsentry/sentry/src/sentry/core/endpoints/organization_index.py",
+        "sourcePath": "src/sentry/core/endpoints/organization_index.py",
+        "ref": "53c570f647b8c8591fbb65ebb50f7ad420f42bb2"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-authz",
+        "id": "7GW-3VY",
+        "comment": "https://github.com/getsentry/sentry/pull/123250#discussion_r3898944202"
+      }
+    ]
+  }
+}

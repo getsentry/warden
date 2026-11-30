@@ -1,0 +1,36 @@
+{
+  "given": "fix(unreal): Don't accept unbounded custom nodes in RuntimeProperties",
+  "files": [
+    "fixtures/symbolic-1072-load-data-bag-inserts-enginedata-gamedata-children-with-no-c/github/getsentry/symbolic/symbolic-unreal/src/context.rs"
+  ],
+  "supporting_files": [
+    "fixtures/symbolic-1072-load-data-bag-inserts-enginedata-gamedata-children-with-no-c/github/getsentry/symbolic/LICENSE"
+  ],
+  "should_find": [
+    {
+      "finding": "load_data_bag inserts EngineData/GameData children with no count cap: EngineData and GameData still populate BTreeMaps from every child with no equivalent of MAX_CUSTOM_NODES, so crafted context XML can retain unbounded entries the same way RuntimeProperties.custom could before this fix.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/symbolic/pull/1072",
+    "repository": "getsentry/symbolic",
+    "source_ref": "834590593cba4dc4b3c54770cfde413afab74ebd",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/symbolic-1072-load-data-bag-inserts-enginedata-gamedata-children-with-no-c/github/getsentry/symbolic/symbolic-unreal/src/context.rs",
+        "sourcePath": "symbolic-unreal/src/context.rs",
+        "ref": "834590593cba4dc4b3c54770cfde413afab74ebd"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "CLS-ZDG",
+        "comment": "https://github.com/getsentry/symbolic/pull/1072#discussion_r4063236264"
+      }
+    ]
+  }
+}

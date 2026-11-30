@@ -1,0 +1,36 @@
+{
+  "given": "feat(pr-metrics): Emit ordered per-head CI results on scm.pr.closed",
+  "files": [
+    "fixtures/sentry-121310-raw-github-sender-login-surfaced-in-durable-analytics-payloa/github/getsentry/sentry/src/sentry/pr_metrics/activity_doc.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121310-raw-github-sender-login-surfaced-in-durable-analytics-payloa/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Raw GitHub sender_login surfaced in durable analytics payload: `_fold_open_head` and `_fold_sync_chain` now store raw `sender_login` in the activity document so it can be included in the `ci_head_results` JSON sent to BigQuery via `PrCloseMetricsEvent`.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121310",
+    "repository": "getsentry/sentry",
+    "source_ref": "881e7bb33810422161c2715043c2ad6cae7bf9c9",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121310-raw-github-sender-login-surfaced-in-durable-analytics-payloa/github/getsentry/sentry/src/sentry/pr_metrics/activity_doc.py",
+        "sourcePath": "src/sentry/pr_metrics/activity_doc.py",
+        "ref": "881e7bb33810422161c2715043c2ad6cae7bf9c9"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "K8P-CLU",
+        "comment": "https://github.com/getsentry/sentry/pull/121310#discussion_r3751946483"
+      }
+    ]
+  }
+}

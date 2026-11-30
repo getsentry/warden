@@ -214,6 +214,9 @@ pnpm evals -t "null-property-access"
 # Run the security-review evals
 pnpm evals -t "security-review"
 
+# Include the opt-in security-review gap cases (bugs only wrdn-* skills caught)
+WARDEN_EVAL_GAPS=1 pnpm evals -t "security-review"
+
 # Run the code-review evals
 pnpm evals -t "code-review"
 

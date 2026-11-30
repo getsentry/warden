@@ -1,0 +1,45 @@
+{
+  "given": "feat(investigations): add lifecycle services [4/13]",
+  "files": [
+    "fixtures/sentry-121404-breached-metric-snapshot-cached-in-investigation-filters-wit/github/getsentry/sentry/src/sentry/investigations/services/investigations.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121404-breached-metric-snapshot-cached-in-investigation-filters-wit/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Breached metric snapshot cached in investigation filters without viewer access control: Template-created investigations store a full breached-metric snapshot in `filters`; the detail serializer returns this JSON to viewers without checking whether they have access to the source project.",
+      "required": true
+    },
+    {
+      "finding": "InvestigationBlock update_block allows arbitrary field updates via setattr loop: update_block iterates the unvalidated values dict and calls setattr on the block instance without an allowlist, permitting updates to protected fields such as investigation_id, created_by_id, or deleted_at.",
+      "required": false
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121404",
+    "repository": "getsentry/sentry",
+    "source_ref": "2465a2252b71c9790c1906a28236cff8598289a1",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121404-breached-metric-snapshot-cached-in-investigation-filters-wit/github/getsentry/sentry/src/sentry/investigations/services/investigations.py",
+        "sourcePath": "src/sentry/investigations/services/investigations.py",
+        "ref": "2465a2252b71c9790c1906a28236cff8598289a1"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-data-exfil",
+        "id": "4ED-9DX",
+        "comment": "https://github.com/getsentry/sentry/pull/121404#discussion_r3727273794"
+      },
+      {
+        "skill": "wrdn-authz",
+        "id": "EXK-ARY",
+        "comment": "https://github.com/getsentry/sentry/pull/121404#discussion_r3754076796"
+      }
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "given": "fix(autofix): Reject PR iteration for multi-repo Autofix runs",
+  "files": [
+    "fixtures/sentry-121746-customer-repository-names-written-to-durable-log-on-multi-re/github/getsentry/sentry/src/sentry/seer/autofix/pr_iteration/listeners/check_suite.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121746-customer-repository-names-written-to-durable-log-on-multi-re/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Customer repository names written to durable log on multi-repo rejection: The new `log_multi_repo_rejection` call logs the list of repository names (owner/repo slugs) from `agent_state.repo_pr_states` to the application logger, exposing customer organization and repository identifiers in durable operational logs.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121746",
+    "repository": "getsentry/sentry",
+    "source_ref": "744fc869c36e1f268cc45cc1d6bae519dd5bc5ae",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121746-customer-repository-names-written-to-durable-log-on-multi-re/github/getsentry/sentry/src/sentry/seer/autofix/pr_iteration/listeners/check_suite.py",
+        "sourcePath": "src/sentry/seer/autofix/pr_iteration/listeners/check_suite.py",
+        "ref": "744fc869c36e1f268cc45cc1d6bae519dd5bc5ae"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "D6L-4XT",
+        "comment": "https://github.com/getsentry/sentry/pull/121746#discussion_r3760508100"
+      }
+    ]
+  }
+}

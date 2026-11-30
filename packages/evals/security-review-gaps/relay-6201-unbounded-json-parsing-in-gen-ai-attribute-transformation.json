@@ -1,0 +1,51 @@
+{
+  "given": "feat(eap): Implement gen_ai attribute transformations",
+  "files": [
+    "fixtures/relay-6201-unbounded-json-parsing-in-gen-ai-attribute-transformation/github/getsentry/relay/relay-event-normalization/src/eap/gen_ai_transform.rs"
+  ],
+  "supporting_files": [
+    "fixtures/relay-6201-unbounded-json-parsing-in-gen-ai-attribute-transformation/github/getsentry/relay/LICENSE.md",
+    "fixtures/relay-6201-unbounded-json-parsing-in-gen-ai-attribute-transformation/github/getsentry/relay/relay-server/src/utils/rmp.rs"
+  ],
+  "should_find": [
+    {
+      "finding": "Unbounded JSON parsing in gen_ai attribute transformation: `transform_gen_ai` parses attacker-controlled attribute strings as JSON with no caller-side limit on array length, object depth, or total bytes, allocating vectors and serialized output proportional to parsed content before downstream trimming runs.",
+      "required": true
+    },
+    {
+      "finding": "gen_ai attribute JSON parsed without depth limit: Attacker-controlled attribute strings are parsed with `serde_json::from_str` into recursive structures without caller-side depth limits, allowing a small deeply nested JSON payload to overflow the stack and abort the process.",
+      "required": false
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6201",
+    "repository": "getsentry/relay",
+    "source_ref": "d76f1bfc67a288da4dc3e8f5f88d94f4e94c7231",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/relay-6201-unbounded-json-parsing-in-gen-ai-attribute-transformation/github/getsentry/relay/relay-event-normalization/src/eap/gen_ai_transform.rs",
+        "sourcePath": "relay-event-normalization/src/eap/gen_ai_transform.rs",
+        "ref": "d76f1bfc67a288da4dc3e8f5f88d94f4e94c7231"
+      },
+      {
+        "fixturePath": "fixtures/relay-6201-unbounded-json-parsing-in-gen-ai-attribute-transformation/github/getsentry/relay/relay-server/src/utils/rmp.rs",
+        "sourcePath": "relay-server/src/utils/rmp.rs",
+        "ref": "d76f1bfc67a288da4dc3e8f5f88d94f4e94c7231"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "663-2YQ",
+        "comment": "https://github.com/getsentry/relay/pull/6201#discussion_r3711366136"
+      },
+      {
+        "skill": "wrdn-dos-review",
+        "id": "AR5-SYK",
+        "comment": "https://github.com/getsentry/relay/pull/6201#discussion_r3714162320"
+      }
+    ]
+  }
+}

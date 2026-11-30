@@ -1,0 +1,42 @@
+{
+  "given": "feat(auth): Add flag-gated email verification for SSO signups",
+  "files": [
+    "fixtures/sentry-121808-user-email-exposed-in-verification-url-path-via-signed-but-u/github/getsentry/sentry/src/sentry/web/urls.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121808-user-email-exposed-in-verification-url-path-via-signed-but-u/github/getsentry/sentry/LICENSE.md",
+    "fixtures/sentry-121808-user-email-exposed-in-verification-url-path-via-signed-but-u/github/getsentry/sentry/src/sentry/auth/email_verification.py"
+  ],
+  "should_find": [
+    {
+      "finding": "User email exposed in verification URL path via signed but unencrypted payload: The `signed_data` URL path segment is only signed, not encrypted, so anyone with the URL can base64-decode it to recover the user's email.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121808",
+    "repository": "getsentry/sentry",
+    "source_ref": "f9f8e488f99c21b43cc14c9fee3dd11cbee1b773",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121808-user-email-exposed-in-verification-url-path-via-signed-but-u/github/getsentry/sentry/src/sentry/web/urls.py",
+        "sourcePath": "src/sentry/web/urls.py",
+        "ref": "f9f8e488f99c21b43cc14c9fee3dd11cbee1b773"
+      },
+      {
+        "fixturePath": "fixtures/sentry-121808-user-email-exposed-in-verification-url-path-via-signed-but-u/github/getsentry/sentry/src/sentry/auth/email_verification.py",
+        "sourcePath": "src/sentry/auth/email_verification.py",
+        "ref": "f9f8e488f99c21b43cc14c9fee3dd11cbee1b773"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "S9Q-BY5",
+        "comment": "https://github.com/getsentry/sentry/pull/121808#discussion_r3762599409"
+      }
+    ]
+  }
+}

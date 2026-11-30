@@ -1,0 +1,36 @@
+{
+  "given": "feat(relay): Add a bounded deserializer for prost protobuffers",
+  "files": [
+    "fixtures/relay-6302-meteredvisitor-charges-fixed-cost-for-arbitrarily-large-stri/github/getsentry/relay/relay-serialization/src/serde/de.rs"
+  ],
+  "supporting_files": [
+    "fixtures/relay-6302-meteredvisitor-charges-fixed-cost-for-arbitrarily-large-stri/github/getsentry/relay/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "MeteredVisitor charges fixed cost for arbitrarily large strings and byte buffers: `visit_string` and `visit_byte_buf` each spend a single `UNIT` for any-size `String` or `Vec<u8>`.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6302",
+    "repository": "getsentry/relay",
+    "source_ref": "faa352a21a32b926d41cce012beb66c03a70e378",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/relay-6302-meteredvisitor-charges-fixed-cost-for-arbitrarily-large-stri/github/getsentry/relay/relay-serialization/src/serde/de.rs",
+        "sourcePath": "relay-serialization/src/serde/de.rs",
+        "ref": "faa352a21a32b926d41cce012beb66c03a70e378"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "3QB-8ZH",
+        "comment": "https://github.com/getsentry/relay/pull/6302#discussion_r3763490429"
+      }
+    ]
+  }
+}

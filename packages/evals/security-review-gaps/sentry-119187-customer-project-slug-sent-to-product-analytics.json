@@ -1,0 +1,36 @@
+{
+  "given": "ref(forms): Migrate project performance settings to Scraps",
+  "files": [
+    "fixtures/sentry-119187-customer-project-slug-sent-to-product-analytics/github/getsentry/sentry/static/app/views/settings/projectPerformance/detectorField.ts"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-119187-customer-project-slug-sent-to-product-analytics/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Customer project slug sent to product analytics: `project_slug` is passed to `trackAnalytics` without hashing or redaction, exposing a customer-specific project identifier to durable analytics telemetry.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/119187",
+    "repository": "getsentry/sentry",
+    "source_ref": "12e99fce785cf2914c745ab06b57c82e0418ed2a",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-119187-customer-project-slug-sent-to-product-analytics/github/getsentry/sentry/static/app/views/settings/projectPerformance/detectorField.ts",
+        "sourcePath": "static/app/views/settings/projectPerformance/detectorField.ts",
+        "ref": "12e99fce785cf2914c745ab06b57c82e0418ed2a"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "XKY-YPD",
+        "comment": "https://github.com/getsentry/sentry/pull/119187#discussion_r3705635101"
+      }
+    ]
+  }
+}

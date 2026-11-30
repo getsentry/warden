@@ -1,0 +1,36 @@
+{
+  "given": "feat(issues): Add LLM prompt-cache usage detection",
+  "files": [
+    "fixtures/sentry-122137-raw-ai-prompt-text-may-leak-into-sentry-exception-locals/github/getsentry/sentry/src/sentry/tasks/llm_cache_issue_detection.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-122137-raw-ai-prompt-text-may-leak-into-sentry-exception-locals/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Raw AI prompt text may leak into Sentry exception locals: Calling _diagnose_prompts fetches raw LLM prompt text into a local variable; if an exception is raised during retrieval or divergence analysis, the traceback will capture the prompts list in Sentry's exception locals, leaking customer AI content into internal error traces.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/122137",
+    "repository": "getsentry/sentry",
+    "source_ref": "6560d1b6ed239c6318b0c991c8850d74f8ca28a1",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-122137-raw-ai-prompt-text-may-leak-into-sentry-exception-locals/github/getsentry/sentry/src/sentry/tasks/llm_cache_issue_detection.py",
+        "sourcePath": "src/sentry/tasks/llm_cache_issue_detection.py",
+        "ref": "6560d1b6ed239c6318b0c991c8850d74f8ca28a1"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "L4R-EUP",
+        "comment": "https://github.com/getsentry/sentry/pull/122137#discussion_r3821643599"
+      }
+    ]
+  }
+}

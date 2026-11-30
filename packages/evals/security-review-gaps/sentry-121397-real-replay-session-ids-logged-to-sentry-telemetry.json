@@ -1,0 +1,36 @@
+{
+  "given": "fix(replays): Improve error handling inside bulk Replay deletion",
+  "files": [
+    "fixtures/sentry-121397-real-replay-session-ids-logged-to-sentry-telemetry/github/getsentry/sentry/src/sentry/replays/tasks.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121397-real-replay-session-ids-logged-to-sentry-telemetry/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Real replay session IDs logged to Sentry telemetry: Raw replay IDs fetched from the database are attached to Sentry scope and emitted through the SDK logger, exposing session-like identifiers to durable vendor telemetry.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121397",
+    "repository": "getsentry/sentry",
+    "source_ref": "0c71bf414410960c5ec38be42c237e2ba86d57a5",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121397-real-replay-session-ids-logged-to-sentry-telemetry/github/getsentry/sentry/src/sentry/replays/tasks.py",
+        "sourcePath": "src/sentry/replays/tasks.py",
+        "ref": "0c71bf414410960c5ec38be42c237e2ba86d57a5"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "8XM-HQG",
+        "comment": "https://github.com/getsentry/sentry/pull/121397#discussion_r3730242680"
+      }
+    ]
+  }
+}

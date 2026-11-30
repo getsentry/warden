@@ -1,0 +1,36 @@
+{
+  "given": "feat(download): Support compressed range requests",
+  "files": [
+    "fixtures/symbolicator-2004-download-index-segment-transparently-decompresses-index-segm/github/getsentry/symbolicator/crates/symbolicator-service/src/download/index.rs"
+  ],
+  "supporting_files": [
+    "fixtures/symbolicator-2004-download-index-segment-transparently-decompresses-index-segm/github/getsentry/symbolicator/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "download_index_segment transparently decompresses index segments without tight per-segment size cap: download_index_segment feeds download.into_read() directly to SymstoreIndex::parse_from_reader with no tighter bound than the global max_download_size, enabling a small compressed payload to expand to that cap and then be fully parsed line-by-line, exhausting CPU on the blocking thread pool.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/symbolicator/pull/2004",
+    "repository": "getsentry/symbolicator",
+    "source_ref": "7d6ff7dc6481965d3c355cc53c9619a8ae662fdd",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/symbolicator-2004-download-index-segment-transparently-decompresses-index-segm/github/getsentry/symbolicator/crates/symbolicator-service/src/download/index.rs",
+        "sourcePath": "crates/symbolicator-service/src/download/index.rs",
+        "ref": "7d6ff7dc6481965d3c355cc53c9619a8ae662fdd"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "5YK-CS7",
+        "comment": "https://github.com/getsentry/symbolicator/pull/2004#discussion_r3748493010"
+      }
+    ]
+  }
+}

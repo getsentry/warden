@@ -1,0 +1,36 @@
+{
+  "given": "feat(attachments): Add flame graph attachment support",
+  "files": [
+    "fixtures/relay-6473-relative-addr-mode-debug-image-match-is-o-frames-images/github/getsentry/relay/relay-profiling/src/flamegraph.rs"
+  ],
+  "supporting_files": [
+    "fixtures/relay-6473-relative-addr-mode-debug-image-match-is-o-frames-images/github/getsentry/relay/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Relative addr_mode debug-image match is O(frames × images): For each frame with a UUID-style `rel:` addr_mode, validation linearly scans all debug images; both counts are attacker-controlled within the 10 MiB cap, so one small request can burn tens of seconds of CPU on a processing worker.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6473",
+    "repository": "getsentry/relay",
+    "source_ref": "fc693c257d9114fbb076e527ca294c19d74d6114",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/relay-6473-relative-addr-mode-debug-image-match-is-o-frames-images/github/getsentry/relay/relay-profiling/src/flamegraph.rs",
+        "sourcePath": "relay-profiling/src/flamegraph.rs",
+        "ref": "fc693c257d9114fbb076e527ca294c19d74d6114"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-dos-review",
+        "id": "CNC-2NY",
+        "comment": "https://github.com/getsentry/relay/pull/6473#discussion_r4250135721"
+      }
+    ]
+  }
+}

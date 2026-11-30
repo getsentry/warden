@@ -1,0 +1,36 @@
+{
+  "given": "Add agentic onboarding progress endpoints",
+  "files": [
+    "fixtures/sentry-121914-event-notes-from-onboarding-agent-may-contain-pii-in-api-res/github/getsentry/sentry/src/sentry/api/serializers/models/agentic_onboarding.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121914-event-notes-from-onboarding-agent-may-contain-pii-in-api-res/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Event notes from onboarding agent may contain PII in API response: The serializer returns `eventNote` directly from `obj.stages` in the API response without redaction.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121914",
+    "repository": "getsentry/sentry",
+    "source_ref": "06e555dfd65d69160e39ffe9f6269c16af166b79",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121914-event-notes-from-onboarding-agent-may-contain-pii-in-api-res/github/getsentry/sentry/src/sentry/api/serializers/models/agentic_onboarding.py",
+        "sourcePath": "src/sentry/api/serializers/models/agentic_onboarding.py",
+        "ref": "06e555dfd65d69160e39ffe9f6269c16af166b79"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-pii",
+        "id": "AZ4-AX6",
+        "comment": "https://github.com/getsentry/sentry/pull/121914#discussion_r3777742008"
+      }
+    ]
+  }
+}

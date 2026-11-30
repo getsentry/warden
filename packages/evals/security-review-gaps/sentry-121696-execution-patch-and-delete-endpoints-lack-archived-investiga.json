@@ -1,0 +1,36 @@
+{
+  "given": "feat(investigations): add block execution APIs",
+  "files": [
+    "fixtures/sentry-121696-execution-patch-and-delete-endpoints-lack-archived-investiga/github/getsentry/sentry/src/sentry/investigations/endpoints/organization_investigation_execution.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121696-execution-patch-and-delete-endpoints-lack-archived-investiga/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "Execution patch and delete endpoints lack archived-investigation guard: The `patch` and `delete` handlers in `OrganizationInvestigationBlockExecutionEndpoint` mutate an execution without first checking whether the parent investigation is archived or the block is soft-deleted, bypassing the read-only and hidden-resource guards enforced by sibling endpoints such as `create_block_execution` and `OrganizationInvestigationBlockDetailsEndpoint`.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121696",
+    "repository": "getsentry/sentry",
+    "source_ref": "3cb2fdd7cadcbc0ea8d0d060d1be8b965371034c",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121696-execution-patch-and-delete-endpoints-lack-archived-investiga/github/getsentry/sentry/src/sentry/investigations/endpoints/organization_investigation_execution.py",
+        "sourcePath": "src/sentry/investigations/endpoints/organization_investigation_execution.py",
+        "ref": "3cb2fdd7cadcbc0ea8d0d060d1be8b965371034c"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-authz",
+        "id": "Y33-PQZ",
+        "comment": "https://github.com/getsentry/sentry/pull/121696#discussion_r3786480400"
+      }
+    ]
+  }
+}

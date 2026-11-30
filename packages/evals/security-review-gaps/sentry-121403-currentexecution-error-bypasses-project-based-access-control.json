@@ -1,0 +1,36 @@
+{
+  "given": "feat(investigations): add the investigation template registry [3/13]",
+  "files": [
+    "fixtures/sentry-121403-currentexecution-error-bypasses-project-based-access-control/github/getsentry/sentry/src/sentry/investigations/serializers/investigation.py"
+  ],
+  "supporting_files": [
+    "fixtures/sentry-121403-currentexecution-error-bypasses-project-based-access-control/github/getsentry/sentry/LICENSE.md"
+  ],
+  "should_find": [
+    {
+      "finding": "currentExecution.error bypasses project-based access control: `execution.error` is returned inside `currentExecution` without checking the execution's `data_projects`, so error details can leak even when the cell output is restricted.",
+      "required": true
+    }
+  ],
+  "should_not_find": [],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121403",
+    "repository": "getsentry/sentry",
+    "source_ref": "1dadf6c10869e460f29407663c159433be3ecfb6",
+    "side": "head-at-finding",
+    "source_files": [
+      {
+        "fixturePath": "fixtures/sentry-121403-currentexecution-error-bypasses-project-based-access-control/github/getsentry/sentry/src/sentry/investigations/serializers/investigation.py",
+        "sourcePath": "src/sentry/investigations/serializers/investigation.py",
+        "ref": "1dadf6c10869e460f29407663c159433be3ecfb6"
+      }
+    ],
+    "wrdn_findings": [
+      {
+        "skill": "wrdn-data-exfil",
+        "id": "R27-483",
+        "comment": "https://github.com/getsentry/sentry/pull/121403#discussion_r3727010678"
+      }
+    ]
+  }
+}
