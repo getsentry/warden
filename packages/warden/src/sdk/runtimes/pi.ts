@@ -75,9 +75,9 @@ const DEFAULT_PI_PROVIDER_MAX_RETRIES = 2;
 const PI_SKILL_PROVIDER_MAX_RETRIES = 0;
 const PI_MODEL_REFRESH_TIMEOUT_MS = 15_000;
 /**
- * Output cap for one skill model call. Normal calls stay far below it, and
- * whole sessions have a p99 near 16k. Without a cap, runaway generations
- * stream to the model's ~500k-token limit for close to an hour.
+ * Output cap for one skill model call. Normal calls use a small fraction of
+ * it. Without a cap, a runaway generation can stream to the model's full
+ * output limit for close to an hour.
  */
 const PI_SKILL_MAX_OUTPUT_TOKENS = 32_000;
 /**
