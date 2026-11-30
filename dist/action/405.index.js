@@ -1224,7 +1224,7 @@ function withStreamIdleTimeout(stream, idleMs) {
                 error: {
                     ...base,
                     stopReason: 'error',
-                    errorMessage: `Provider stream stalled for ${Math.round(idleMs / 1000)}s`,
+                    errorMessage: `Provider stream stalled: no data for ${Math.round(idleMs / 1000)}s`,
                 },
             });
             // Close even if the transport ignores the abort.
@@ -1416,6 +1416,12 @@ const UNSUPPORTED_TOOLS = ['WebFetch', 'WebSearch'];
 const DEFAULT_PI_PROVIDER_MAX_RETRIES = 2;
 const PI_SKILL_PROVIDER_MAX_RETRIES = 0;
 const PI_MODEL_REFRESH_TIMEOUT_MS = 15_000;
+/**
+ * Output cap for one skill model call. Normal calls use a small fraction of
+ * it. Without a cap, a runaway generation can stream to the model's full
+ * output limit for close to an hour.
+ */
+const PI_SKILL_MAX_OUTPUT_TOKENS = 32_000;
 const activeProviderCatalogRefreshes = new Map();
 const PI_TOOL_NAMES = {
     Read: ['read'],
@@ -2188,10 +2194,11 @@ const piRuntime = {
                     abortController,
                     parentSpan: span,
                     traceRecorder: request.traceRecorder,
+                    maxTokens: PI_SKILL_MAX_OUTPUT_TOKENS,
                     streamIdleTimeoutMs: PI_STREAM_IDLE_TIMEOUT_MS,
                 });
                 run.warnings.unshift(...skillTools.warnings);
-                const result = normalizePiResult(run);
+                const result = normalizePiResult(run, PI_SKILL_MAX_OUTPUT_TOKENS);
                 if (result) {
                     if (run.lastAssistant?.provider) {
                         span.setAttribute('gen_ai.provider.name', run.lastAssistant.provider);
