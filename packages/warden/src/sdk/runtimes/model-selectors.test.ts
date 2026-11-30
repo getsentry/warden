@@ -20,9 +20,16 @@ describe('assertValidPiModelSelectors', () => {
       {
         runtime: 'pi',
         model: 'fireworks/accounts/fireworks/models/kimi-k2p6',
+        fallbackModel: 'fireworks/accounts/fireworks/models/kimi-k2p6',
         auxiliaryModel: 'fireworks/accounts/fireworks/models/kimi-k2p6',
         synthesisModel: 'fireworks/accounts/fireworks/models/kimi-k2p6',
       },
     ])).not.toThrow();
+  });
+
+  it('rejects a fallback model without a provider', () => {
+    expect(() => assertValidPiModelSelectors([
+      { runtime: 'pi', model: 'openai/gpt-5.5', fallbackModel: 'gpt-5.5' },
+    ])).toThrow('Pi runtime fallbackModel must use provider/model format: gpt-5.5');
   });
 });

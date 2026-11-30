@@ -134,6 +134,10 @@ describe('classifyError', () => {
     });
   });
 
+  it('tags stalled Pi model calls as provider_unavailable', () => {
+    expect(classifyError(new Error('Pi runtime timed out after 600000ms')).code).toBe('provider_unavailable');
+  });
+
   it('tags Claude Code process exits as provider_unavailable', () => {
     expect(classifyError(new Error('Claude Code process exited with code 1')).code).toBe('provider_unavailable');
   });

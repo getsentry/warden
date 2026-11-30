@@ -487,7 +487,7 @@ describe('resolveSkillConfigs', () => {
         ...baseConfig,
         defaults: {
           runtime: 'claude',
-          agent: { model: 'claude-main', maxTurns: 12, effort: 'medium' },
+          agent: { model: 'claude-main', fallbackModel: 'claude-fallback', maxTurns: 12, effort: 'medium' },
           auxiliary: { model: 'claude-haiku-4-5', effort: 'high', maxRetries: 2 },
           synthesis: { model: 'claude-opus-4-5' },
           auxiliaryMaxRetries: 5,
@@ -498,6 +498,7 @@ describe('resolveSkillConfigs', () => {
 
       expect(resolved?.runtime).toBe('claude');
       expect(resolved?.model).toBe('claude-main');
+      expect(resolved?.fallbackModel).toBe('claude-fallback');
       expect(resolved?.maxTurns).toBe(12);
       expect(resolved?.effort).toBe('medium');
       expect(resolved?.auxiliaryModel).toBe('claude-haiku-4-5');

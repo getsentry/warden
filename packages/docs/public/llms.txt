@@ -351,6 +351,7 @@ Runtime selection is global within a config layer. `runtime` is not currently a 
 Model lanes:
 
 - `defaults.agent.model` - main repo-aware skill analysis. Preferred default model field.
+- `defaults.agent.fallbackModel` - retries a hunk when the agent model's provider fails. After five provider failures in a row, the rest of the run uses it. Use a different provider than the main model.
 - `defaults.agent.effort` - optional repo-aware skill effort. Supported values are `off`, `low`, `medium`, `high`, `xhigh`, and `max`.
 - `defaults.auxiliary.model` - structured helper calls such as extraction, repair, merging, dedupe, and fix evaluation.
 - `defaults.auxiliary.effort` - optional reasoning effort for Pi-backed auxiliary structured calls. Claude structured helper calls currently ignore this field.

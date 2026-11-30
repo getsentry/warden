@@ -484,6 +484,8 @@ export interface ResolvedTrigger {
   incrementalApp?: string;
   /** Model (merged: trigger > skill > defaults > cli > env) */
   model?: string;
+  /** Model that retries hunks when the primary model's provider fails (defaults only) */
+  fallbackModel?: string;
   /** Max agentic turns (merged: trigger > skill > defaults) */
   maxTurns?: number;
   /** Effort level for repo-aware skill execution. */
@@ -603,6 +605,7 @@ export function resolveSkillConfigs(
   const envModel = emptyToUndefined(process.env['WARDEN_MODEL']);
   const result: ResolvedTrigger[] = [];
   const runtime = defaults?.runtime ?? 'pi';
+  const fallbackModel = emptyToUndefined(defaults?.agent?.fallbackModel);
   const auxiliaryModel = emptyToUndefined(defaults?.auxiliary?.model);
   const auxiliaryEffort = defaults?.auxiliary?.effort;
   const synthesisModel =
@@ -654,6 +657,7 @@ export function resolveSkillConfigs(
         incremental: skill.incremental ?? defaults?.incremental,
         incrementalApp: defaults?.incrementalApp,
         model: baseModel,
+        fallbackModel,
         maxTurns: baseMaxTurns,
         effort,
         runtime,
@@ -693,6 +697,7 @@ export function resolveSkillConfigs(
           incremental: trigger.incremental ?? skill.incremental ?? defaults?.incremental,
           incrementalApp: defaults?.incrementalApp,
           model: emptyToUndefined(trigger.model) ?? baseModel,
+          fallbackModel,
           maxTurns: trigger.maxTurns ?? baseMaxTurns,
           effort,
           runtime,

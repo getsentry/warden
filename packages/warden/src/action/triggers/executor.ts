@@ -249,6 +249,7 @@ export async function executeTrigger(
           runnerOptions: {
             apiKey: anthropicApiKey,
             model: trigger.model,
+            fallbackModel: trigger.fallbackModel,
             runtime: trigger.runtime,
             effort: trigger.effort,
             auxiliaryModel: trigger.auxiliaryModel,

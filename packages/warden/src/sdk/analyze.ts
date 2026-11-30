@@ -91,11 +91,14 @@ function hunkFailureFromCircuit(
 
 function recordCircuitFailure(
   options: SkillRunnerOptions,
+  pass: HunkModelPass,
   code: ErrorCode,
   message: string,
   providerContext?: ProviderErrorContext,
 ): CircuitBreakerReason | undefined {
   if (!isCircuitBreakerCode(code)) return undefined;
+  // The fallback model's outcome decides whether this hunk counts as a provider failure.
+  if (pass.fallbackPending && code === 'provider_unavailable') return undefined;
   options.circuitBreaker?.recordFailure(
     code,
     message,
@@ -107,10 +110,11 @@ function recordCircuitFailure(
 
 function providerErrorContext(
   options: SkillRunnerOptions,
+  requestedModel: string | undefined,
   result: SkillRunResult,
   message: string,
 ): ProviderErrorContext {
-  const model = result.responseModel ?? options.model;
+  const model = result.responseModel ?? requestedModel;
   const runtime = options.runtime ?? 'pi';
   return {
     runtime,
@@ -315,14 +319,66 @@ function attachSourceSnippets(findings: Finding[], hunkCtx: HunkWithContext): Fi
   });
 }
 
+/** One pass over a hunk with a single model. */
+interface HunkModelPass {
+  model: string | undefined;
+  /** A fallback model retries this hunk if this pass hits a provider failure. */
+  fallbackPending?: boolean;
+}
+
 /**
- * Analyze a single hunk with retry logic for transient failures.
+ * Analyze a single hunk, retrying it on the fallback model when the primary
+ * model's provider fails. Once the primary fails repeatedly, the run skips it.
  */
 async function analyzeHunk(
   skill: SkillDefinition,
   hunkCtx: HunkWithContext,
   repoPath: string,
   options: SkillRunnerOptions,
+  callbacks?: HunkAnalysisCallbacks,
+  prContext?: PRPromptContext,
+  parentSpan?: Span,
+): Promise<HunkAnalysisResult> {
+  const run = (pass: HunkModelPass) =>
+    analyzeHunkWithModel(skill, hunkCtx, repoPath, options, pass, callbacks, prContext, parentSpan);
+  const { fallbackModel, circuitBreaker } = options;
+  if (!fallbackModel || fallbackModel === options.model) {
+    return run({ model: options.model });
+  }
+  if (circuitBreaker?.primaryUnavailable) {
+    return run({ model: fallbackModel });
+  }
+
+  const primary = await run({ model: options.model, fallbackPending: true });
+  if (primary.failureCode !== 'provider_unavailable' || circuitBreaker?.reason) {
+    if (!primary.failed) circuitBreaker?.recordPrimarySuccess();
+    return primary;
+  }
+
+  circuitBreaker?.recordPrimaryFailure();
+  Sentry.addBreadcrumb({
+    category: 'model.fallback',
+    message: 'Retrying hunk on fallback model',
+    data: { skill: skill.name, filename: hunkCtx.filename, model: options.model, fallbackModel },
+    level: 'warning',
+  });
+  const fallback = await run({ model: fallbackModel });
+  return {
+    ...fallback,
+    usage: aggregateUsage([primary.usage, fallback.usage]),
+    attempts: (primary.attempts ?? 0) + (fallback.attempts ?? 0),
+  };
+}
+
+/**
+ * Analyze a single hunk on one model with retry logic for transient failures.
+ */
+async function analyzeHunkWithModel(
+  skill: SkillDefinition,
+  hunkCtx: HunkWithContext,
+  repoPath: string,
+  options: SkillRunnerOptions,
+  pass: HunkModelPass,
   callbacks?: HunkAnalysisCallbacks,
   prContext?: PRPromptContext,
   parentSpan?: Span,
@@ -432,7 +488,7 @@ async function analyzeHunk(
             traceRecorder,
             options: {
               maxTurns: options.maxTurns,
-              model: options.model,
+              model: pass.model,
               effort: options.effort,
               abortController: options.abortController,
             },
@@ -500,10 +556,11 @@ async function analyzeHunk(
             const failureMessage = `Runtime execution failed: ${errorSummary}`;
             const openReason = recordCircuitFailure(
               options,
+              pass,
               failureCode,
               failureMessage,
               failureCode === 'provider_unavailable'
-                ? providerErrorContext(options, resultMessage, errorSummary)
+                ? providerErrorContext(options, pass.model, resultMessage, errorSummary)
                 : undefined,
             );
             notifyHunkFailed(callbacks, callbacks?.lineRange ?? lineRange, failureMessage);
@@ -751,13 +808,14 @@ async function analyzeHunk(
       const retryMsg = sanitizeErrorMessage(message);
       const openReason = recordCircuitFailure(
         options,
+        pass,
         retryCode,
         retryMsg,
         retryCode === 'provider_unavailable'
           ? {
               runtime: runtimeName,
-              provider: genAiProviderName(runtimeName, options.model),
-              model: options.model,
+              provider: genAiProviderName(runtimeName, pass.model),
+              model: pass.model,
               status: 'provider_error',
               attempts: retryConfig.maxRetries + 1,
               message: retryMsg,

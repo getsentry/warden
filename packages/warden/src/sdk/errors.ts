@@ -150,6 +150,8 @@ function isProviderUnavailableError(error: unknown): boolean {
 
   const message = error instanceof Error ? error.message : String(error);
   return (
+    // A stalled model call: the Pi runtime gave up waiting for the provider.
+    /Pi runtime timed out after \d+ms/i.test(message) ||
     /Claude Code process exited with code \d+/i.test(message) ||
     /Claude Code stderr:[\s\S]*\b(overloaded|rate limit|timed? out|timeout|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT)\b/i.test(message)
   );

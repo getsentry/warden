@@ -27,6 +27,7 @@ function providerUnavailableMessage(count: number, lastMessage: string): string 
  */
 export class ProviderFailureCircuitBreaker {
   private consecutiveProviderFailures = 0;
+  private consecutivePrimaryFailures = 0;
   private openReason?: CircuitBreakerReason;
   /** Avoid retaining sensitive runner options or adding them to the serializable reason. */
   private providerContextScope?: WeakRef<object>;
@@ -41,6 +42,26 @@ export class ProviderFailureCircuitBreaker {
 
   get reason(): CircuitBreakerReason | undefined {
     return this.openReason;
+  }
+
+  /**
+   * True once the primary model has failed enough times in a row that the run
+   * should go straight to the fallback model. It stays true for the rest of the
+   * run, so a flapping provider does not bounce work between models.
+   */
+  get primaryUnavailable(): boolean {
+    return this.consecutivePrimaryFailures >= this.maxConsecutiveProviderFailures;
+  }
+
+  /** Record a primary-model provider failure that a fallback model retries. */
+  recordPrimaryFailure(): void {
+    this.consecutivePrimaryFailures++;
+  }
+
+  /** Reset the primary-model failure streak, unless the run already gave up on it. */
+  recordPrimarySuccess(): void {
+    if (this.primaryUnavailable) return;
+    this.consecutivePrimaryFailures = 0;
   }
 
   recordSuccess(): void {
