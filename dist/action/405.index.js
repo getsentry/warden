@@ -1212,39 +1212,41 @@ function withStreamIdleTimeout(stream, idleMs) {
         const inner = await stream(model, context, { ...options, signal: request.signal });
         const outer = (0,event_stream/* createAssistantMessageEventStream */.sM)();
         let partial;
-        let stalled = false;
+        let finished = false;
         let timer;
-        const onStall = () => {
-            stalled = true;
-            request.abort();
+        // End the call as a provider error that keeps whatever already streamed.
+        const fail = (errorMessage) => {
+            if (finished)
+                return;
+            finished = true;
             const base = partial ?? { role: 'assistant', content: [] };
-            outer.push({
-                type: 'error',
-                reason: 'error',
-                error: {
-                    ...base,
-                    stopReason: 'error',
-                    errorMessage: `Provider stream stalled: no data for ${Math.round(idleMs / 1000)}s`,
-                },
-            });
-            // Close even if the transport ignores the abort.
+            outer.push({ type: 'error', reason: 'error', error: { ...base, stopReason: 'error', errorMessage } });
             outer.end();
         };
         const resetTimer = () => {
             clearTimeout(timer);
-            timer = setTimeout(onStall, idleMs);
+            timer = setTimeout(() => {
+                fail(`Provider stream stalled: no data for ${Math.round(idleMs / 1000)}s`);
+                request.abort();
+            }, idleMs);
         };
         void (async () => {
             resetTimer();
             try {
                 for await (const event of inner) {
-                    if (stalled)
+                    if (finished)
                         break;
                     if ('partial' in event)
                         partial = event.partial;
+                    if (event.type === 'done' || event.type === 'error')
+                        finished = true;
                     resetTimer();
                     outer.push(event);
                 }
+                fail('Provider stream ended without a result');
+            }
+            catch (error) {
+                fail(error instanceof Error ? error.message : String(error));
             }
             finally {
                 clearTimeout(timer);
@@ -1416,12 +1418,6 @@ const UNSUPPORTED_TOOLS = ['WebFetch', 'WebSearch'];
 const DEFAULT_PI_PROVIDER_MAX_RETRIES = 2;
 const PI_SKILL_PROVIDER_MAX_RETRIES = 0;
 const PI_MODEL_REFRESH_TIMEOUT_MS = 15_000;
-/**
- * Output cap for one skill model call. Normal calls use a small fraction of
- * it. Without a cap, a runaway generation can stream to the model's full
- * output limit for close to an hour.
- */
-const PI_SKILL_MAX_OUTPUT_TOKENS = 32_000;
 const activeProviderCatalogRefreshes = new Map();
 const PI_TOOL_NAMES = {
     Read: ['read'],
@@ -2194,11 +2190,10 @@ const piRuntime = {
                     abortController,
                     parentSpan: span,
                     traceRecorder: request.traceRecorder,
-                    maxTokens: PI_SKILL_MAX_OUTPUT_TOKENS,
                     streamIdleTimeoutMs: PI_STREAM_IDLE_TIMEOUT_MS,
                 });
                 run.warnings.unshift(...skillTools.warnings);
-                const result = normalizePiResult(run, PI_SKILL_MAX_OUTPUT_TOKENS);
+                const result = normalizePiResult(run);
                 if (result) {
                     if (run.lastAssistant?.provider) {
                         span.setAttribute('gen_ai.provider.name', run.lastAssistant.provider);
