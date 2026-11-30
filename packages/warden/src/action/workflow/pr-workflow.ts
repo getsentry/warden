@@ -652,6 +652,7 @@ function checkHistoryFor(
     pullNumber: context.pullRequest.number,
     headSha: context.pullRequest.headSha,
     baseSha: context.pullRequest.baseSha,
+    beforeSha: context.pullRequest.beforeSha,
     warn: warnAction,
   });
 }

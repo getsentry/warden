@@ -3,7 +3,8 @@
  *
  * A skill check that completes cleanly records a fingerprint of the skill and
  * its effective config in the check run `external_id`. On a later push, Warden
- * finds the newest earlier PR commit with a matching check, rebuilds that
+ * finds the newest earlier PR commit with a matching check (including the
+ * previous head, which a force-push drops from the PR commits), rebuilds that
  * commit's PR diff, and skips current hunks whose content was already
  * reviewed there. Hunks match on file path plus hunk body, not line numbers,
  * so rebases and merges from the base branch do not trigger re-review of
@@ -343,6 +344,8 @@ interface BaselineSourceOptions {
   pullNumber: number;
   headSha: string;
   baseSha: string;
+  /** PR head before this push. A force-push drops it from the PR commits, but its checks remain. */
+  beforeSha?: string;
   warn?: (message: string) => void;
 }
 
@@ -373,6 +376,10 @@ export function createIncrementalBaselineSource(
         .filter((sha) => sha !== options.headSha)
         .reverse()
         .slice(0, MAX_BASELINE_COMMITS);
+      const { beforeSha } = options;
+      if (beforeSha && beforeSha !== options.headSha && !candidates.includes(beforeSha)) {
+        candidates.unshift(beforeSha);
+      }
 
       for (const [rank, sha] of candidates.entries()) {
         const { data } = await octokit.checks.listForRef({
