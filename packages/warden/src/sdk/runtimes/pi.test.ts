@@ -474,37 +474,6 @@ describe('piRuntime.runSkill', () => {
     });
   });
 
-  it('fails a model call whose stream stalls behind provider keepalives', async () => {
-    // Regression: OpenRouter keepalive comments held a grok call open for 19 minutes.
-    vi.useFakeTimers();
-    try {
-      const stalled = createAssistantMessageEventStream();
-      const partial = assistantMessage({
-        content: [{ type: 'text', text: "I'll verify the pins." }],
-      }) as unknown as AssistantMessage;
-      let requestSignal: AbortSignal | undefined;
-      piMocks.session.agent.streamFunction = piMocks.streamFunction;
-      piMocks.streamFunction.mockImplementation((_model, _context, options: { signal?: AbortSignal }) => {
-        requestSignal = options.signal;
-        stalled.push({ type: 'start', partial });
-        return stalled;
-      });
-      piMocks.session.prompt.mockImplementation(async () => {
-        const response = await piMocks.session.agent.streamFunction(piMocks.model, { messages: [] }, {});
-        emitSuccessfulRun(await response.result());
-      });
-
-      const run = piRuntime.runSkill(baseSkillRequest());
-      await vi.advanceTimersByTimeAsync(120_000);
-      const { result } = await run;
-
-      expect(result).toMatchObject({ status: 'provider_error', errors: ['Provider stream stalled for 120s'] });
-      expect(requestSignal?.aborted).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('passes effort as Pi thinking level', async () => {
     await piRuntime.runSkill({
       ...baseSkillRequest(),
@@ -517,6 +486,40 @@ describe('piRuntime.runSkill', () => {
     expect(createAgentSession).toHaveBeenCalledWith(expect.objectContaining({
       thinkingLevel: 'max',
     }));
+  });
+
+  it('fails a model call whose stream stalls behind provider keepalives', async () => {
+    // Regression: OpenRouter keepalive comments held a grok call open for 19 minutes.
+    vi.useFakeTimers();
+    try {
+      const stalled = createAssistantMessageEventStream();
+      const partial = assistantMessage({
+        content: [{ type: 'text', text: "I'll verify the pins." }],
+      }) as unknown as AssistantMessage;
+      let requestSignal: AbortSignal | undefined;
+      let requestMaxTokens: number | undefined;
+      piMocks.session.agent.streamFunction = piMocks.streamFunction;
+      piMocks.streamFunction.mockImplementation((_model, _context, options: { signal?: AbortSignal; maxTokens?: number }) => {
+        requestSignal = options.signal;
+        requestMaxTokens = options.maxTokens;
+        stalled.push({ type: 'start', partial });
+        return stalled;
+      });
+      piMocks.session.prompt.mockImplementation(async () => {
+        const response = await piMocks.session.agent.streamFunction(piMocks.model, { messages: [] }, {});
+        emitSuccessfulRun(await response.result());
+      });
+
+      const run = piRuntime.runSkill(baseSkillRequest());
+      await vi.advanceTimersByTimeAsync(120_000);
+      const { result } = await run;
+
+      expect(result).toMatchObject({ status: 'provider_error', errors: ['Provider stream stalled: no data for 120s'] });
+      expect(requestSignal?.aborted).toBe(true);
+      expect(requestMaxTokens).toBe(32_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('warns when requested tools cannot be mapped safely to Pi', async () => {

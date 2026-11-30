@@ -49,7 +49,7 @@ export function withStreamIdleTimeout<M, C, O extends { signal?: AbortSignal }>(
         error: {
           ...base,
           stopReason: 'error',
-          errorMessage: `Provider stream stalled for ${Math.round(idleMs / 1000)}s`,
+          errorMessage: `Provider stream stalled: no data for ${Math.round(idleMs / 1000)}s`,
         },
       });
       // Close even if the transport ignores the abort.

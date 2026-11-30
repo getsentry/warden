@@ -75,6 +75,12 @@ const DEFAULT_PI_PROVIDER_MAX_RETRIES = 2;
 const PI_SKILL_PROVIDER_MAX_RETRIES = 0;
 const PI_MODEL_REFRESH_TIMEOUT_MS = 15_000;
 /**
+ * Output cap for one skill model call. Normal calls stay far below it, and
+ * whole sessions have a p99 near 16k. Without a cap, runaway generations
+ * stream to the model's ~500k-token limit for close to an hour.
+ */
+const PI_SKILL_MAX_OUTPUT_TOKENS = 32_000;
+/**
  * Share one network catalog refresh per provider across concurrent Pi prompts.
  * Waiters can stop waiting via their own abort signal without cancelling shared
  * work until the last waiter leaves.
@@ -1064,10 +1070,11 @@ export const piRuntime: Runtime = {
             abortController,
             parentSpan: span,
             traceRecorder: request.traceRecorder,
+            maxTokens: PI_SKILL_MAX_OUTPUT_TOKENS,
             streamIdleTimeoutMs: PI_STREAM_IDLE_TIMEOUT_MS,
           });
           run.warnings.unshift(...skillTools.warnings);
-          const result = normalizePiResult(run);
+          const result = normalizePiResult(run, PI_SKILL_MAX_OUTPUT_TOKENS);
 
           if (result) {
             if (run.lastAssistant?.provider) {
