@@ -26,7 +26,7 @@ overrides:
   undici@5.28.4: 6.28.1
   undici@5.29.0: 6.28.1
   undici@>=8.0.0 <8.10.2: 8.10.2
-  zod@>=4.0.0 <4.6.6: 4.6.7
+  zod@<4.6.6: 4.6.7
   react: 19.2.6
   react-dom: 19.2.6
 
@@ -6449,9 +6449,6 @@ packages:
     peerDependencies:
       zod: 4.6.7
 
-  zod@3.22.4:
-    resolution: {integrity: sha512-iC+8Io04lddc+mVqQ9AZ7OQ2MrUKGN+oIQyq1vemgt46jwCwLfhq7/pwnBnNXXXZb8VTVLKwp9EDkx+ryxIWmg==}
-
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
@@ -8740,7 +8737,7 @@ snapshots:
       srvx: 0.11.16
       ts-morph: 12.0.0
       tsx: 4.21.0
-      zod: 3.22.4
+      zod: 4.6.7
     transitivePeerDependencies:
       - '@emnapi/core'
       - '@emnapi/runtime'
@@ -8820,7 +8817,7 @@ snapshots:
       fs-extra: 11.1.0
       path-to-regexp: 8.4.2
       ts-morph: 12.0.0
-      zod: 3.22.4
+      zod: 4.6.7
     transitivePeerDependencies:
       - '@emnapi/core'
       - '@emnapi/runtime'
@@ -8907,7 +8904,7 @@ snapshots:
       fs-extra: 11.1.0
       path-to-regexp: 8.4.2
       ts-morph: 12.0.0
-      zod: 3.22.4
+      zod: 4.6.7
     transitivePeerDependencies:
       - '@emnapi/core'
       - '@emnapi/runtime'
@@ -9029,7 +9026,7 @@ snapshots:
       js-yaml: 4.3.2
       minimatch: 10.2.5
       smol-toml: 1.9.0
-      zod: 3.22.4
+      zod: 4.6.7
 
   '@vercel/python@9.2.0(@vercel/build-utils@14.5.1)':
     dependencies:
@@ -12914,8 +12911,6 @@ snapshots:
   zod-to-json-schema@3.25.2(zod@4.6.7):
     dependencies:
       zod: 4.6.7
-
-  zod@3.22.4: {}
 
   zod@4.6.7: {}
 
