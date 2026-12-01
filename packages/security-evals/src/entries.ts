@@ -8,7 +8,7 @@ const CORPUS_PATH = join(
   '..', '..', 'docs', 'src', 'data', 'benchmarking', 'sentry-vulnerability-corpus.json',
 );
 
-/** Hand-picked cases for bug classes the corpus does not cover, one directory per owning skill. */
+/** Cases for bugs the corpus does not cover, one JSON file each. */
 export const CASES_DIR = join(import.meta.dirname, '..', 'cases');
 
 /** Summary the scaffolder writes. The validator rejects any case that still has it. */
@@ -56,7 +56,7 @@ const RelativePath = z.string().min(1).refine(
 );
 
 /**
- * One file under `cases/<owning-skill>/`. A bug case pairs with a clean case
+ * One file under `cases/`. A bug case pairs with a clean case
  * that shares its source, targets, and summary at the fixed ref, unless
  * `noClean` says why it cannot.
  */
@@ -75,10 +75,9 @@ export const CaseSchema = z.object({
 
 export type CaseData = z.infer<typeof CaseSchema>;
 
-/** A parsed case file and the skill directory that owns it. */
+/** A parsed case file. Its id is the file name without `.json`. */
 export interface CaseFile {
   id: string;
-  owner: string;
   data: CaseData;
 }
 
@@ -97,20 +96,18 @@ export function loadCorpusEntries(path = CORPUS_PATH): SuiteEntry[] {
   }));
 }
 
-/** Parse every case file. Ids read as `<owning-skill>/<case>`. A bad file throws with its path. */
+/** Parse every case file. A bad file throws with its path. */
 export function loadCaseFiles(dir = CASES_DIR): CaseFile[] {
-  return readdirSync(dir, { withFileTypes: true })
-    .filter((owner) => owner.isDirectory())
-    .flatMap((owner) => readdirSync(join(dir, owner.name))
-      .filter((file) => file.endsWith('.json'))
-      .map((file) => {
-        const path = join(dir, owner.name, file);
-        const parsed = CaseSchema.safeParse(JSON.parse(readFileSync(path, 'utf8')));
-        if (!parsed.success) {
-          throw new Error(`${path}: ${z.prettifyError(parsed.error)}`);
-        }
-        return { id: `${owner.name}/${basename(file, '.json')}`, owner: owner.name, data: parsed.data };
-      }))
+  return readdirSync(dir)
+    .filter((file) => file.endsWith('.json'))
+    .map((file) => {
+      const path = join(dir, file);
+      const parsed = CaseSchema.safeParse(JSON.parse(readFileSync(path, 'utf8')));
+      if (!parsed.success) {
+        throw new Error(`${path}: ${z.prettifyError(parsed.error)}`);
+      }
+      return { id: basename(file, '.json'), data: parsed.data };
+    })
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
@@ -129,7 +126,7 @@ export function loadCaseEntries(dir = CASES_DIR): SuiteEntry[] {
 
 /**
  * Keep entries matching any filter. A filter is an exact id, or a prefix
- * ending in `*` (`wrdn-dos-review/*`, `sentry-vuln-0*`). No filters keeps all.
+ * ending in `*` (`relay-*`, `sentry-vuln-0*`). No filters keeps all.
  */
 export function filterEntries(entries: SuiteEntry[], filters: string[]): SuiteEntry[] {
   if (filters.length === 0) return entries;

@@ -9,8 +9,8 @@ export const VERDICT_RULES = {
   minRepeats: 3,
   /** Share of repeats that makes a catch reliable: 2 of 3. */
   reliableHitRate: 2 / 3,
-  /** Bug cases under `cases/<skill>/` with full evidence before zero unique catches means anything. */
-  minOwnedBugCases: 5,
+  /** Bug entries with full evidence in both lanes before zero unique catches means anything. */
+  minBugEntries: 5,
 } as const;
 
 export type VerdictName = 'earns-keep' | 'no-unique-catches' | 'insufficient-evidence';
@@ -22,14 +22,14 @@ export interface SkillVerdict {
   uniqueCatches: string[];
   /** Bugs this skill caught at least once that security-review did not catch reliably. More repeats settle them. */
   unsettled: string[];
-  /** Bug cases the skill owns: how many have full evidence, out of how many were selected. */
-  ownedBugCases: { evidence: number; selected: number };
+  /** Bug entries with full evidence in both lanes. */
+  evidence: number;
   /** Entry runs that errored in this lane or in security-review. Any error blocks a verdict. */
   errors: number;
 }
 
 const rate = (tally: Tally): number => tally.hits / tally.runs;
-const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
+const plural = (count: number, word: string, many = `${word}s`): string => `${count} ${count === 1 ? word : many}`;
 
 /**
  * Decide whether a wrdn-* skill catches bugs security-review misses. Only two
@@ -37,7 +37,7 @@ const plural = (count: number, word: string): string => `${count} ${word}${count
  * insufficient evidence, never a quiet zero.
  */
 export function judgeSkill(results: SuiteResults, skill: string): SkillVerdict {
-  const { minRepeats, reliableHitRate, minOwnedBugCases } = VERDICT_RULES;
+  const { minRepeats, reliableHitRate, minBugEntries } = VERDICT_RULES;
   const entries = Object.entries(results.entries);
   const errors = entries.reduce((sum, [, entry]) => sum
     + (entry.lanes[skill]?.errors ?? 0) + (entry.lanes[REFERENCE_SKILL]?.errors ?? 0), 0);
@@ -57,16 +57,14 @@ export function judgeSkill(results: SuiteResults, skill: string): SkillVerdict {
     .filter(({ id, mine, reference }) => !uniqueCatches.includes(id)
       && mine.hits > 0 && rate(reference) < reliableHitRate)
     .map(({ id }) => id);
-  const owned = entries.filter(([id, entry]) => entry.source === 'case' && entry.kind === 'bug'
-    && id.startsWith(`${skill}/`));
-  const ownedEvidence = compared.filter(({ id, full }) => full && id.startsWith(`${skill}/`)).length;
+  const evidence = compared.filter(({ full }) => full).length;
 
   const verdict = (name: VerdictName, reason: string): SkillVerdict => ({
     verdict: name,
     reason,
     uniqueCatches,
     unsettled,
-    ownedBugCases: { evidence: ownedEvidence, selected: owned.length },
+    evidence,
     errors,
   });
 
@@ -84,10 +82,10 @@ export function judgeSkill(results: SuiteResults, skill: string): SkillVerdict {
     return verdict('insufficient-evidence', `${plural(unsettled.length, 'bug')} it caught that ${REFERENCE_SKILL} `
       + `did not catch reliably; more repeats settle ${unsettled.length === 1 ? 'it' : 'them'}`);
   }
-  if (ownedEvidence < minOwnedBugCases) {
-    return verdict('insufficient-evidence', `${ownedEvidence} owned bug cases with ${minRepeats}+ repeats in both lanes, `
-      + `needs ${minOwnedBugCases} (${owned.length} selected)`);
+  if (evidence < minBugEntries) {
+    return verdict('insufficient-evidence', `${plural(evidence, 'bug entry', 'bug entries')} with ${minRepeats}+ repeats `
+      + `in both lanes, needs ${minBugEntries}`);
   }
-  return verdict('no-unique-catches', `0 unique catches across ${ownedEvidence} owned bug cases and `
-    + `${plural(compared.length, 'bug entry')} overall at ${minRepeats}+ repeats`);
+  return verdict('no-unique-catches', `0 unique catches across ${plural(evidence, 'bug entry', 'bug entries')} `
+    + `at ${minRepeats}+ repeats`);
 }

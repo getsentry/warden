@@ -23,10 +23,7 @@ export function validateSuite(args: {
     problems.push(`${id}: duplicate entry id`);
   }
 
-  for (const { id, owner, data } of cases) {
-    if (!skills.includes(owner)) {
-      problems.push(`${id}: cases/${owner} is not a matrix skill (${skills.join(', ')})`);
-    }
+  for (const { id, data } of cases) {
     if (data.summary.trim() === SUMMARY_TODO || data.summary.trim().startsWith('TODO')) {
       problems.push(`${id}: summary is still the TODO placeholder`);
     }
@@ -39,14 +36,14 @@ export function validateSuite(args: {
   }
 
   const clean = cases.filter((file) => file.data.kind === 'clean');
-  for (const { id, owner, data } of cases.filter((file) => file.data.kind === 'bug')) {
+  for (const { id, data } of cases.filter((file) => file.data.kind === 'bug')) {
     for (const other of clean) {
       if (other.data.repository === data.repository && other.data.ref === data.ref
         && other.data.targets.some((target) => data.targets.includes(target))) {
         problems.push(`${id}: clean case ${other.id} pins the same code`);
       }
     }
-    const twins = clean.filter((other) => other.owner === owner && other.data.source === data.source
+    const twins = clean.filter((other) => other.data.source === data.source
       && other.data.repository === data.repository && other.data.ref !== data.ref
       && sameTargets(other.data.targets, data.targets));
     const [twin] = twins;

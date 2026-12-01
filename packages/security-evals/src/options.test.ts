@@ -22,14 +22,14 @@ describe('resolveSuiteOptions', () => {
   it('reads filters and overrides from env', () => {
     const options = resolveSuiteOptions({
       WARDEN_SECURITY_EVALS_SKILLS: 'wrdn-pii, security-review',
-      WARDEN_SECURITY_EVALS_ENTRIES: 'wrdn-pii/*',
+      WARDEN_SECURITY_EVALS_ENTRIES: 'relay-*',
       WARDEN_SECURITY_EVALS_REPEATS: '3',
       WARDEN_SECURITY_EVALS_BASELINE: 'none',
       WARDEN_SECURITY_EVALS_SKILLS_REPO: '/src/warden-skills',
     });
     expect(options.skillsRepo).toBe('/src/warden-skills');
     expect(options.skills).toEqual(['wrdn-pii', 'security-review']);
-    expect(options.entries).toEqual(['wrdn-pii/*']);
+    expect(options.entries).toEqual(['relay-*']);
     expect(options.repeats).toBe(3);
     expect(options.baseline).toBeUndefined();
   });

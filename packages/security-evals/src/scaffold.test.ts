@@ -84,11 +84,11 @@ describe('scaffoldCase', () => {
 
   it('writes the bug at the fix parent and the clean twin at the fix', async () => {
     const url = 'https://github.com/getsentry/sentry/pull/108555';
-    const result = await scaffoldCase({ url, skill: 'wrdn-dos-review', github: github(), casesDir });
+    const result = await scaffoldCase({ url, github: github(), casesDir });
 
     expect(result).toMatchObject({
-      bugId: 'wrdn-dos-review/fix-eap-limit-nesting-depth-in-encode-value',
-      cleanId: 'wrdn-dos-review/fix-eap-limit-nesting-depth-in-encode-value-fixed',
+      bugId: 'fix-eap-limit-nesting-depth-in-encode-value',
+      cleanId: 'fix-eap-limit-nesting-depth-in-encode-value-fixed',
       bugRef: PARENT,
       fixRef: FIX,
       targets: ['src/sentry/eventstream/item_helpers.py'],
@@ -107,7 +107,6 @@ describe('scaffoldCase', () => {
   it('writes a pair the validator rejects only for its TODO summary', async () => {
     await scaffoldCase({
       url: `https://github.com/getsentry/sentry/commit/${FIX}`,
-      skill: 'wrdn-dos-review',
       name: 'eap-item-encode',
       github: github(),
       casesDir,
@@ -116,23 +115,22 @@ describe('scaffoldCase', () => {
       cases: loadCaseFiles(casesDir), corpus: [], skills: MATRIX_SKILLS, baseline: createResults([]),
     });
     expect(problems).toEqual([
-      'wrdn-dos-review/eap-item-encode: summary is still the TODO placeholder',
-      'wrdn-dos-review/eap-item-encode-fixed: summary is still the TODO placeholder',
+      'eap-item-encode: summary is still the TODO placeholder',
+      'eap-item-encode-fixed: summary is still the TODO placeholder',
     ]);
   });
 
-  it('refuses unmerged pull requests, unknown skills, fixes with no target, and overwrites', async () => {
+  it('refuses unmerged pull requests, fixes with no target, and overwrites', async () => {
     const url = 'https://github.com/getsentry/sentry/pull/1';
     await expect(scaffoldCase({
-      url, skill: 'wrdn-dos-review', casesDir, github: github({ pull: async () => ({ title: 't', mergeCommit: null }) }),
+      url, casesDir, github: github({ pull: async () => ({ title: 't', mergeCommit: null }) }),
     })).rejects.toThrow('is not merged');
-    await expect(scaffoldCase({ url, skill: 'wrdn-nope', casesDir, github: github() })).rejects.toThrow('Unknown skill');
     await expect(scaffoldCase({
-      url, skill: 'wrdn-dos-review', casesDir, github: github({ compare: async () => [FILES[1]!] }),
+      url, casesDir, github: github({ compare: async () => [FILES[1]!] }),
     })).rejects.toThrow('modified no non-test .py or .ts file');
 
-    await scaffoldCase({ url, skill: 'wrdn-dos-review', name: 'same', casesDir, github: github() });
-    await expect(scaffoldCase({ url, skill: 'wrdn-dos-review', name: 'same', casesDir, github: github() }))
+    await scaffoldCase({ url, name: 'same', casesDir, github: github() });
+    await expect(scaffoldCase({ url, name: 'same', casesDir, github: github() }))
       .rejects.toThrow('Case already exists');
   });
 });

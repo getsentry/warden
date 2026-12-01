@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -18,9 +18,9 @@ describe('loadCorpusEntries', () => {
 });
 
 describe('loadCaseEntries', () => {
-  it('names cases by owning skill and keeps clean cases separate', () => {
+  it('names cases by file and keeps clean cases separate', () => {
     const cases = loadCaseEntries();
-    expect(cases.map((c) => c.id)).toContain('wrdn-dos-review/sentry-grouping-url-regex-backtracking');
+    expect(cases.map((c) => c.id)).toContain('sentry-grouping-url-regex-backtracking');
     expect(cases.filter((c) => c.kind === 'clean').length).toBeGreaterThan(0);
     expect(cases.every((c) => /^[0-9a-f]{40}$/.test(c.ref) && c.targets.length > 0)).toBe(true);
   });
@@ -28,12 +28,11 @@ describe('loadCaseEntries', () => {
   it('rejects a malformed case with its path', () => {
     const dir = mkdtempSync(join(tmpdir(), 'security-evals-cases-'));
     try {
-      mkdirSync(join(dir, 'wrdn-pii'));
-      writeFileSync(join(dir, 'wrdn-pii', 'leak.json'), JSON.stringify({
+      writeFileSync(join(dir, 'leak.json'), JSON.stringify({
         kind: 'clean', summary: 's', repository: 'getsentry/sentry', ref: 'a'.repeat(40),
         targets: ['x.py'], source: 'https://github.com/getsentry/sentry/pull/1', noClean: 'why',
       }));
-      expect(() => loadCaseFiles(dir)).toThrow(/wrdn-pii\/leak\.json:[\s\S]*noClean only applies to bug cases/);
+      expect(() => loadCaseFiles(dir)).toThrow(/leak\.json:[\s\S]*noClean only applies to bug cases/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -41,10 +40,10 @@ describe('loadCaseEntries', () => {
 });
 
 describe('filterEntries', () => {
-  const entries = [entry('sentry-vuln-001', 'a', ['x.py']), entry('wrdn-authz/scim', 'b', ['y.py'])];
+  const entries = [entry('sentry-vuln-001', 'a', ['x.py']), entry('sentry-scim', 'b', ['y.py'])];
 
   it('matches exact ids and trailing-star prefixes', () => {
-    expect(filterEntries(entries, ['wrdn-authz/*']).map((e) => e.id)).toEqual(['wrdn-authz/scim']);
+    expect(filterEntries(entries, ['sentry-scim*']).map((e) => e.id)).toEqual(['sentry-scim']);
     expect(filterEntries(entries, ['sentry-vuln-001']).map((e) => e.id)).toEqual(['sentry-vuln-001']);
     expect(filterEntries(entries, [])).toBe(entries);
   });

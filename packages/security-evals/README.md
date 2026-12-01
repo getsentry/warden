@@ -13,12 +13,13 @@ workflow. It costs real money. Run it on purpose.
 - **Corpus entries**: one per finding in
   `packages/docs/src/data/benchmarking/sentry-vulnerability-corpus.json`
   (86 entries, 6 SHAs, 79 files).
-- **Cases**: `cases/<owning-skill>/*.json`, for bug classes the corpus barely
-  covers (authz production catches, DoS, data exfiltration, code execution).
-  Cases named `<repo>-<pr>-*` with a `noClean` reason are harvested from
-  production: a Warden comment that only the owning `wrdn-*` skill posted (no
-  security-review or code-review comment on the same issue), on a PR where
-  Warden later detected a fix. `ref` is the commit the comment was on.
+- **Cases**: `cases/*.json`, one known finding each, for bugs the corpus
+  barely covers (authz, DoS, PII, data exfiltration, code execution). A case
+  is just the finding; it does not belong to any skill, and every lane is
+  scored on every case. Cases named `<repo>-<pr>-*` with a `noClean` reason
+  are harvested from production: a Warden comment that only a `wrdn-*` skill
+  posted (no security-review or code-review comment on the same issue), on a
+  PR where Warden later detected a fix. `ref` is the commit the comment was on.
   `kind: "bug"` is a known bug at `ref`. `kind: "clean"` is the same code after
   the fix; a hit there is a false positive.
 
@@ -32,8 +33,8 @@ classes, and permission checks the way they do in production.
 # Every lane over every entry
 pnpm evals:security
 
-# One candidate lane on its own cases, three passes; other lanes come from the baseline
-pnpm evals:security --skills wrdn-dos-review --entries 'wrdn-dos-review/*' --repeats 3
+# One candidate lane, three passes, relay cases only; other lanes come from the baseline
+pnpm evals:security --skills wrdn-dos-review --entries 'relay-*' --repeats 3
 ```
 
 The suite clones each repository the selected entries pin, plus
@@ -108,24 +109,23 @@ thresholds live in `VERDICT_RULES` in `src/verdict.ts`.
 | verdict | when |
 | --- | --- |
 | `earns-keep` | At least one bug the skill caught in 2 of 3 repeats (or better) that security-review caught in none, both lanes at 3+ repeats. |
-| `no-unique-catches` | No such bug, nothing unsettled, and at least 5 bug cases under `cases/<skill>/` with 3+ repeats in both lanes. |
-| `insufficient-evidence` | Anything else: an errored entry in either lane, no security-review lane, fewer than 5 owned bug cases, fewer than 3 repeats, or a bug the skill caught that security-review caught only some of the time. |
+| `no-unique-catches` | No such bug, nothing unsettled, and at least 5 bug entries with 3+ repeats in both lanes. |
+| `insufficient-evidence` | Anything else: an errored entry in either lane, no security-review lane, fewer than 5 bug entries, fewer than 3 repeats, or a bug the skill caught that security-review caught only some of the time. |
 
-Corpus entries can produce an `earns-keep`, but only owned cases count toward
-the 5. `no-unique-catches` across a real case set is the evidence for
-dropping a skill. A bare zero from one pass is not.
+`no-unique-catches` across the whole suite is the evidence for dropping a
+skill. A bare zero from one pass is not.
 
 ## Adding a case
 
-A good case is a real bug that was fixed, squarely in the owning skill's
-domain, and traceable inside the repository at that ref. Synthetic code and
+A good case is a real bug that was fixed and is traceable inside the
+repository at that ref. Synthetic code and
 bugs that need another service to explain do not belong here.
 
 ```bash
-pnpm evals:security:add https://github.com/getsentry/sentry/pull/<n> --skill wrdn-dos-review
+pnpm evals:security:add https://github.com/getsentry/sentry/pull/<n>
 ```
 
-It writes `cases/<skill>/<name>.json` (the bug, at the fix commit's parent)
+It writes `cases/<name>.json` (the bug, at the fix commit's parent)
 and `<name>-fixed.json` (the clean twin, at the fix). Targets are the non-test
 `.py` and `.ts` files the fix modified; it prints anything it skipped. A
 commit URL works too. The name comes from the PR title; `--name <slug>` picks
@@ -136,11 +136,10 @@ Then:
 1. Write `summary` in both files: one sentence naming the bug and where it
    lives. The judge matches findings against it.
 2. `pnpm -C packages/security-evals test`. The suite validator checks the
-   schema, unique ids, no overlap with the corpus, a known skill directory,
-   no TODO summary, a clean twin or a `noClean` reason, and that the baseline
+   schema, unique ids, no overlap with the corpus, no TODO summary, a clean twin or a `noClean` reason, and that the baseline
    only names entries that exist. It runs in CI with no model and no clone.
 3. Run it for real:
-   `pnpm evals:security --skills security-review,<skill> --entries <skill>/<name>,<skill>/<name>-fixed --repeats 3`.
+   `pnpm evals:security --entries <name>,<name>-fixed --repeats 3`.
    A case no lane ever finds is still a valid case; say so in the PR.
 
 Drop the clean twin only when the fix is not pinnable, and say why in
@@ -170,12 +169,10 @@ adding cases you want compared for free.
 
 ## Known gaps
 
-- Owned bug cases today: wrdn-authz 14, wrdn-dos-review 30, wrdn-data-exfil 9,
-  wrdn-code-execution 3, wrdn-pii 28. A skill below 5 reads
-  `insufficient-evidence` unless it earns its keep outright. Code execution is
-  short because fixed, attacker-reachable command, template, or deserialization
-  bugs are rare in getsentry history; most "injection" fixes are workflow YAML
-  or latent hardening with no untrusted input.
+- Code execution bugs are thin (3 cases): fixed, attacker-reachable command,
+  template, or deserialization bugs are rare in getsentry history; most
+  "injection" fixes are workflow YAML or latent hardening with no untrusted
+  input.
 - The corpus has almost no DoS or exfiltration entries. Cases have to carry
   those skills.
 - Harvested cases come from public repositories only. Private-repo findings

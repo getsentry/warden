@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseGitHubPullRequestUrl, slugifyEvalName } from '../../evals/src/scaffold.js';
 import { CASES_DIR, CaseSchema, SUMMARY_TODO, type CaseData } from './entries.js';
-import { MATRIX_SKILLS } from './options.js';
 
 /** A file the fix touched, as GitHub's compare API reports it. */
 export interface ChangedFile {
@@ -78,16 +77,12 @@ export interface ScaffoldedCase {
  */
 export async function scaffoldCase(args: {
   url: string;
-  skill: string;
   github: GitHubReader;
   name?: string;
   force?: boolean;
   casesDir?: string;
 }): Promise<ScaffoldedCase> {
-  const { url, skill, github, casesDir = CASES_DIR } = args;
-  if (!(MATRIX_SKILLS as readonly string[]).includes(skill)) {
-    throw new Error(`Unknown skill ${skill}. Choose from ${MATRIX_SKILLS.join(', ')}`);
-  }
+  const { url, github, casesDir = CASES_DIR } = args;
   const change = parseChangeUrl(url);
   const { owner, repo } = change;
 
@@ -115,9 +110,8 @@ export async function scaffoldCase(args: {
   }
   const repository = `${owner}/${repo}`;
   const base = { summary: SUMMARY_TODO, repository, targets, source: url };
-  const dir = join(casesDir, skill);
-  const bugPath = join(dir, `${name}.json`);
-  const cleanPath = join(dir, `${name}-fixed.json`);
+  const bugPath = join(casesDir, `${name}.json`);
+  const cleanPath = join(casesDir, `${name}-fixed.json`);
   const cases: [string, CaseData][] = [
     [bugPath, CaseSchema.parse({ kind: 'bug', ...base, ref: bugRef })],
     [cleanPath, CaseSchema.parse({ kind: 'clean', ...base, ref: fixRef })],
@@ -126,15 +120,15 @@ export async function scaffoldCase(args: {
   if (existing.length > 0 && !args.force) {
     throw new Error(`Case already exists: ${existing.join(', ')}. Pass --force to overwrite.`);
   }
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(casesDir, { recursive: true });
   for (const [path, data] of cases) {
     writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
   }
 
   return {
     repository,
-    bugId: `${skill}/${name}`,
-    cleanId: `${skill}/${name}-fixed`,
+    bugId: name,
+    cleanId: `${name}-fixed`,
     bugPath,
     cleanPath,
     bugRef,
