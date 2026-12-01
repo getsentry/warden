@@ -1,0 +1,18 @@
+{
+  "given": "Command palette analytics exposes raw trace attribute values: The new `FilterActions` in `spansCommandPaletteActions.tsx` creates leaf command-palette actions by fetching raw trace attribute values from `/trace-items/attributes/$key/values/` and assigning each result to `display.label` (e.g., actual `user.email` or `client.ip` values).",
+  "files": [
+    "static/app/components/commandPalette/ui/commandPalette.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "788cbe1c2b3020d9cbe94c6c93615ed275e5321c"
+  },
+  "should_find": [
+    {
+      "finding": "Command palette analytics exposes raw trace attribute values: The new `FilterActions` in `spansCommandPaletteActions.tsx` creates leaf command-palette actions by fetching raw trace attribute values from `/trace-items/attributes/$key/values/` and assigning each result to `display.label` (e.g., actual `user.email` or `client.ip` values)."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/122129#discussion_r3795930822"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "given": "Explore query and org slug sent to Sentry metrics attributes: Drop free-form `search.formatString()` and customer `organization_slug` from Sentry metrics attributes; Explore queries often filter on emails, user IDs, or IPs and will persist unredacted in telemetry.",
+  "files": [
+    "static/app/views/explore/metrics/hooks/useMetricTimeseries.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "179b6c359564bc973dce7630e475d377e01f1eb7"
+  },
+  "should_find": [
+    {
+      "finding": "Explore query and org slug sent to Sentry metrics attributes: Drop free-form `search.formatString()` and customer `organization_slug` from Sentry metrics attributes; Explore queries often filter on emails, user IDs, or IPs and will persist unredacted in telemetry."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/126224#discussion_r4159911749"
+  }
+}

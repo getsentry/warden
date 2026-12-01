@@ -1,0 +1,18 @@
+{
+  "given": "ELF compressed-section decompression uses unlimited declared output size by default: An attacker-controlled compressed ELF section declares its uncompressed size in the compression header.",
+  "files": [
+    "symbolic-debuginfo/src/elf.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/symbolic",
+    "ref": "7599615de1fc9fd4ae5f1d30f0ab8ba48191a852"
+  },
+  "should_find": [
+    {
+      "finding": "ELF compressed-section decompression uses unlimited declared output size by default: An attacker-controlled compressed ELF section declares its uncompressed size in the compression header."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/symbolic/pull/1063#discussion_r3894133804"
+  }
+}

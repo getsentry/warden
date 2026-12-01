@@ -3,6 +3,7 @@ import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, existsSync } from
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { runLocalSkill } from '@sentry/warden';
+import { setupCheckoutRepo } from './checkout.js';
 import { evalFixtureRepoPath, singleEvalFixtureSourceRepository } from './fixtures.js';
 import { formatEvalId } from './names.js';
 import type { EvalMeta } from './types.js';
@@ -61,14 +62,33 @@ function execGit(args: string[], cwd: string): string {
 }
 
 /**
+ * Copy the skill into `<repoDir>/.warden/skills`. A directory skill
+ * (skill-name/SKILL.md) is copied whole to keep scripts/ and references/.
+ */
+function installEvalSkill(skillPath: string, repoDir: string): void {
+  const skillSrcDir = dirname(skillPath);
+  const skillDestDir = join(repoDir, '.warden', 'skills');
+  mkdirSync(skillDestDir, { recursive: true });
+  if (existsSync(join(skillSrcDir, 'SKILL.md'))) {
+    cpSync(skillSrcDir, join(skillDestDir, basename(skillSrcDir)), { recursive: true });
+  } else {
+    copyFileSync(skillPath, join(skillDestDir, basename(skillPath)));
+  }
+}
+
+/**
  * Set up a temporary git repository for an eval scenario.
  *
  * Creates a real git repo with a `main` commit containing the skill definition
  * and an `eval` branch containing only fixture files. This gives
  * the agent a real git environment to explore with Read/Grep and produces
- * real git diffs for the pipeline to parse.
+ * real git diffs for the pipeline to parse. A scenario with `checkout` scans
+ * its files inside a worktree of that commit instead; see `setupCheckoutRepo`.
  */
 export function setupEvalRepo(meta: EvalMeta, log: (msg: string) => void): string {
+  if (meta.checkout) {
+    return setupCheckoutRepo(meta.checkout, meta.filePaths, meta.name, (repoDir) => installEvalSkill(meta.skillPath, repoDir), log);
+  }
   const tmpDir = mkdtempSync(join(tmpdir(), `warden-eval-${meta.name}-`));
 
   try {
@@ -84,22 +104,8 @@ export function setupEvalRepo(meta: EvalMeta, log: (msg: string) => void): strin
       git(['remote', 'add', 'origin', `https://github.com/${sourceRepository}.git`]);
     }
 
-    // Copy skill into repo. If it lives in a directory (skill-name/SKILL.md),
-    // copy the whole directory to preserve resource subdirs (scripts/, references/).
-    // For flat .md files, just copy the single file. Commit it on main so eval
-    // diffs contain only fixture code, not the skill used to run the eval.
-    const skillSrcDir = dirname(meta.skillPath);
-    const skillMarker = join(skillSrcDir, 'SKILL.md');
-    const skillDestDir = join(tmpDir, '.warden', 'skills');
-    mkdirSync(skillDestDir, { recursive: true });
-
-    if (existsSync(skillMarker)) {
-      // Directory-format skill: copy entire directory to preserve resources
-      const skillDirName = basename(skillSrcDir);
-      cpSync(skillSrcDir, join(skillDestDir, skillDirName), { recursive: true });
-    } else {
-      copyFileSync(meta.skillPath, join(skillDestDir, basename(meta.skillPath)));
-    }
+    // Commit the skill on main so eval diffs contain only fixture code.
+    installEvalSkill(meta.skillPath, tmpDir);
 
     for (const srcPath of meta.supportingFilePaths ?? []) {
       copyFixtureIntoRepo(srcPath, tmpDir);
@@ -192,8 +198,9 @@ export async function runEvalSkill(
       try {
         return await runLocalSkill({
           skillPath,
-          base: 'main',
-          head: 'eval',
+          // Checkout repos are a detached worktree; see setupCheckoutRepo.
+          base: meta.checkout ? 'HEAD~1' : 'main',
+          head: meta.checkout ? 'HEAD' : 'eval',
           cwd: repoDir,
           defaultBranch: 'main',
           apiKey: options.apiKey,

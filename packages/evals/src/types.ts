@@ -48,6 +48,17 @@ export const EvalScenarioNotesSchema = z.object({
 }).passthrough();
 
 /**
+ * A pinned commit of a real repository. When a scenario sets it, `files` are
+ * paths in that repository and Warden scans them inside a checkout of `ref`,
+ * so the agent can read the rest of the repository the way it does on a PR.
+ */
+export const EvalCheckoutSchema = z.object({
+  repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+  ref: z.string().regex(/^[0-9a-f]{40}$/),
+});
+export type EvalCheckout = z.infer<typeof EvalCheckoutSchema>;
+
+/**
  * A single eval scenario within a YAML eval file or standalone JSON file.
  */
 export const EvalScenarioSchema = z.object({
@@ -55,8 +66,10 @@ export const EvalScenarioSchema = z.object({
   name: z.string(),
   /** What this eval tests (BDD "given" / description) */
   given: z.string(),
-  /** Fixture files to use, relative to the eval package root */
+  /** Fixture files to use, relative to the eval package root (or to the checkout, with `checkout`) */
   files: z.array(z.string()).min(1),
+  /** Scan `files` inside a checkout of this commit instead of copying fixtures */
+  checkout: EvalCheckoutSchema.optional(),
   /** Supporting fixture files copied into the eval repo without being part of the diff */
   supporting_files: z.array(z.string()).default([]),
   /** Model override for this specific scenario */
@@ -122,8 +135,10 @@ export interface EvalMeta {
   given: string;
   /** Resolved absolute path to the skill file */
   skillPath: string;
-  /** Resolved absolute paths to fixture files */
+  /** Resolved absolute paths to fixture files, or repository paths with `checkout` */
   filePaths: string[];
+  /** Commit to check out and scan `filePaths` in, instead of copying fixtures */
+  checkout?: EvalCheckout;
   /** Resolved absolute paths to supporting files copied before the eval diff */
   supportingFilePaths?: string[];
   /** Model to use for skill execution */

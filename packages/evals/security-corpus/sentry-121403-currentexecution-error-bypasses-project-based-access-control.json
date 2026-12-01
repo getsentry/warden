@@ -1,0 +1,18 @@
+{
+  "given": "currentExecution.error bypasses project-based access control: `execution.error` is returned inside `currentExecution` without checking the execution's `data_projects`, so error details can leak even when the cell output is restricted.",
+  "files": [
+    "src/sentry/investigations/serializers/investigation.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "1dadf6c10869e460f29407663c159433be3ecfb6"
+  },
+  "should_find": [
+    {
+      "finding": "currentExecution.error bypasses project-based access control: `execution.error` is returned inside `currentExecution` without checking the execution's `data_projects`, so error details can leak even when the cell output is restricted."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121403#discussion_r3727010678"
+  }
+}

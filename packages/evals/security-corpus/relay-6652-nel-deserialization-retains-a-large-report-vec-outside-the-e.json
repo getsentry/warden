@@ -1,0 +1,18 @@
+{
+  "given": "NEL deserialization retains a large report Vec outside the expanded-log byte cap: A compact NEL payload containing empty report objects can deserialize into a large `Vec<NetworkReportRaw>` before the log-size limit is checked.",
+  "files": [
+    "relay-server/src/processing/logs/integrations/nel.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/relay",
+    "ref": "9f4c6588b6463d422efd792077b47c5eaf077896"
+  },
+  "should_find": [
+    {
+      "finding": "NEL deserialization retains a large report Vec outside the expanded-log byte cap: A compact NEL payload containing empty report objects can deserialize into a large `Vec<NetworkReportRaw>` before the log-size limit is checked."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6652#discussion_r4697629563"
+  }
+}

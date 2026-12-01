@@ -1,0 +1,18 @@
+{
+  "given": "Manual job params with customer identifiers posted to Slack: The Slack message embeds the full `params` JSON blob, which can contain customer `organization_ids`, `project_ids`, and other account-specific identifiers from manual job runs.",
+  "files": [
+    "snuba/admin/notifications/slack/utils.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/snuba",
+    "ref": "7dfaf655e825dcb43562f8b91233b56efa2ee2c2"
+  },
+  "should_find": [
+    {
+      "finding": "Manual job params with customer identifiers posted to Slack: The Slack message embeds the full `params` JSON blob, which can contain customer `organization_ids`, `project_ids`, and other account-specific identifiers from manual job runs."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/snuba/pull/8249#discussion_r3817339404"
+  }
+}

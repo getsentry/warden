@@ -1,0 +1,18 @@
+{
+  "given": "User email sent to analytics via AvatarButton aria-label: Switching to AvatarButton analytics props causes useButtonTracking to send aria-label (user.email) as the event `text` field; use a non-PII label like \"Account\" or avoid relying on this tracking path for the email-labeled control.",
+  "files": [
+    "static/app/views/navigation/primary/userDropdown.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "e61d103e3f292a97aa7ed76be89aa1d6b11b3c81"
+  },
+  "should_find": [
+    {
+      "finding": "User email sent to analytics via AvatarButton aria-label: Switching to AvatarButton analytics props causes useButtonTracking to send aria-label (user.email) as the event `text` field; use a non-PII label like \"Account\" or avoid relying on this tracking path for the email-labeled control."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/127511#discussion_r4280709759"
+  }
+}

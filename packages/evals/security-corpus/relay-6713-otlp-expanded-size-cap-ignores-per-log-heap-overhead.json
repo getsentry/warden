@@ -1,0 +1,18 @@
+{
+  "given": "OTLP expanded-size cap ignores per-log heap overhead: A sub-12 MiB OTLP payload can expand into millions of retained `OurLog` objects: the default operation limit is 3 million, while the expanded-size check counts canonical field bytes rather than object and container overhead.",
+  "files": [
+    "relay-server/src/processing/logs/integrations/otel.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/relay",
+    "ref": "9f593903a9bacbabd64ef5cd3fd9547291cb975e"
+  },
+  "should_find": [
+    {
+      "finding": "OTLP expanded-size cap ignores per-log heap overhead: A sub-12 MiB OTLP payload can expand into millions of retained `OurLog` objects: the default operation limit is 3 million, while the expanded-size check counts canonical field bytes rather than object and container overhead."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6713#discussion_r4615924776"
+  }
+}

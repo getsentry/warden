@@ -149,7 +149,8 @@ The Vitest entrypoints are intentionally split by eval layer:
 |-------|----------|-------------|
 | `name` | Yes | Scenario name (used in test output) |
 | `given` | Yes | What code/situation the eval sets up (BDD "given") |
-| `files` | Yes | Fixture files, relative to `packages/evals/` |
+| `files` | Yes | Fixture files, relative to `packages/evals/`, or repository paths with `checkout` |
+| `checkout` | No | `{ repository, ref }`: scan `files` inside a checkout of that commit instead of copying fixtures |
 | `supporting_files` | No | Context files, relative to `packages/evals/`, copied into the temp repo before the eval diff |
 | `model` | No | Model override for this scenario |
 | `runtime` | No | Runtime override for this scenario |
@@ -264,6 +265,34 @@ Individual eval misses are expected while we tune the harness. CI publishes a
 vitest-evals job summary and workflow annotations for per-case reporting, then
 gates the workflow on the aggregate `Evaluation Results` score. The current
 baseline threshold is `0.75`.
+
+## Security Corpus
+
+`pnpm evals:security` runs `security-review` over every known security bug we
+have: the 86 findings in
+`packages/docs/src/data/benchmarking/sentry-vulnerability-corpus.json` plus
+`security-corpus/*.json`. Each scenario uses `checkout`, so Warden scans the
+buggy files inside a real checkout of the commit that had the bug and can
+trace callers and permission checks the way it does on a PR. A score of 1 is a
+caught bug; a failed run fails the eval instead of reading as a miss.
+
+The **Security Review Evals** workflow runs it weekly, early Sunday morning
+Pacific, on the production lane, and publishes one report per run (job summary
+and a check on the commit). It never runs from
+`pnpm evals` or PR CI. Roach replays recorded calls, so only what changed
+calls a model.
+
+```bash
+WARDEN_EVAL_MODEL=openrouter/x-ai/grok-4.5 pnpm evals:security
+pnpm evals:security -t relay-
+```
+
+Repositories are cloned (blobless) into `.cache/repos/` on first use, and
+each pinned commit is fetched once.
+
+To add a bug, write `security-corpus/<repo>-<pr>-<slug>.json` with `given`,
+`files`, `checkout` (the commit before the fix), and `should_find`. A good
+case is a real, fixed bug that can be explained from the repository alone.
 
 ## Expected Misses
 

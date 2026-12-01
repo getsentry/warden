@@ -1,0 +1,18 @@
+{
+  "given": "Real replay session IDs logged to Sentry telemetry: Raw replay IDs fetched from the database are attached to Sentry scope and emitted through the SDK logger, exposing session-like identifiers to durable vendor telemetry.",
+  "files": [
+    "src/sentry/replays/tasks.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "0c71bf414410960c5ec38be42c237e2ba86d57a5"
+  },
+  "should_find": [
+    {
+      "finding": "Real replay session IDs logged to Sentry telemetry: Raw replay IDs fetched from the database are attached to Sentry scope and emitted through the SDK logger, exposing session-like identifiers to durable vendor telemetry."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121397#discussion_r3730242680"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "given": "push_variable origin dedup does an O(n) scan per DIE with no count cap: Each variable DIE with an origin linearly scans the function's variable list via `.find`, so a crafted DWARF function with many origin-bearing variables costs O(n\u00b2) CPU with no per-function variable cap; index origins in a map (or cap n) before merging.",
+  "files": [
+    "symbolic-debuginfo/src/dwarf/mod.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/symbolic",
+    "ref": "742d96ff6d94bd96023a46edbe7e9fafbcc087bf"
+  },
+  "should_find": [
+    {
+      "finding": "push_variable origin dedup does an O(n) scan per DIE with no count cap: Each variable DIE with an origin linearly scans the function's variable list via `.find`, so a crafted DWARF function with many origin-bearing variables costs O(n\u00b2) CPU with no per-function variable cap; index origins in a map (or cap n) before merging."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/symbolic/pull/1173#discussion_r4631007719"
+  }
+}

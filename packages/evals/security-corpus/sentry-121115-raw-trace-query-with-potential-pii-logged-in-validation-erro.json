@@ -1,0 +1,18 @@
+{
+  "given": "Raw trace query with potential PII logged in validation error: The `error` field in the log `extra` dict can contain the raw user query when the traces API returns a parse error, exposing potential personal identifiers to durable logs.",
+  "files": [
+    "src/sentry/seer/agent/tools.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "b1df381f3cf2d58178a40b64af2d4158113c5398"
+  },
+  "should_find": [
+    {
+      "finding": "Raw trace query with potential PII logged in validation error: The `error` field in the log `extra` dict can contain the raw user query when the traces API returns a parse error, exposing potential personal identifiers to durable logs."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121115#discussion_r3708071687"
+  }
+}

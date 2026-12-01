@@ -1,0 +1,18 @@
+{
+  "given": "Relative addr_mode debug-image match is O(frames \u00d7 images): For each frame with a UUID-style `rel:` addr_mode, validation linearly scans all debug images; both counts are attacker-controlled within the 10 MiB cap, so one small request can burn tens of seconds of CPU on a processing worker.",
+  "files": [
+    "relay-profiling/src/flamegraph.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/relay",
+    "ref": "fc693c257d9114fbb076e527ca294c19d74d6114"
+  },
+  "should_find": [
+    {
+      "finding": "Relative addr_mode debug-image match is O(frames \u00d7 images): For each frame with a UUID-style `rel:` addr_mode, validation linearly scans all debug images; both counts are attacker-controlled within the 10 MiB cap, so one small request can burn tens of seconds of CPU on a processing worker."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6473#discussion_r4250135721"
+  }
+}

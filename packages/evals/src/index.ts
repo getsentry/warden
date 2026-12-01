@@ -247,7 +247,8 @@ export function resolveEvalScenarioMeta(
     throw new Error(`Eval skill not found for ${options.category}/${name}: ${options.skill}`);
   }
 
-  const filePaths = scenario.files.map((file) => {
+  // Checkout files live in the pinned commit, not in this package.
+  const filePaths = scenario.checkout ? scenario.files : scenario.files.map((file) => {
     const filePath = join(evalsDir, file);
     if (!existsSync(filePath)) {
       throw new Error(`Eval fixture not found for ${options.category}/${name}: ${file}`);
@@ -270,6 +271,7 @@ export function resolveEvalScenarioMeta(
     skillPath,
     filePaths,
     supportingFilePaths,
+    checkout: scenario.checkout,
     model: scenario.model ?? options.model ?? DEFAULT_EVAL_MODEL,
     runtime: scenario.runtime ?? options.runtime ?? DEFAULT_EVAL_RUNTIME,
     should_find: scenario.should_find,

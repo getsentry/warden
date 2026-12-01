@@ -1,0 +1,18 @@
+{
+  "given": "page_location forwards raw URL and query params with potential PII to Seer: page_location captures raw frontend URL and query parameters and forwards them unredacted to the Seer outbox, where query strings may contain user.email: or other identifiers.",
+  "files": [
+    "src/sentry/seer/endpoints/organization_seer_agent_chat.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "399c7bf16e334e88777d705dc2fe39a3b5054c78"
+  },
+  "should_find": [
+    {
+      "finding": "page_location forwards raw URL and query params with potential PII to Seer: page_location captures raw frontend URL and query parameters and forwards them unredacted to the Seer outbox, where query strings may contain user.email: or other identifiers."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121757#discussion_r3761197901"
+  }
+}
