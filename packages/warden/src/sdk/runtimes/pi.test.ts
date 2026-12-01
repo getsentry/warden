@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
 import { z } from 'zod';
+import { createAssistantMessageEventStream, type AssistantMessage } from '@earendil-works/pi-ai';
 import {
   DefaultResourceLoader,
   ModelRuntime,
@@ -75,7 +76,8 @@ const piMocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('@earendil-works/pi-ai', () => ({
+vi.mock('@earendil-works/pi-ai', async (importOriginal) => ({
+  ...await importOriginal<Record<string, unknown>>(),
   Type: {
     Unsafe: vi.fn((schema: unknown) => schema),
   },
@@ -484,6 +486,40 @@ describe('piRuntime.runSkill', () => {
     expect(createAgentSession).toHaveBeenCalledWith(expect.objectContaining({
       thinkingLevel: 'max',
     }));
+  });
+
+  it.each([
+    ['after it starts streaming', true],
+    ['before any event', false],
+  ])('fails a model call whose stream stalls %s', async (_label, startsStreaming) => {
+    // Regression: OpenRouter keepalive comments held a grok call open for 19 minutes.
+    vi.useFakeTimers();
+    try {
+      const stalled = createAssistantMessageEventStream();
+      const partial = assistantMessage({
+        content: [{ type: 'text', text: "I'll verify the pins." }],
+      }) as unknown as AssistantMessage;
+      let requestSignal: AbortSignal | undefined;
+      piMocks.session.agent.streamFunction = piMocks.streamFunction;
+      piMocks.streamFunction.mockImplementation((_model, _context, options: { signal?: AbortSignal }) => {
+        requestSignal = options.signal;
+        if (startsStreaming) stalled.push({ type: 'start', partial });
+        return stalled;
+      });
+      piMocks.session.prompt.mockImplementation(async () => {
+        const response = await piMocks.session.agent.streamFunction(piMocks.model, { messages: [] }, {});
+        emitSuccessfulRun(await response.result());
+      });
+
+      const run = piRuntime.runSkill(baseSkillRequest());
+      await vi.advanceTimersByTimeAsync(120_000);
+      const { result } = await run;
+
+      expect(result).toMatchObject({ status: 'provider_error', errors: ['Provider stream stalled: no data for 120s'] });
+      expect(requestSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('warns when requested tools cannot be mapped safely to Pi', async () => {

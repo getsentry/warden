@@ -36,6 +36,7 @@ import { recordTracedSpan, startInactiveTracedSpan, startTracedSpan, type TraceR
 import type { UsageStats } from '../../types/index.js';
 import { bridgeWardenProviderApiKeyEnv } from '../../utils/index.js';
 import { extractJson } from '../haiku.js';
+import { PI_STREAM_IDLE_TIMEOUT_MS, withStreamIdleTimeout } from './pi-stream-idle.js';
 import { isAuthenticationErrorMessage, sanitizeErrorMessage } from '../errors.js';
 import {
   type GenAiMessage,
@@ -125,6 +126,8 @@ interface PiPromptOptions {
   effort?: Effort;
   maxRetries?: number;
   timeout?: number;
+  /** Abort a model call after this long without a parsed stream event. */
+  streamIdleTimeoutMs?: number;
   abortController?: AbortController;
   toolDescriptions?: Record<string, string>;
   /** Parent `invoke_agent` span for model-call and tool-execution child spans. */
@@ -764,6 +767,12 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
         maxTokens: options.maxTokens,
       });
     }
+    if (options.streamIdleTimeoutMs !== undefined) {
+      session.agent.streamFunction = withStreamIdleTimeout(
+        session.agent.streamFunction.bind(session.agent),
+        options.streamIdleTimeoutMs,
+      );
+    }
     if (result.modelFallbackMessage) {
       warnings.push(result.modelFallbackMessage);
     }
@@ -1055,6 +1064,7 @@ export const piRuntime: Runtime = {
             abortController,
             parentSpan: span,
             traceRecorder: request.traceRecorder,
+            streamIdleTimeoutMs: PI_STREAM_IDLE_TIMEOUT_MS,
           });
           run.warnings.unshift(...skillTools.warnings);
           const result = normalizePiResult(run);

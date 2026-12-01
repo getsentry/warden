@@ -1,5 +1,5 @@
-export const id = 663;
-export const ids = [663,834,453];
+export const id = 405;
+export const ids = [405,834,453];
 export const modules = {
 
 /***/ 14420:
@@ -1159,7 +1159,7 @@ function assertValidPiModelSelectors(targets) {
 
 /***/ }),
 
-/***/ 60522:
+/***/ 37471:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
 // ESM COMPAT FLAG
@@ -1186,6 +1186,98 @@ var sentry_trace = __webpack_require__(68016);
 var utils = __webpack_require__(82272);
 // EXTERNAL MODULE: ./src/sdk/haiku.ts
 var haiku = __webpack_require__(39026);
+// EXTERNAL MODULE: ../../node_modules/.pnpm/@earendil-works+pi-ai@0.86.1_@modelcontextprotocol+sdk@1.32.1_zod@4.6.7__ws@8.22.0_zod@4.6.7/node_modules/@earendil-works/pi-ai/dist/utils/event-stream.js
+var event_stream = __webpack_require__(45174);
+;// CONCATENATED MODULE: ./src/sdk/runtimes/pi-stream-idle.ts
+
+/** Longest gap between parsed stream events before a skill model call counts as stalled. */
+const PI_STREAM_IDLE_TIMEOUT_MS = 120_000;
+/**
+ * Bound one model call by the time between parsed stream events.
+ *
+ * Provider keepalives (OpenRouter sends `: OPENROUTER PROCESSING`) reset socket
+ * idle timers but never reach the parser, so a stalled upstream can hold a call
+ * open for many minutes. On a stall this aborts only this request and ends the
+ * stream as a provider error. The message avoids Pi's retryable patterns, so
+ * Warden's fallback handles recovery instead of Pi retrying the stalled model.
+ */
+function withStreamIdleTimeout(stream, idleMs) {
+    return async (model, context, options) => {
+        const request = new AbortController();
+        const callerSignal = options?.signal;
+        const onCallerAbort = () => request.abort(callerSignal?.reason);
+        if (callerSignal?.aborted)
+            onCallerAbort();
+        callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+        const inner = await stream(model, context, { ...options, signal: request.signal });
+        const outer = (0,event_stream/* createAssistantMessageEventStream */.sM)();
+        let partial;
+        let finished = false;
+        let timer;
+        // End the call as a provider error that keeps whatever already streamed.
+        const fail = (errorMessage) => {
+            if (finished)
+                return;
+            finished = true;
+            const base = partial ?? emptyAssistantMessage(model);
+            outer.push({ type: 'error', reason: 'error', error: { ...base, stopReason: 'error', errorMessage } });
+            outer.end();
+        };
+        const resetTimer = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                fail(`Provider stream stalled: no data for ${Math.round(idleMs / 1000)}s`);
+                request.abort();
+            }, idleMs);
+        };
+        void (async () => {
+            resetTimer();
+            try {
+                for await (const event of inner) {
+                    if (finished)
+                        break;
+                    if ('partial' in event)
+                        partial = event.partial;
+                    if (event.type === 'done' || event.type === 'error')
+                        finished = true;
+                    resetTimer();
+                    outer.push(event);
+                }
+                fail('Provider stream ended without a result');
+            }
+            catch (error) {
+                fail(error instanceof Error ? error.message : String(error));
+            }
+            finally {
+                clearTimeout(timer);
+                callerSignal?.removeEventListener('abort', onCallerAbort);
+                outer.end();
+            }
+        })();
+        return outer;
+    };
+}
+/** Match the message Pi builds before a stream starts, so usage and model accounting still work. */
+function emptyAssistantMessage(model) {
+    return {
+        role: 'assistant',
+        content: [],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: 'error',
+        timestamp: Date.now(),
+    };
+}
+
 // EXTERNAL MODULE: ./src/sdk/errors.ts
 var errors = __webpack_require__(98229);
 // EXTERNAL MODULE: ./src/sdk/otel.ts
@@ -1326,6 +1418,7 @@ function createCheckoutFileTools(checkoutPath, toolNames, skillRoot) {
  * contract. Warden still owns prompt construction, finding extraction,
  * verification, deduplication, and reporting.
  */
+
 
 
 
@@ -1883,6 +1976,9 @@ async function runPiPrompt(options) {
                 maxTokens: options.maxTokens,
             });
         }
+        if (options.streamIdleTimeoutMs !== undefined) {
+            session.agent.streamFunction = withStreamIdleTimeout(session.agent.streamFunction.bind(session.agent), options.streamIdleTimeoutMs);
+        }
         if (result.modelFallbackMessage) {
             warnings.push(result.modelFallbackMessage);
         }
@@ -2114,6 +2210,7 @@ const piRuntime = {
                     abortController,
                     parentSpan: span,
                     traceRecorder: request.traceRecorder,
+                    streamIdleTimeoutMs: PI_STREAM_IDLE_TIMEOUT_MS,
                 });
                 run.warnings.unshift(...skillTools.warnings);
                 const result = normalizePiResult(run);
