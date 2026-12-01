@@ -1,9 +1,10 @@
 # Security Evals
 
-Optional suite that answers one question: does each security skill catch bugs
-the others miss? It runs builtin `security-review` and the `wrdn-*` security
-skills over the same real code and scores every lane against the same list of
-known bugs.
+Optional suite that answers one question: which known security bugs does
+builtin `security-review` miss? Each miss is a gap to fix in security-review.
+It runs security-review and any other skills you name (by default the five
+`wrdn-*` security skills) over the same real code, scores every lane against
+the same list of known bugs, and shows which lanes caught each gap.
 
 It never runs from `pnpm evals`, the `run-evals` label, or the PR Evals
 workflow. It costs real money. Run it on purpose.
@@ -80,8 +81,8 @@ the same file does not count. No findings in the targets is a miss with no
 judge call.
 
 A failed skill pass, failed chunk, or failed judge call records the entry as
-an **error** for that lane, never a miss. Any error fails the run and blocks
-that skill's verdict.
+an **error** for that lane, never a miss, so it never shows up as a gap. Any
+error fails the run.
 
 Model calls go through Roach like `packages/evals`. Worktree content is pinned,
 so recordings replay; `roach.json` normalizes the worktree, checkout, and
@@ -92,28 +93,15 @@ skill cache paths.
 `.cache/results.json` has sorted keys and no timestamps, so two runs diff
 cleanly. The console and the job summary show:
 
-- one verdict per `wrdn-*` lane, first
+- security-review's gaps: every bug entry it scored and never caught, with
+  the lanes that did catch it
 - per lane: recall, bugs found, bugs only that lane found, clean cases
   flagged, errors, cost, and tokens
 - an entry x lane table of hits over repeats, with error counts
 
 Single runs are noisy: two production-config security-review corpus runs
-agreed on 32 of the 46 entries either one found. That is why the verdict
-wants repeats.
-
-## Proving a skill
-
-Every `wrdn-*` lane gets exactly one verdict against security-review. The
-thresholds live in `VERDICT_RULES` in `src/verdict.ts`.
-
-| verdict | when |
-| --- | --- |
-| `earns-keep` | At least one bug the skill caught in 2 of 3 repeats (or better) that security-review caught in none, both lanes at 3+ repeats. |
-| `no-unique-catches` | No such bug, nothing unsettled, and at least 5 bug entries with 3+ repeats in both lanes. |
-| `insufficient-evidence` | Anything else: an errored entry in either lane, no security-review lane, fewer than 5 bug entries, fewer than 3 repeats, or a bug the skill caught that security-review caught only some of the time. |
-
-`no-unique-catches` across the whole suite is the evidence for dropping a
-skill. A bare zero from one pass is not.
+agreed on 32 of the 46 entries either one found. Use `--repeats 3` before
+treating one gap as real.
 
 ## Adding a case
 

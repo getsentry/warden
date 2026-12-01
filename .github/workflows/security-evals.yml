@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       skills:
-        description: Comma-separated lanes (empty runs all six)
+        description: Comma-separated skills (empty runs security-review and the five wrdn-* skills)
         default: ''
       entries:
         description: Comma-separated entry ids or prefixes ending in * (empty runs all)

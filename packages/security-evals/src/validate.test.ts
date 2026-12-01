@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { loadResultsFile } from './baseline.js';
 import { SUMMARY_TODO, loadCaseFiles, loadCorpusEntries, type CaseData, type CaseFile } from './entries.js';
-import { DEFAULT_BASELINE, MATRIX_SKILLS } from './options.js';
-import { createResults, recordShardRun } from './results.js';
-import { testConfig, testEntry, testUsage } from './testing.js';
+import { DEFAULT_BASELINE } from './options.js';
+import { createResults } from './results.js';
+import { testEntry } from './testing.js';
 import { validateSuite } from './validate.js';
 
 // The committed suite. This is the check that keeps it honest as cases are added.
@@ -12,7 +12,6 @@ describe('the committed suite', () => {
     expect(validateSuite({
       cases: loadCaseFiles(),
       corpus: loadCorpusEntries(),
-      skills: MATRIX_SKILLS,
       baseline: loadResultsFile(DEFAULT_BASELINE),
     })).toEqual([]);
   });
@@ -39,7 +38,7 @@ function caseFile(id: string, data: Partial<CaseData> = {}): CaseFile {
 const pair = [caseFile('bug'), caseFile('bug-fixed', { kind: 'clean', ref: FIX })];
 
 function check(cases: CaseFile[], extra: Partial<Parameters<typeof validateSuite>[0]> = {}): string[] {
-  return validateSuite({ cases, corpus: [], skills: MATRIX_SKILLS, baseline: createResults([]), ...extra });
+  return validateSuite({ cases, corpus: [], baseline: createResults([]), ...extra });
 }
 
 describe('validateSuite', () => {
@@ -96,16 +95,12 @@ describe('validateSuite', () => {
     ]);
   });
 
-  it('rejects baseline entries that no longer exist or moved, and unknown lanes', () => {
+  it('rejects baseline entries that no longer exist or moved', () => {
     const baseline = createResults([
       testEntry('gone'),
       testEntry('bug', { ref: 'c'.repeat(40) }),
     ]);
-    recordShardRun(baseline, {
-      skill: 'wrdn-retired', config: testConfig(), usage: testUsage(), hits: new Map(), errors: [],
-    });
     expect(check(pair, { baseline })).toEqual([
-      'baseline: lane wrdn-retired is not a matrix skill',
       'baseline: gone is not a corpus entry or case',
       'baseline: bug was recorded at getsentry/sentry@cccccccc, the entry now pins getsentry/sentry@bbbbbbbb',
     ]);

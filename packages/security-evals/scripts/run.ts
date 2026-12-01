@@ -40,7 +40,8 @@ Repositories are cloned (blobless) into <cache-dir>/repos on first use.
                          Use an existing local clone instead. Repeatable
   --sentry-repo <path>   Same as --repo getsentry/sentry=<path>
   --skills-repo <path>   Same, for getsentry/warden-skills
-  --skills <a,b>         Lanes to run (default: security-review and the five wrdn-* skills)
+  --skills <a,b>         Skills to run: security-review or any warden-skills skill
+                         (default: security-review and the five wrdn-* skills)
   --entries <a,b>        Entry ids, or prefixes ending in * (default: all)
   --repeats <n>          Passes per shard (default: 1)
   --runtime, --model, --effort, --aux-model, --aux-effort

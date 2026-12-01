@@ -2,8 +2,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EffortSchema, RuntimeNameSchema, type Effort, type RuntimeName } from '@sentry/warden';
 
-/** Skills the matrix compares: builtin security-review plus the remote security skills production runs. */
-export const MATRIX_SKILLS = [
+/**
+ * Lanes when `--skills` is not given: builtin security-review plus the
+ * warden-skills security skills production runs. Any other warden-skills
+ * skill name works too.
+ */
+export const DEFAULT_SKILLS = [
   'security-review',
   'wrdn-authz',
   'wrdn-pii',
@@ -109,9 +113,9 @@ export function resolveSuiteOptions(env: NodeJS.ProcessEnv = process.env): Suite
   const read = (name: string): string | undefined => env[`${PREFIX}${name}`]?.trim() || undefined;
 
   const skills = list(read('SKILLS'));
-  const unknown = skills.filter((skill) => !(MATRIX_SKILLS as readonly string[]).includes(skill));
-  if (unknown.length > 0) {
-    throw new Error(`Unknown skills: ${unknown.join(', ')}. Choose from ${MATRIX_SKILLS.join(', ')}`);
+  const invalid = skills.filter((skill) => !/^[a-z0-9][a-z0-9-]*$/.test(skill));
+  if (invalid.length > 0) {
+    throw new Error(`Invalid skill names: ${invalid.join(', ')}`);
   }
 
   const cacheDir = read('CACHE_DIR') ?? join(PACKAGE_DIR, '.cache');
@@ -120,7 +124,7 @@ export function resolveSuiteOptions(env: NodeJS.ProcessEnv = process.env): Suite
   return {
     repos: repoPaths(read('REPOS'), read('SENTRY_REPO')),
     skillsRepo: read('SKILLS_REPO'),
-    skills: skills.length > 0 ? skills : [...MATRIX_SKILLS],
+    skills: skills.length > 0 ? skills : [...DEFAULT_SKILLS],
     entries: list(read('ENTRIES')),
     repeats: positiveInt('REPEATS', read('REPEATS'), 1),
     runtime: RuntimeNameSchema.parse(read('RUNTIME') ?? 'pi'),

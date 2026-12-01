@@ -12,10 +12,9 @@ const sameTargets = (a: string[], b: string[]): boolean =>
 export function validateSuite(args: {
   cases: CaseFile[];
   corpus: SuiteEntry[];
-  skills: readonly string[];
   baseline: SuiteResults;
 }): string[] {
-  const { cases, corpus, skills, baseline } = args;
+  const { cases, corpus, baseline } = args;
   const problems: string[] = [];
 
   const ids = [...corpus.map((entry) => entry.id), ...cases.map((file) => file.id)];
@@ -61,9 +60,6 @@ export function validateSuite(args: {
   const pinned = new Map<string, { repository: string; ref: string }>();
   for (const entry of corpus) pinned.set(entry.id, entry);
   for (const file of cases) pinned.set(file.id, file.data);
-  for (const skill of Object.keys(baseline.lanes)) {
-    if (!skills.includes(skill)) problems.push(`baseline: lane ${skill} is not a matrix skill`);
-  }
   for (const [id, recorded] of Object.entries(baseline.entries)) {
     const entry = pinned.get(id);
     if (!entry) {

@@ -2,7 +2,7 @@ import type { SuiteEntry } from './entries.js';
 import type { LaneConfig } from './options.js';
 import { recordShardRun, type LaneUsage, type SuiteResults } from './results.js';
 
-/** Test fixtures shared by the results, verdict, and baseline tests. */
+/** Test fixtures shared by the results and baseline tests. */
 export const testConfig = (overrides: Partial<LaneConfig> = {}): LaneConfig => ({
   runtime: 'pi',
   model: 'm',

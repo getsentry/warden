@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { MATRIX_SKILLS, WARDEN_SKILLS_REF, laneConfig, resolveSuiteOptions } from './options.js';
+import { DEFAULT_SKILLS, WARDEN_SKILLS_REF, laneConfig, resolveSuiteOptions } from './options.js';
 
 describe('resolveSuiteOptions', () => {
   it('defaults to the production lane over every matrix skill', () => {
     const options = resolveSuiteOptions({});
     expect(options).toMatchObject({
-      skills: [...MATRIX_SKILLS],
+      skills: [...DEFAULT_SKILLS],
       entries: [],
       repeats: 1,
       runtime: 'pi',
@@ -59,8 +59,9 @@ describe('resolveSuiteOptions', () => {
     expect(() => resolveSuiteOptions({ WARDEN_SECURITY_EVALS_SLICE: '4/4' })).toThrow('index < count');
   });
 
-  it('rejects unknown skills and bad counts', () => {
-    expect(() => resolveSuiteOptions({ WARDEN_SECURITY_EVALS_SKILLS: 'wrdn-nope' })).toThrow('Unknown skills');
+  it('takes any skill name and rejects bad names and counts', () => {
+    expect(resolveSuiteOptions({ WARDEN_SECURITY_EVALS_SKILLS: 'wrdn-new-skill' }).skills).toEqual(['wrdn-new-skill']);
+    expect(() => resolveSuiteOptions({ WARDEN_SECURITY_EVALS_SKILLS: '../x' })).toThrow('Invalid skill names');
     expect(() => resolveSuiteOptions({ WARDEN_SECURITY_EVALS_REPEATS: '0' })).toThrow('positive integer');
   });
 });

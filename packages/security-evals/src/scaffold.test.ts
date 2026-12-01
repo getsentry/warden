@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SUMMARY_TODO, loadCaseFiles } from './entries.js';
-import { MATRIX_SKILLS } from './options.js';
 import { createResults } from './results.js';
 import { inferTargets, parseChangeUrl, scaffoldCase, type ChangedFile, type GitHubReader } from './scaffold.js';
 import { validateSuite } from './validate.js';
@@ -112,7 +111,7 @@ describe('scaffoldCase', () => {
       casesDir,
     });
     const problems = validateSuite({
-      cases: loadCaseFiles(casesDir), corpus: [], skills: MATRIX_SKILLS, baseline: createResults([]),
+      cases: loadCaseFiles(casesDir), corpus: [], baseline: createResults([]),
     });
     expect(problems).toEqual([
       'eap-item-encode: summary is still the TODO placeholder',

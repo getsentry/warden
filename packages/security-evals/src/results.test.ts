@@ -46,17 +46,16 @@ describe('combineResults', () => {
 });
 
 describe('output', () => {
-  it('leads with verdicts and never prints a bare unique-catch count', () => {
-    const results = createResults([testEntry('authz')]);
-    recordRepeats(results, 'security-review', { authz: 0 }, 1);
-    recordRepeats(results, 'wrdn-authz', { authz: 1 }, 1);
+  it('leads with the bugs security-review never caught and who caught them', () => {
+    const results = createResults([testEntry('authz'), testEntry('dos'), testEntry('pii')]);
+    recordRepeats(results, 'security-review', { authz: 0, dos: 0, pii: 1 }, 2);
+    recordRepeats(results, 'wrdn-authz', { authz: 1, dos: 0, pii: 0 }, 2);
     results.summary = summarize(results);
 
     const markdown = renderMarkdown(results);
-    expect(markdown).toContain('- **wrdn-authz: insufficient-evidence**.');
-    expect(markdown).toContain('| wrdn-authz | 1.00 | 1/1 | 1 | 0/0 | 0 | 1.00 | 10 | 1 |');
-    expect(markdown).toContain('| authz | bug | 0/1 | 1/1 |');
-    expect(markdown).not.toContain('missed by security-review');
+    expect(markdown).toContain('### security-review gaps (2)\n\n- authz: caught by wrdn-authz 1/2\n- dos\n');
+    expect(markdown).toContain('| wrdn-authz | 0.17 | 1/3 | 1 | 0/0 | 0 | 2.00 | 20 | 2 |');
+    expect(markdown).toContain('| pii | bug | 1/2 | 0/2 |');
   });
 
   it('marks errored cells', () => {

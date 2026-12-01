@@ -1,6 +1,8 @@
 import type { SuiteEntry } from './entries.js';
 import type { LaneConfig } from './options.js';
-import { REFERENCE_SKILL, judgeSkill, type SkillVerdict } from './verdict.js';
+
+/** The lane the report is about: a bug it missed is a gap. */
+export const REFERENCE_SKILL = 'security-review';
 
 export interface LaneUsage {
   inputTokens: number;
@@ -44,10 +46,10 @@ export interface LaneSummary {
   found: number;
   /** Bug entries this lane found and every other lane that ran them missed. */
   onlyThisLane: string[];
+  /** Bug entries this lane scored and never hit. For security-review, these are the gaps. */
+  missed: string[];
   cleanFlagged: { hits: number; runs: number };
   errors: number;
-  /** Whether a wrdn-* skill catches what security-review misses. Absent for security-review itself. */
-  verdict?: SkillVerdict;
 }
 
 export interface SuiteResults {
@@ -125,7 +127,7 @@ function hitRate(tally: Tally | undefined): number | undefined {
   return tally && tally.runs > 0 ? tally.hits / tally.runs : undefined;
 }
 
-/** Compute per-lane recall, unique catches, clean-case false positives, and each wrdn-* verdict. */
+/** Compute per-lane recall, misses, unique catches, and clean-case false positives. */
 export function summarize(results: SuiteResults): Record<string, LaneSummary> {
   const entries = Object.entries(results.entries);
   const summary: Record<string, LaneSummary> = {};
@@ -147,9 +149,9 @@ export function summarize(results: SuiteResults): Record<string, LaneSummary> {
       recall: bugs.length > 0 ? bugs.reduce((sum, { rate }) => sum + rate, 0) / bugs.length : null,
       found: found.length,
       onlyThisLane: found.filter(({ entry }) => othersMissed(entry)).map(({ id }) => id),
+      missed: bugs.filter(({ rate }) => rate === 0).map(({ id }) => id),
       cleanFlagged: { hits: clean.filter(({ rate }) => rate > 0).length, runs: clean.length },
       errors: entries.reduce((sum, [, entry]) => sum + (entry.lanes[skill]?.errors ?? 0), 0),
-      ...(skill === REFERENCE_SKILL ? {} : { verdict: judgeSkill(results, skill) }),
     };
   }
   return summary;
@@ -160,15 +162,22 @@ function cell(tally: Tally | undefined): string {
   return `${tally.hits}/${tally.runs}${tally.errors > 0 ? ` (${tally.errors} err)` : ''}`;
 }
 
-/** Render verdicts, the lane table, and the entry x lane hit table as Markdown. */
+/**
+ * Render security-review's gaps (bugs it never caught, with any lane that
+ * did), the lane table, and the entry x lane hit table as Markdown.
+ */
 export function renderMarkdown(results: SuiteResults): string {
   const skills = Object.keys(results.lanes).sort();
-  const lines = ['## Security evals', '', '### Verdicts', ''];
-  for (const skill of skills) {
-    const verdict = results.summary[skill]?.verdict;
-    if (!verdict) continue;
-    const ids = verdict.uniqueCatches.length > 0 ? ` Unique: ${verdict.uniqueCatches.join(', ')}.` : '';
-    lines.push(`- **${skill}: ${verdict.verdict}**. ${verdict.reason}.${ids}`);
+  const lines = ['## Security evals'];
+  const gaps = results.summary[REFERENCE_SKILL]?.missed;
+  if (gaps) {
+    lines.push('', `### ${REFERENCE_SKILL} gaps (${gaps.length})`, '');
+    for (const id of gaps) {
+      const caught = skills.filter((skill) => skill !== REFERENCE_SKILL && (results.entries[id]?.lanes[skill]?.hits ?? 0) > 0)
+        .map((skill) => `${skill} ${cell(results.entries[id]?.lanes[skill])}`);
+      lines.push(`- ${id}${caught.length > 0 ? `: caught by ${caught.join(', ')}` : ''}`);
+    }
+    if (gaps.length === 0) lines.push('None.');
   }
 
   lines.push(
