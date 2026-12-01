@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
-import { join, basename, dirname, resolve } from 'node:path';
+import { join, basename, dirname } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import {
   DEFAULT_EVAL_MODEL,
@@ -241,8 +241,7 @@ export function resolveEvalScenarioMeta(
 ): EvalMeta {
   const evalsDir = options.baseDir ?? getEvalsDir();
   const name = scenario.name ?? basename(scenarioPath).replace(/\.json$/, '');
-  // resolve, not join, so an absolute skill path (a warden-skills checkout) works.
-  const skillPath = resolve(evalsDir, options.skill);
+  const skillPath = join(evalsDir, options.skill);
 
   if (!existsSync(skillPath)) {
     throw new Error(`Eval skill not found for ${options.category}/${name}: ${options.skill}`);

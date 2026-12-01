@@ -7,26 +7,12 @@ import { discoverEvalScenarios, resolveEvalScenarioMeta, type EvalScenarioSetOpt
 import { formatEvalTestName } from './names.js';
 import { resolveEvalProvider } from './provider.js';
 
-// Known security bugs, each scanned inside a checkout of the commit that had
-// it: the benchmark corpus plus `security-corpus/*.json`. Opt-in only
-// (`pnpm evals:security`); `pnpm evals` and PR CI never run it.
+// security-review over every known security bug: the benchmark corpus plus
+// `security-corpus/*.json`, each scanned inside a checkout of the commit that
+// had it. A score of 1 is a caught bug. Runs from `pnpm evals:security` and
+// the Security Review Evals workflow, never from `pnpm evals` or PR CI.
 
-const BUILTIN_SECURITY_REVIEW = '../warden/src/builtin-skills/security-review/SKILL.md';
-
-/**
- * Skills to score, from WARDEN_EVAL_SKILLS (default `security-review`). Any
- * other name is a skill directory in WARDEN_SKILLS_DIR, such as a
- * getsentry/warden-skills checkout's `skills/`.
- */
-function skillPaths(): string[] {
-  const names = (process.env['WARDEN_EVAL_SKILLS'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  return (names.length > 0 ? names : ['security-review']).map((name) => {
-    if (name === 'security-review') return BUILTIN_SECURITY_REVIEW;
-    const skillsDir = process.env['WARDEN_SKILLS_DIR'];
-    if (!skillsDir) throw new Error(`${name} needs WARDEN_SKILLS_DIR, the skills/ directory of a warden-skills checkout`);
-    return join(skillsDir, name, 'SKILL.md');
-  });
-}
+const SKILL = '../warden/src/builtin-skills/security-review/SKILL.md';
 
 const CORPUS_PATH = join(import.meta.dirname, '..', '..', 'docs', 'src', 'data', 'benchmarking', 'sentry-vulnerability-corpus.json');
 
@@ -56,40 +42,37 @@ function loadScenarios(options: EvalScenarioSetOptions) {
 
 const provider = resolveEvalProvider();
 
-for (const skill of skillPaths()) {
-  const scenarios = loadScenarios({ category: 'security-corpus', skill, runtime: 'pi', model: 'anthropic/claude-sonnet-4-6' });
-  const skillName = scenarios[0]?.skillName ?? skill;
+const scenarios = loadScenarios({ category: 'security-corpus', skill: SKILL, runtime: 'pi', model: 'anthropic/claude-sonnet-4-6' });
 
-  describeEval(
-    `security-corpus/${skillName}`,
-    {
-      harness: createWardenEvalHarness({
-        apiKey: provider.apiKey,
-        model: provider.model,
-        runtime: provider.runtime,
-        auxiliaryModel: provider.auxiliaryModel,
-        effort: provider.effort,
-        auxiliaryEffort: provider.auxiliaryEffort,
-        // Corpus runbook cap, so a turn limit does not read as a miss.
-        maxTurns: 100,
-      }),
-      judges: [createWardenEvalJudge({ apiKey: provider.apiKey, model: provider.judgeModel })],
-      // Report misses as scores instead of failures, so Roach keeps their recordings.
-      judgeThreshold: null,
-      skipIf: () => !provider.enabled,
-    },
-    (it) => {
-      for (const meta of scenarios) {
-        // A pass reads a real repository for minutes; the cap only stops a hang.
-        it(formatEvalTestName(meta), { timeout: 30 * 60 * 1000 }, async ({ run }) => {
-          const result = await run(meta);
-          // A failed run is an error, never a miss.
-          const output = WardenEvalOutputSchema.parse(result.output);
-          if (result.errors.length > 0 || output.failedHunks) {
-            throw new Error(`Warden did not finish: ${JSON.stringify(result.errors)} (${output.failedHunks ?? 0} failed hunks)`);
-          }
-        });
-      }
-    },
-  );
-}
+describeEval(
+  'security-corpus',
+  {
+    harness: createWardenEvalHarness({
+      apiKey: provider.apiKey,
+      model: provider.model,
+      runtime: provider.runtime,
+      auxiliaryModel: provider.auxiliaryModel,
+      effort: provider.effort,
+      auxiliaryEffort: provider.auxiliaryEffort,
+      // Corpus runbook cap, so a turn limit does not read as a miss.
+      maxTurns: 100,
+    }),
+    judges: [createWardenEvalJudge({ apiKey: provider.apiKey, model: provider.judgeModel })],
+    // Report misses as scores instead of failures, so Roach keeps their recordings.
+    judgeThreshold: null,
+    skipIf: () => !provider.enabled,
+  },
+  (it) => {
+    for (const meta of scenarios) {
+      // A pass reads a real repository for minutes; the cap only stops a hang.
+      it(formatEvalTestName(meta), { timeout: 30 * 60 * 1000 }, async ({ run }) => {
+        const result = await run(meta);
+        // A failed run is an error, never a miss.
+        const output = WardenEvalOutputSchema.parse(result.output);
+        if (result.errors.length > 0 || output.failedHunks) {
+          throw new Error(`Warden did not finish: ${JSON.stringify(result.errors)} (${output.failedHunks ?? 0} failed hunks)`);
+        }
+      });
+    }
+  },
+);

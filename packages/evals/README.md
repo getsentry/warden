@@ -268,32 +268,27 @@ baseline threshold is `0.75`.
 
 ## Security Corpus
 
-`pnpm evals:security` runs the skills you name (default `security-review`) over every
-known security bug we have: the 86 findings in
+`pnpm evals:security` runs `security-review` over every known security bug we
+have: the 86 findings in
 `packages/docs/src/data/benchmarking/sentry-vulnerability-corpus.json` plus
 `security-corpus/*.json`. Each scenario uses `checkout`, so Warden scans the
 buggy files inside a real checkout of the commit that had the bug and can
-trace callers and permission checks the way it does on a PR. The report is
-the normal vitest-evals report: a pass is a caught bug.
+trace callers and permission checks the way it does on a PR. A score of 1 is a
+caught bug; a failed run fails the eval instead of reading as a miss.
 
-It never runs from `pnpm evals` or PR CI. It costs real money; Roach replays
-recorded calls, so only what changed calls a model.
+The **Security Review Evals** workflow runs it daily and on main whenever the
+skill or the corpus changes, on the production lane, and publishes one report
+per run (job summary and a check on the commit). It never runs from
+`pnpm evals` or PR CI. Roach replays recorded calls, so only what changed
+calls a model.
 
 ```bash
-# security-review over everything
 WARDEN_EVAL_MODEL=openrouter/x-ai/grok-4.5 pnpm evals:security
-
-# Other skills, comma-separated; names other than security-review come from WARDEN_SKILLS_DIR
-WARDEN_SKILLS_DIR=$HOME/src/warden-skills/skills WARDEN_EVAL_SKILLS=security-review,wrdn-authz pnpm evals:security
-
-# A subset, or one shard of four
 pnpm evals:security -t relay-
-pnpm evals:security --shard=1/4
 ```
 
 Repositories are cloned (blobless) into `.cache/repos/` on first use, and
-each pinned commit is fetched once. The **Security Evals** workflow runs it
-weekly in four shards and by hand with other skills.
+each pinned commit is fetched once.
 
 To add a bug, write `security-corpus/<repo>-<pr>-<slug>.json` with `given`,
 `files`, `checkout` (the commit before the fix), and `should_find`. A good
