@@ -276,9 +276,9 @@ buggy files inside a real checkout of the commit that had the bug and can
 trace callers and permission checks the way it does on a PR. A score of 1 is a
 caught bug; a failed run fails the eval instead of reading as a miss.
 
-The **Security Review Evals** workflow runs it daily and on main whenever the
-skill or the corpus changes, on the production lane, and publishes one report
-per run (job summary and a check on the commit). It never runs from
+The **Security Review Evals** workflow runs it weekly, early Sunday morning
+Pacific, on the production lane, and publishes one report per run (job summary
+and a check on the commit). It never runs from
 `pnpm evals` or PR CI. Roach replays recorded calls, so only what changed
 calls a model.
 

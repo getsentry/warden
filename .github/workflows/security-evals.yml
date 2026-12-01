@@ -1,19 +1,11 @@
 name: Security Review Evals
 
 # security-review over every known security bug (`pnpm evals:security`), with
-# one combined report on each run: a job summary and a check on the commit.
-# Daily, and on main whenever the skill or the corpus changes.
+# one combined report per run: a job summary and a check on the commit.
 on:
+  # Weekly, early Sunday morning Pacific (10:00 UTC), when CI and model APIs are quiet.
   schedule:
-    - cron: '0 14 * * *'
-  push:
-    branches: [main]
-    paths:
-      - 'packages/warden/src/builtin-skills/security-review/**'
-      - 'packages/docs/src/data/benchmarking/sentry-vulnerability-corpus.json'
-      - 'packages/evals/security-corpus/**'
-      - 'packages/evals/src/security-corpus.eval.ts'
-      - '.github/workflows/security-evals.yml'
+    - cron: '0 10 * * 0'
   workflow_dispatch:
 
 permissions:
