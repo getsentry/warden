@@ -263,8 +263,8 @@ matching `WARDEN_<PROVIDER>_API_KEY` secret to the workflow env.
 
 Individual eval misses are expected while we tune the harness. CI publishes a
 vitest-evals job summary and workflow annotations for per-case reporting, then
-gates the workflow on the aggregate `Evaluation Results` score. The current
-baseline threshold is `0.75`.
+publishes the aggregate `Evaluation Results` score check. At or above the `0.75`
+baseline it is green; below it the check is neutral and CI does not fail.
 
 ## Security Corpus
 
