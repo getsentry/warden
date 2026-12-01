@@ -1,0 +1,11 @@
+{
+  "kind": "bug",
+  "summary": "Security report JSON parsed without depth limit via unbounded serde_json deserialization: Attacker-controlled payload bytes reach `serde_json::from_slice` through an untagged enum (`CspVariant`) with no caller-side nesting or depth guard, allowing a deeply-nested JSON payload to overflow the stack during parsing.",
+  "repository": "getsentry/relay",
+  "ref": "63b4b99918925e935c80a8fa8fc15a4af06d5885",
+  "targets": [
+    "relay-server/src/processing/errors/errors/raw_security.rs"
+  ],
+  "source": "https://github.com/getsentry/relay/pull/6230#discussion_r3714493087",
+  "noClean": "Harvested from a production Warden comment that only this skill posted; the in-PR fix commit is not pinned as a clean twin."
+}

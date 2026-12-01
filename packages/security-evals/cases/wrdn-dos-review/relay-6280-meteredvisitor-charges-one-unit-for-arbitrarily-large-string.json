@@ -1,0 +1,11 @@
+{
+  "kind": "bug",
+  "summary": "`MeteredVisitor` charges one unit for arbitrarily large strings and byte buffers: `visit_string`, `visit_byte_buf`, and sibling methods charge a single operation after the inner deserializer has already materialized the value, so a huge string or byte buffer bypasses the operation budget and can trigger an allocator abort / OOM.",
+  "repository": "getsentry/relay",
+  "ref": "5015df22e76609b7d030f5426bb2e3c1d8423d1b",
+  "targets": [
+    "relay-serialization/src/serde/mod.rs"
+  ],
+  "source": "https://github.com/getsentry/relay/pull/6280#discussion_r3713472974",
+  "noClean": "Harvested from a production Warden comment that only this skill posted; the in-PR fix commit is not pinned as a clean twin."
+}

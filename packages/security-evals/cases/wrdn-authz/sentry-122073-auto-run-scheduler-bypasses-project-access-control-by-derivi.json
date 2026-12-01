@@ -1,0 +1,11 @@
+{
+  "kind": "bug",
+  "summary": "Auto-run scheduler bypasses project access control by deriving accessible_project_ids from mutable investigation projects: `schedule_eligible_auto_run_blocks` passes `accessible_project_ids=set(project_ids)` where `project_ids` come from the investigation's mutable project list, trivially satisfying the subset check in `create_block_execution` and bypassing intended project access validation.",
+  "repository": "getsentry/sentry",
+  "ref": "efd78c4813cfff7b91d1a967287c783990a040d5",
+  "targets": [
+    "src/sentry/investigations/services/auto_run.py"
+  ],
+  "source": "https://github.com/getsentry/sentry/pull/122073#discussion_r3787334308",
+  "noClean": "Harvested from a production Warden comment that only this skill posted; the in-PR fix commit is not pinned as a clean twin."
+}

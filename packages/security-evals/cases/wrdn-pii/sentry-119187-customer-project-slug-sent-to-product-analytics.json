@@ -1,0 +1,11 @@
+{
+  "kind": "bug",
+  "summary": "Customer project slug sent to product analytics: `project_slug` is passed to `trackAnalytics` without hashing or redaction, exposing a customer-specific project identifier to durable analytics telemetry.",
+  "repository": "getsentry/sentry",
+  "ref": "12e99fce785cf2914c745ab06b57c82e0418ed2a",
+  "targets": [
+    "static/app/views/settings/projectPerformance/detectorField.ts"
+  ],
+  "source": "https://github.com/getsentry/sentry/pull/119187#discussion_r3705635101",
+  "noClean": "Harvested from a production Warden comment that only this skill posted; the in-PR fix commit is not pinned as a clean twin."
+}

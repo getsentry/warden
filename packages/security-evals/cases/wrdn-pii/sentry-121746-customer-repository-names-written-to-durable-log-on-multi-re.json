@@ -1,0 +1,11 @@
+{
+  "kind": "bug",
+  "summary": "Customer repository names written to durable log on multi-repo rejection: The new `log_multi_repo_rejection` call logs the list of repository names (owner/repo slugs) from `agent_state.repo_pr_states` to the application logger, exposing customer organization and repository identifiers in durable operational logs.",
+  "repository": "getsentry/sentry",
+  "ref": "744fc869c36e1f268cc45cc1d6bae519dd5bc5ae",
+  "targets": [
+    "src/sentry/seer/autofix/pr_iteration/listeners/check_suite.py"
+  ],
+  "source": "https://github.com/getsentry/sentry/pull/121746#discussion_r3760508100",
+  "noClean": "Harvested from a production Warden comment that only this skill posted; the in-PR fix commit is not pinned as a clean twin."
+}

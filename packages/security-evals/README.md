@@ -15,6 +15,10 @@ workflow. It costs real money. Run it on purpose.
   (86 entries, 6 SHAs, 79 files).
 - **Cases**: `cases/<owning-skill>/*.json`, for bug classes the corpus barely
   covers (authz production catches, DoS, data exfiltration, code execution).
+  Cases named `<repo>-<pr>-*` with a `noClean` reason are harvested from
+  production: a Warden comment that only the owning `wrdn-*` skill posted (no
+  security-review or code-review comment on the same issue), on a PR where
+  Warden later detected a fix. `ref` is the commit the comment was on.
   `kind: "bug"` is a known bug at `ref`. `kind: "clean"` is the same code after
   the fix; a hit there is a false positive.
 
@@ -26,12 +30,13 @@ classes, and permission checks the way they do in production.
 
 You need a local clone of every repository the selected entries pin and of
 getsentry/warden-skills. Today that is getsentry/sentry for the corpus and most
-cases, getsentry/sentry-python for some `wrdn-pii` cases, and
+cases, getsentry/sentry-python for some `wrdn-pii` cases,
 getsentry/sentry-wizard and getsentry/dotagents for some `wrdn-code-execution`
-cases. Blobless is enough:
+cases, and getsentry/relay, getsentry/symbolic, getsentry/symbolicator and
+getsentry/snuba for harvested cases. Blobless is enough:
 
 ```bash
-for repo in sentry sentry-python sentry-wizard dotagents; do
+for repo in sentry sentry-python sentry-wizard dotagents relay symbolic symbolicator snuba; do
   git clone --filter=blob:none https://github.com/getsentry/$repo.git ~/src/$repo
 done
 git clone https://github.com/getsentry/warden-skills.git ~/src/warden-skills
@@ -66,7 +71,9 @@ entry is scored. Each sentry SHA gets its worktree before its first pass, and
 it is reused across lanes, entries, and repeats. Past that one fetch, model
 APIs are the only network a pass touches.
 
-In CI, run the **Security Evals** workflow by hand. It checks out
+In CI, the **Security Evals** workflow runs the security-review lane alone
+every Monday, so the core skill is tracked against every entry. Run it by hand
+for other lanes or repeats. It checks out
 warden-skills at the pinned ref, restores a cached blobless sentry clone,
 runs the suite, and uploads `results.json`. Bumping the pin means editing
 `WARDEN_SKILLS_REF` in both `src/options.ts` and the workflow; a unit test
@@ -173,13 +180,13 @@ adding cases you want compared for free.
 
 ## Known gaps
 
-- Owned bug cases today: wrdn-authz 5, wrdn-dos-review 6, wrdn-data-exfil 5,
-  wrdn-code-execution 3, wrdn-pii 6. A skill below 5 reads
+- Owned bug cases today: wrdn-authz 14, wrdn-dos-review 30, wrdn-data-exfil 9,
+  wrdn-code-execution 3, wrdn-pii 28. A skill below 5 reads
   `insufficient-evidence` unless it earns its keep outright. Code execution is
   short because fixed, attacker-reachable command, template, or deserialization
   bugs are rare in getsentry history; most "injection" fixes are workflow YAML
   or latent hardening with no untrusted input.
 - The corpus has almost no DoS or exfiltration entries. Cases have to carry
   those skills.
-- Next: harvest candidate cases from production Warden PR comments that led
-  to a fix. Not built.
+- Harvested cases come from public repositories only. Private-repo findings
+  (getsentry/getsentry) are not checked in.

@@ -1,0 +1,11 @@
+{
+  "kind": "bug",
+  "summary": "Feedback PII leaks to LLM prompts through occurrence evidenceDisplay: _evidence() extracts unfiltered occurrence.evidenceDisplay values.",
+  "repository": "getsentry/sentry",
+  "ref": "50aa68a3d3568c743427e1f9b5f78316e0d7563f",
+  "targets": [
+    "src/sentry/issues/formatting/adapter.py"
+  ],
+  "source": "https://github.com/getsentry/sentry/pull/119862#discussion_r3716559089",
+  "noClean": "Harvested from a production Warden comment that only this skill posted; the in-PR fix commit is not pinned as a clean twin."
+}

@@ -1,0 +1,11 @@
+{
+  "kind": "bug",
+  "summary": "Browser-report release is cloned into every log before size validation: An attacker supplies `sentry_release` separately from the capped JSON body, and `expand` makes an owned copy for every parsed report before serializing the full log container.",
+  "repository": "getsentry/relay",
+  "ref": "e82e9b479e23f4a14f76f68df310bc1539cc8727",
+  "targets": [
+    "relay-server/src/processing/logs/integrations/browser_reports.rs"
+  ],
+  "source": "https://github.com/getsentry/relay/pull/6758#discussion_r4693900746",
+  "noClean": "Harvested from a production Warden comment that only this skill posted; the in-PR fix commit is not pinned as a clean twin."
+}

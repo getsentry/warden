@@ -1,0 +1,11 @@
+{
+  "kind": "bug",
+  "summary": "max_dimensions_cardinality allows unlimited Redis hash growth: When a dimensioned quota has max_cardinality=None, each attacker-chosen check-in slug/environment creates a new Redis hash field with no cap, so cheap unique values can exhaust shared Redis memory for the quota window.",
+  "repository": "getsentry/relay",
+  "ref": "656468e6f4cd43c88a46bb0923d95695223f4a52",
+  "targets": [
+    "relay-quotas/src/redis.rs"
+  ],
+  "source": "https://github.com/getsentry/relay/pull/6387#discussion_r4018665292",
+  "noClean": "Harvested from a production Warden comment that only this skill posted; the in-PR fix commit is not pinned as a clean twin."
+}

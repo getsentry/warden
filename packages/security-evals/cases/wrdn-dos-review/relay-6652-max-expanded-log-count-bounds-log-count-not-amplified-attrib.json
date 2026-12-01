@@ -1,0 +1,11 @@
+{
+  "kind": "bug",
+  "summary": "max_expanded_log_count bounds log count, not amplified attribute bytes: Each expanded log deep-clones shared OTEL resource/scope attributes, so a large shared attribute set times max_logs can materialize multi-GB heap before any per-log byte-size check runs.",
+  "repository": "getsentry/relay",
+  "ref": "9428627647461dc33aae94f3dda6c694d4519207",
+  "targets": [
+    "relay-server/src/processing/logs/integrations/otel.rs"
+  ],
+  "source": "https://github.com/getsentry/relay/pull/6652#discussion_r4486657854",
+  "noClean": "Harvested from a production Warden comment that only this skill posted; the in-PR fix commit is not pinned as a clean twin."
+}

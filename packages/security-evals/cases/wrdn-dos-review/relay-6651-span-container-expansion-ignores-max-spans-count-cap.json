@@ -1,0 +1,11 @@
+{
+  "kind": "bug",
+  "summary": "Span container expansion ignores max_spans count cap: `expand` takes `max_spans` but only forwards it to the integration path; container expansion is limited by `max_ops` alone, so one 12MiB container of tiny spans can still materialize far more than `max_expanded_span_count` (default 1000) and run full normalize/scrub/filter before quotas.",
+  "repository": "getsentry/relay",
+  "ref": "bf3a55b30510a2dd9a42ce846843749b041d5d1e",
+  "targets": [
+    "relay-server/src/processing/spans/process.rs"
+  ],
+  "source": "https://github.com/getsentry/relay/pull/6651#discussion_r4485625294",
+  "noClean": "Harvested from a production Warden comment that only this skill posted; the in-PR fix commit is not pinned as a clean twin."
+}

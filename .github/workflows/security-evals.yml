@@ -3,6 +3,9 @@ name: Security Evals
 # Manual only. Runs security-review and the wrdn-* security skills over the
 # sentry vulnerability corpus and hand-picked cases. See packages/security-evals.
 on:
+  # Weekly security-review lane only, to track the core skill against every entry.
+  schedule:
+    - cron: '0 14 * * 1'
   workflow_dispatch:
     inputs:
       skills:
@@ -42,6 +45,10 @@ jobs:
       SENTRY_PYTHON_CLONE: ${{ github.workspace }}/../sentry-python
       SENTRY_WIZARD_CLONE: ${{ github.workspace }}/../sentry-wizard
       DOTAGENTS_CLONE: ${{ github.workspace }}/../dotagents
+      RELAY_CLONE: ${{ github.workspace }}/../relay
+      SYMBOLIC_CLONE: ${{ github.workspace }}/../symbolic
+      SYMBOLICATOR_CLONE: ${{ github.workspace }}/../symbolicator
+      SNUBA_CLONE: ${{ github.workspace }}/../snuba
       # Must match WARDEN_SKILLS_REF in packages/security-evals/src/options.ts.
       WARDEN_SKILLS_REF: daf01f970a28450627a8d2d61d9915a742a735e2
       SKILLS_CHECKOUT: packages/security-evals/.cache/warden-skills
@@ -83,13 +90,25 @@ jobs:
       - name: Prepare dotagents clone
         run: packages/security-evals/scripts/prepare-clone.sh getsentry/dotagents "$DOTAGENTS_CLONE"
 
+      - name: Prepare relay clone
+        run: packages/security-evals/scripts/prepare-clone.sh getsentry/relay "$RELAY_CLONE"
+
+      - name: Prepare symbolic clone
+        run: packages/security-evals/scripts/prepare-clone.sh getsentry/symbolic "$SYMBOLIC_CLONE"
+
+      - name: Prepare symbolicator clone
+        run: packages/security-evals/scripts/prepare-clone.sh getsentry/symbolicator "$SYMBOLICATOR_CLONE"
+
+      - name: Prepare snuba clone
+        run: packages/security-evals/scripts/prepare-clone.sh getsentry/snuba "$SNUBA_CLONE"
+
       - name: Run security evals
         env:
           WARDEN_OPENROUTER_API_KEY: ${{ secrets.WARDEN_OPENROUTER_API_KEY }}
           ROACH_TOKEN: ${{ secrets.ROACH_TOKEN }}
-          WARDEN_SECURITY_EVALS_REPOS: getsentry/sentry=${{ env.SENTRY_CLONE }},getsentry/sentry-python=${{ env.SENTRY_PYTHON_CLONE }},getsentry/sentry-wizard=${{ env.SENTRY_WIZARD_CLONE }},getsentry/dotagents=${{ env.DOTAGENTS_CLONE }}
+          WARDEN_SECURITY_EVALS_REPOS: getsentry/sentry=${{ env.SENTRY_CLONE }},getsentry/sentry-python=${{ env.SENTRY_PYTHON_CLONE }},getsentry/sentry-wizard=${{ env.SENTRY_WIZARD_CLONE }},getsentry/dotagents=${{ env.DOTAGENTS_CLONE }},getsentry/relay=${{ env.RELAY_CLONE }},getsentry/symbolic=${{ env.SYMBOLIC_CLONE }},getsentry/symbolicator=${{ env.SYMBOLICATOR_CLONE }},getsentry/snuba=${{ env.SNUBA_CLONE }}
           WARDEN_SECURITY_EVALS_SKILLS_REPO: ${{ github.workspace }}/${{ env.SKILLS_CHECKOUT }}
-          WARDEN_SECURITY_EVALS_SKILLS: ${{ inputs.skills }}
+          WARDEN_SECURITY_EVALS_SKILLS: ${{ github.event_name == 'schedule' && 'security-review' || inputs.skills }}
           WARDEN_SECURITY_EVALS_ENTRIES: ${{ inputs.entries }}
           WARDEN_SECURITY_EVALS_REPEATS: ${{ inputs.repeats }}
           WARDEN_SECURITY_EVALS_MODEL: ${{ inputs.model }}

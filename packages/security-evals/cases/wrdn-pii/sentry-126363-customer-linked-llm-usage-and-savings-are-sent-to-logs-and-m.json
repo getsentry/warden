@@ -1,0 +1,11 @@
+{
+  "kind": "bug",
+  "summary": "Customer-linked LLM usage and savings are sent to logs and metrics: For each flagged call site, the candidate log includes organization/project IDs and detailed usage statistics derived from that project's EAP spans; when pricing is available, it also includes estimated savings.",
+  "repository": "getsentry/sentry",
+  "ref": "c2d55d78c97847f6e10d750e9d4cd28252a87897",
+  "targets": [
+    "src/sentry/llm_cache_detection/reporting.py"
+  ],
+  "source": "https://github.com/getsentry/sentry/pull/126363#discussion_r4169125495",
+  "noClean": "Harvested from a production Warden comment that only this skill posted; the in-PR fix commit is not pinned as a clean twin."
+}
