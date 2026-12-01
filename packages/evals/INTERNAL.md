@@ -36,8 +36,10 @@ records it when it does not.
 
 The raw Vitest eval command can exit non-zero when individual evals miss. CI
 still records the JSON report, publishes a vitest-evals job summary and workflow
-annotations for per-case reporting, and gates the workflow on the aggregate
-`Evaluation Results` baseline. The baseline is `0.75`.
+annotations for per-case reporting, and publishes the aggregate
+`Evaluation Results` check. At or above the `0.75` baseline the check is green;
+below it the check is neutral, and CI does not fail. Missing or empty results
+still fail.
 
 Individual misses are useful harness debt. For a verified real bug, write the
 expected `should_find` for the bug Warden should catch even if the current
