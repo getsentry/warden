@@ -1,0 +1,18 @@
+{
+  "given": "download_index_segment transparently decompresses index segments without tight per-segment size cap: download_index_segment feeds download.into_read() directly to SymstoreIndex::parse_from_reader with no tighter bound than the global max_download_size, enabling a small compressed payload to expand to that cap and then be fully parsed line-by-line, exhausting CPU on the blocking thread pool.",
+  "files": [
+    "crates/symbolicator-service/src/download/index.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/symbolicator",
+    "ref": "7d6ff7dc6481965d3c355cc53c9619a8ae662fdd"
+  },
+  "should_find": [
+    {
+      "finding": "download_index_segment transparently decompresses index segments without tight per-segment size cap: download_index_segment feeds download.into_read() directly to SymstoreIndex::parse_from_reader with no tighter bound than the global max_download_size, enabling a small compressed payload to expand to that cap and then be fully parsed line-by-line, exhausting CPU on the blocking thread pool."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/symbolicator/pull/2004#discussion_r3748493010"
+  }
+}

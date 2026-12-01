@@ -1,0 +1,18 @@
+{
+  "given": "Organization creation ignores signup visibility restrictions: An authenticated user permitted to create organizations can submit a locality with signup_visible=false directly to the organization API and provision an organization there, bypassing the signup locality allowlist; enforce signup_visible for non-staff callers.",
+  "files": [
+    "src/sentry/core/endpoints/organization_index.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "53c570f647b8c8591fbb65ebb50f7ad420f42bb2"
+  },
+  "should_find": [
+    {
+      "finding": "Organization creation ignores signup visibility restrictions: An authenticated user permitted to create organizations can submit a locality with signup_visible=false directly to the organization API and provision an organization there, bypassing the signup locality allowlist; enforce signup_visible for non-staff callers."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/123250#discussion_r3898944202"
+  }
+}

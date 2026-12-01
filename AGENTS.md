@@ -39,7 +39,6 @@ packages/
 │       └── examples/  # Example configurations
 ├── docs/              # Astro docs site (warden-docs), deployed via Vercel
 ├── evals/             # Private eval package: runner, scenarios, fixtures, test skills
-├── security-evals/    # Optional security-review gap benchmark over known bugs (pnpm evals:security)
 ```
 
 ## Key Conventions

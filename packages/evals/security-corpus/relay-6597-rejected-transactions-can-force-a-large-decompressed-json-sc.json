@@ -1,0 +1,18 @@
+{
+  "given": "Rejected transactions can force a large decompressed JSON scan: A compressed envelope can expand to the configured envelope limit (200 MiB by default); if it contains a transaction without `span_count` that is rejected by a cached rate limit or zero quota, rejection accounting synchronously scans the payload before the event-size check.",
+  "files": [
+    "relay-server/src/envelope/item.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/relay",
+    "ref": "d43831f45d6481f431ff47047e8b804819c934c4"
+  },
+  "should_find": [
+    {
+      "finding": "Rejected transactions can force a large decompressed JSON scan: A compressed envelope can expand to the configured envelope limit (200 MiB by default); if it contains a transaction without `span_count` that is rejected by a cached rate limit or zero quota, rejection accounting synchronously scans the payload before the event-size check."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6597#discussion_r4550735861"
+  }
+}

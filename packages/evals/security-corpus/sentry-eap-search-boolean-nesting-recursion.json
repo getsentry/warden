@@ -1,0 +1,18 @@
+{
+  "given": "_resolve_boolean_conditions recurses once per boolean operator and parenthesis in the user search query with no maximum depth, so a query with many chained OR/AND conditions builds a filter that exceeds protobuf recursion limits and fails the request",
+  "files": [
+    "src/sentry/search/eap/resolver.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "975da7ea97f7c9f964d6238229338fc02896661e"
+  },
+  "should_find": [
+    {
+      "finding": "_resolve_boolean_conditions recurses once per boolean operator and parenthesis in the user search query with no maximum depth, so a query with many chained OR/AND conditions builds a filter that exceeds protobuf recursion limits and fails the request"
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/93b67135ae9cee140be76f43a8d4ba6bc58bf080"
+  }
+}

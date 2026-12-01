@@ -1,0 +1,18 @@
+{
+  "given": "Empty project_ids bypasses monitor-cleanup project access filtering: Runs with empty stored `project_ids` match every caller's accessible-project list via `contained_by`, so org members without access to the scanned projects can list those runs and receive status, error metadata, and `seerRunId`.",
+  "files": [
+    "src/sentry/seer/endpoints/organization_seer_workflows.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "2d8185cd84be107530f93098d73ab79a729f85bf"
+  },
+  "should_find": [
+    {
+      "finding": "Empty project_ids bypasses monitor-cleanup project access filtering: Runs with empty stored `project_ids` match every caller's accessible-project list via `contained_by`, so org members without access to the scanned projects can list those runs and receive status, error metadata, and `seerRunId`."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/123966#discussion_r4008753396"
+  }
+}

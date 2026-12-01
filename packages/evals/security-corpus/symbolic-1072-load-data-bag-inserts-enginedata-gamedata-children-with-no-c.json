@@ -1,0 +1,18 @@
+{
+  "given": "load_data_bag inserts EngineData/GameData children with no count cap: EngineData and GameData still populate BTreeMaps from every child with no equivalent of MAX_CUSTOM_NODES, so crafted context XML can retain unbounded entries the same way RuntimeProperties.custom could before this fix.",
+  "files": [
+    "symbolic-unreal/src/context.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/symbolic",
+    "ref": "834590593cba4dc4b3c54770cfde413afab74ebd"
+  },
+  "should_find": [
+    {
+      "finding": "load_data_bag inserts EngineData/GameData children with no count cap: EngineData and GameData still populate BTreeMaps from every child with no equivalent of MAX_CUSTOM_NODES, so crafted context XML can retain unbounded entries the same way RuntimeProperties.custom could before this fix."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/symbolic/pull/1072#discussion_r4063236264"
+  }
+}

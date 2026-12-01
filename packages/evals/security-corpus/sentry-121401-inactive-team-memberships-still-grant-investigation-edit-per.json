@@ -1,0 +1,18 @@
+{
+  "given": "Inactive team memberships still grant investigation edit permissions: `has_edit_permissions` checks team membership via `organizationmemberteam` but does not filter for `is_active=True`, so users removed from a team retain edit access.",
+  "files": [
+    "src/sentry/investigations/models/permissions.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "1e4e2afd62c5148cf43fbb4029bab96affa1b0a7"
+  },
+  "should_find": [
+    {
+      "finding": "Inactive team memberships still grant investigation edit permissions: `has_edit_permissions` checks team membership via `organizationmemberteam` but does not filter for `is_active=True`, so users removed from a team retain edit access."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121401#discussion_r3726978782"
+  }
+}

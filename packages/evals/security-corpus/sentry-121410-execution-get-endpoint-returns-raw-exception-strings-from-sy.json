@@ -1,0 +1,18 @@
+{
+  "given": "Execution GET endpoint returns raw exception strings from synchronize_execution: The endpoint calls `synchronize_execution`, which catches all exceptions as `except Exception` and stores `str(error)[:1000]` in `execution.error`, then returns that field directly to the caller.",
+  "files": [
+    "src/sentry/investigations/endpoints/organization_investigations.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "c5b882a074393a249a57e7d2a2e03d9202458ff8"
+  },
+  "should_find": [
+    {
+      "finding": "Execution GET endpoint returns raw exception strings from synchronize_execution: The endpoint calls `synchronize_execution`, which catches all exceptions as `except Exception` and stores `str(error)[:1000]` in `execution.error`, then returns that field directly to the caller."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121410#discussion_r3727391422"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "given": "PeEmbeddedPortablePDB::decompress_to lacks an output-size limit: Attacker-controlled PE debug-directory data reaches deflate inflation without enforcing the declared uncompressed size or any caller-side maximum.",
+  "files": [
+    "symbolic-debuginfo/src/pe.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/symbolic",
+    "ref": "76703447e4568cc4912c48038dcfd5e0792c22ea"
+  },
+  "should_find": [
+    {
+      "finding": "PeEmbeddedPortablePDB::decompress_to lacks an output-size limit: Attacker-controlled PE debug-directory data reaches deflate inflation without enforcing the declared uncompressed size or any caller-side maximum."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/symbolic/pull/1065#discussion_r3912768255"
+  }
+}

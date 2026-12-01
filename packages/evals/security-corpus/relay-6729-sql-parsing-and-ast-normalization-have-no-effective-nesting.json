@@ -1,0 +1,18 @@
+{
+  "given": "SQL parsing and AST normalization have no effective nesting-depth bound: Attacker-controlled span SQL is passed to `sqlparser` and then traversed by `NormalizeVisitor` before the expression-depth visitor runs.",
+  "files": [
+    "relay-event-normalization/src/normalize/span/description/sql/parser.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/relay",
+    "ref": "16274c3a7adc8bf028736a448f60108ea5e248e2"
+  },
+  "should_find": [
+    {
+      "finding": "SQL parsing and AST normalization have no effective nesting-depth bound: Attacker-controlled span SQL is passed to `sqlparser` and then traversed by `NormalizeVisitor` before the expression-depth visitor runs."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6729#discussion_r4640991857"
+  }
+}

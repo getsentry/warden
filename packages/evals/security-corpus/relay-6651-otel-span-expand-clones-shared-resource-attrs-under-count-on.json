@@ -1,0 +1,18 @@
+{
+  "given": "OTEL span expand clones shared resource attrs under count-only cap: max_expanded_span_count bounds span count, not amplified bytes: otel_to_sentry_span_v2 copies resource/scope attributes into every span, so one ~10MB shared resource plus 1000 tiny spans (within the 12MB/3M-ops caps) can materialize multi-GB before optional late trimming.",
+  "files": [
+    "relay-server/src/processing/spans/mod.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/relay",
+    "ref": "bf3a55b30510a2dd9a42ce846843749b041d5d1e"
+  },
+  "should_find": [
+    {
+      "finding": "OTEL span expand clones shared resource attrs under count-only cap: max_expanded_span_count bounds span count, not amplified bytes: otel_to_sentry_span_v2 copies resource/scope attributes into every span, so one ~10MB shared resource plus 1000 tiny spans (within the 12MB/3M-ops caps) can materialize multi-GB before optional late trimming."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6651#discussion_r4485625286"
+  }
+}

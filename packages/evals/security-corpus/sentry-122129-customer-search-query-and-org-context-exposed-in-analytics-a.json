@@ -1,0 +1,18 @@
+{
+  "given": "Customer search query and org context exposed in analytics and URL routing: The `trackAnalytics` call passes the full `organization` object, and `generateExploreCompareRoute` embeds `draftQuery` (user-constructed search filters) into a URL.",
+  "files": [
+    "static/app/views/explore/spans/spansCommandPaletteActions.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "f9d6a8fbf0eb3238eabc4bf1e2bb538ceffa86a8"
+  },
+  "should_find": [
+    {
+      "finding": "Customer search query and org context exposed in analytics and URL routing: The `trackAnalytics` call passes the full `organization` object, and `generateExploreCompareRoute` embeds `draftQuery` (user-constructed search filters) into a URL."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/122129#discussion_r3813572310"
+  }
+}

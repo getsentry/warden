@@ -1,0 +1,18 @@
+{
+  "given": "Unbounded JSON parsing in gen_ai attribute transformation: `transform_gen_ai` parses attacker-controlled attribute strings as JSON with no caller-side limit on array length, object depth, or total bytes, allocating vectors and serialized output proportional to parsed content before downstream trimming runs.",
+  "files": [
+    "relay-event-normalization/src/eap/gen_ai_transform.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/relay",
+    "ref": "d76f1bfc67a288da4dc3e8f5f88d94f4e94c7231"
+  },
+  "should_find": [
+    {
+      "finding": "Unbounded JSON parsing in gen_ai attribute transformation: `transform_gen_ai` parses attacker-controlled attribute strings as JSON with no caller-side limit on array length, object depth, or total bytes, allocating vectors and serialized output proportional to parsed content before downstream trimming runs."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6201#discussion_r3711366136"
+  }
+}

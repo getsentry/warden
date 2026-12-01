@@ -1,0 +1,18 @@
+{
+  "given": "PUT replaces the workflow's project selection with the caller-supplied IDs after checking access only to those IDs, which deletes existing links to projects the caller cannot access and lets a member without global access convert an all_projects workflow to a narrower selection",
+  "files": [
+    "src/sentry/seer/endpoints/organization_seer_workflow_configs.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "d74d48356f2c822f69463c41922823908683e084"
+  },
+  "should_find": [
+    {
+      "finding": "PUT replaces the workflow's project selection with the caller-supplied IDs after checking access only to those IDs, which deletes existing links to projects the caller cannot access and lets a member without global access convert an all_projects workflow to a narrower selection"
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/129734"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "given": "LLMContextSnapshot forwards unredacted URL query parameters to Seer LLM API: `readLocation()` in `llmContext.tsx` copies every key and value from `window.location.search` into `LLMContextLocation.query` with no filtering or redaction.",
+  "files": [
+    "static/app/views/seerExplorer/contexts/llmContextTypes.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "b70eca593c68958f165129079bc92e7219b5387e"
+  },
+  "should_find": [
+    {
+      "finding": "LLMContextSnapshot forwards unredacted URL query parameters to Seer LLM API: `readLocation()` in `llmContext.tsx` copies every key and value from `window.location.search` into `LLMContextLocation.query` with no filtering or redaction."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121758#discussion_r3760706944"
+  }
+}

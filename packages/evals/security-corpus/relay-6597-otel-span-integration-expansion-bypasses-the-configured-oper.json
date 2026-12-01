@@ -1,0 +1,18 @@
+{
+  "given": "OTEL span integration expansion bypasses the configured operation limit: The OTLP trace path applies a payload-size limit but does not pass `max_expanded_span_operations` to the integration parser.",
+  "files": [
+    "relay-server/src/processing/spans/integrations/mod.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/relay",
+    "ref": "d43831f45d6481f431ff47047e8b804819c934c4"
+  },
+  "should_find": [
+    {
+      "finding": "OTEL span integration expansion bypasses the configured operation limit: The OTLP trace path applies a payload-size limit but does not pass `max_expanded_span_operations` to the integration parser."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6597#discussion_r4550735867"
+  }
+}

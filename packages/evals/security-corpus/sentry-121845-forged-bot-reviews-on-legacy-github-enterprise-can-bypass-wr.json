@@ -1,0 +1,18 @@
+{
+  "given": "Forged bot reviews on legacy GitHub Enterprise can bypass write-access gate: The write-access gate is skipped for `author_is_bot`, but on GitHub Enterprise legacy hosts that skip webhook signature verification an attacker can forge a `user.type: Bot` payload to bypass the authorization check and drive Autofix iterations.",
+  "files": [
+    "src/sentry/tasks/seer/pr_iteration.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "50a9913b0c45d1bb14678387e32067421383760d"
+  },
+  "should_find": [
+    {
+      "finding": "Forged bot reviews on legacy GitHub Enterprise can bypass write-access gate: The write-access gate is skipped for `author_is_bot`, but on GitHub Enterprise legacy hosts that skip webhook signature verification an attacker can forge a `user.type: Bot` payload to bypass the authorization check and drive Autofix iterations."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121845#discussion_r3767644997"
+  }
+}

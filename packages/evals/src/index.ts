@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
-import { join, basename, dirname } from 'node:path';
+import { join, basename, dirname, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import {
   DEFAULT_EVAL_MODEL,
@@ -241,13 +241,15 @@ export function resolveEvalScenarioMeta(
 ): EvalMeta {
   const evalsDir = options.baseDir ?? getEvalsDir();
   const name = scenario.name ?? basename(scenarioPath).replace(/\.json$/, '');
-  const skillPath = join(evalsDir, options.skill);
+  // resolve, not join, so an absolute skill path (a warden-skills checkout) works.
+  const skillPath = resolve(evalsDir, options.skill);
 
   if (!existsSync(skillPath)) {
     throw new Error(`Eval skill not found for ${options.category}/${name}: ${options.skill}`);
   }
 
-  const filePaths = scenario.files.map((file) => {
+  // Checkout files live in the pinned commit, not in this package.
+  const filePaths = scenario.checkout ? scenario.files : scenario.files.map((file) => {
     const filePath = join(evalsDir, file);
     if (!existsSync(filePath)) {
       throw new Error(`Eval fixture not found for ${options.category}/${name}: ${file}`);
@@ -270,6 +272,7 @@ export function resolveEvalScenarioMeta(
     skillPath,
     filePaths,
     supportingFilePaths,
+    checkout: scenario.checkout,
     model: scenario.model ?? options.model ?? DEFAULT_EVAL_MODEL,
     runtime: scenario.runtime ?? options.runtime ?? DEFAULT_EVAL_RUNTIME,
     should_find: scenario.should_find,

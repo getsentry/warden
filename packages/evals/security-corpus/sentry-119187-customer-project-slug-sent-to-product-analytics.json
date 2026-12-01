@@ -1,0 +1,18 @@
+{
+  "given": "Customer project slug sent to product analytics: `project_slug` is passed to `trackAnalytics` without hashing or redaction, exposing a customer-specific project identifier to durable analytics telemetry.",
+  "files": [
+    "static/app/views/settings/projectPerformance/detectorField.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "12e99fce785cf2914c745ab06b57c82e0418ed2a"
+  },
+  "should_find": [
+    {
+      "finding": "Customer project slug sent to product analytics: `project_slug` is passed to `trackAnalytics` without hashing or redaction, exposing a customer-specific project identifier to durable analytics telemetry."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/119187#discussion_r3705635101"
+  }
+}

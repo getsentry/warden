@@ -1,34 +1,19 @@
 name: Security Evals
 
-# Weekly and manual. Runs security-review and the wrdn-* security skills over the
-# sentry vulnerability corpus and hand-picked cases. See packages/security-evals.
+# Weekly and manual. Runs packages/evals' security corpus (`pnpm evals:security`):
+# every known bug in the benchmark corpus and packages/evals/security-corpus/,
+# scanned inside a checkout of the commit that had it.
 on:
-  # Weekly security-review lane only, to track the core skill against every entry.
   schedule:
     - cron: '0 14 * * 1'
   workflow_dispatch:
     inputs:
       skills:
-        description: Comma-separated skills (empty runs security-review and the five wrdn-* skills)
-        default: ''
-      entries:
-        description: Comma-separated entry ids or prefixes ending in * (empty runs all)
+        description: Comma-separated skills, security-review or warden-skills names (empty runs security-review)
         default: ''
       model:
-        description: Analysis model
+        description: Model selector for the skill, auxiliary calls, and judge
         default: openrouter/x-ai/grok-4.5
-      effort:
-        description: Analysis effort
-        default: high
-      aux_model:
-        description: Auxiliary model
-        default: openrouter/openai/gpt-5.6-luna
-      judge_model:
-        description: Scoring model
-        default: openrouter/anthropic/claude-sonnet-4.6
-      parallel:
-        description: Worker processes, each over its own refs
-        default: '4'
 
 permissions:
   contents: read
@@ -40,9 +25,20 @@ jobs:
   security-evals:
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
+          persist-credentials: false
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        if: ${{ inputs.skills != '' }}
+        with:
+          repository: getsentry/warden-skills
+          path: warden-skills
           persist-credentials: false
 
       - uses: pnpm/action-setup@02f6c237bd2518259fed6c71566509edfb3f2b74 # v4
@@ -53,35 +49,28 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # The suite clones each scanned repository (blobless) into .cache/repos on
-      # first use. Keyed on the files that pin the scanned SHAs; older caches
-      # still restore, and the suite fetches whatever SHAs they lack.
+      # Blobless clones of each scanned repository. The suite fetches any commit they lack.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: packages/security-evals/.cache/repos
-          key: security-evals-repos-${{ hashFiles('packages/docs/src/data/benchmarking/sentry-vulnerability-corpus.json', 'packages/security-evals/cases/**', 'packages/security-evals/src/options.ts') }}
-          restore-keys: security-evals-repos-
+          path: packages/evals/.cache/repos
+          key: security-evals-repos-${{ matrix.shard }}-${{ hashFiles('packages/docs/src/data/benchmarking/sentry-vulnerability-corpus.json', 'packages/evals/security-corpus/**') }}
+          restore-keys: security-evals-repos-${{ matrix.shard }}-
 
       - name: Run security evals
         env:
           WARDEN_OPENROUTER_API_KEY: ${{ secrets.WARDEN_OPENROUTER_API_KEY }}
           # Roach replays model calls it has recorded and records the rest. See roach.json.
           ROACH_TOKEN: ${{ secrets.ROACH_TOKEN }}
-          WARDEN_SECURITY_EVALS_SKILLS: ${{ github.event_name == 'schedule' && 'security-review' || inputs.skills }}
-          WARDEN_SECURITY_EVALS_ENTRIES: ${{ inputs.entries }}
-          WARDEN_SECURITY_EVALS_MODEL: ${{ inputs.model }}
-          WARDEN_SECURITY_EVALS_EFFORT: ${{ inputs.effort }}
-          WARDEN_SECURITY_EVALS_AUX_MODEL: ${{ inputs.aux_model }}
-          WARDEN_SECURITY_EVALS_JUDGE_MODEL: ${{ inputs.judge_model }}
-          WARDEN_SECURITY_EVALS_PARALLEL: ${{ inputs.parallel }}
-          # Worktrees are large; drop each one once its entries are done.
-          WARDEN_SECURITY_EVALS_REMOVE_WORKTREES: '1'
-          VITEST_EVALS_JSON: security-evals-results.json
-        run: pnpm evals:security
+          WARDEN_EVAL_MODEL: ${{ inputs.model || 'openrouter/x-ai/grok-4.5' }}
+          WARDEN_EVAL_SKILLS: ${{ inputs.skills }}
+          WARDEN_SKILLS_DIR: ${{ github.workspace }}/warden-skills/skills
+          VITEST_EVALS_JSON: ${{ github.workspace }}/security-evals-${{ matrix.shard }}.json
+          SHARD: ${{ matrix.shard }}/4
+        run: pnpm evals:security --shard="$SHARD"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() }}
         with:
-          name: security-evals-results
-          path: security-evals-results.json
+          name: security-evals-${{ matrix.shard }}
+          path: security-evals-${{ matrix.shard }}.json
           if-no-files-found: warn

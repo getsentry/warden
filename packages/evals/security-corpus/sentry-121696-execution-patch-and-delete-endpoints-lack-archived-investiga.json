@@ -1,0 +1,18 @@
+{
+  "given": "Execution patch and delete endpoints lack archived-investigation guard: The `patch` and `delete` handlers in `OrganizationInvestigationBlockExecutionEndpoint` mutate an execution without first checking whether the parent investigation is archived or the block is soft-deleted, bypassing the read-only and hidden-resource guards enforced by sibling endpoints such as `create_block_execution` and `OrganizationInvestigationBlockDetailsEndpoint`.",
+  "files": [
+    "src/sentry/investigations/endpoints/organization_investigation_execution.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "3cb2fdd7cadcbc0ea8d0d060d1be8b965371034c"
+  },
+  "should_find": [
+    {
+      "finding": "Execution patch and delete endpoints lack archived-investigation guard: The `patch` and `delete` handlers in `OrganizationInvestigationBlockExecutionEndpoint` mutate an execution without first checking whether the parent investigation is archived or the block is soft-deleted, bypassing the read-only and hidden-resource guards enforced by sibling endpoints such as `create_block_execution` and `OrganizationInvestigationBlockDetailsEndpoint`."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121696#discussion_r3786480400"
+  }
+}

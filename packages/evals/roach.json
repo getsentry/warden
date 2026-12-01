@@ -47,5 +47,6 @@
       "name": "model-catalog",
       "match": { "method": "GET", "url": "https://pi.dev/api/models/" }
     }
-  ]
+  ],
+  "noProxy": "localhost,127.0.0.1,::1,github.com"
 }

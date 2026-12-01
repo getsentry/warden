@@ -1,0 +1,18 @@
+{
+  "given": "MeteredVisitor charges fixed cost for arbitrarily large strings and byte buffers: `visit_string` and `visit_byte_buf` each spend a single `UNIT` for any-size `String` or `Vec<u8>`.",
+  "files": [
+    "relay-serialization/src/serde/de.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/relay",
+    "ref": "faa352a21a32b926d41cce012beb66c03a70e378"
+  },
+  "should_find": [
+    {
+      "finding": "MeteredVisitor charges fixed cost for arbitrarily large strings and byte buffers: `visit_string` and `visit_byte_buf` each spend a single `UNIT` for any-size `String` or `Vec<u8>`."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/6302#discussion_r3763490429"
+  }
+}
