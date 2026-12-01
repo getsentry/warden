@@ -42,7 +42,23 @@ function loadScenarios(options: EvalScenarioSetOptions) {
 
 const provider = resolveEvalProvider();
 
-const scenarios = loadScenarios({ category: 'security-corpus', skill: SKILL, runtime: 'pi', model: 'anthropic/claude-sonnet-4-6' });
+/**
+ * Scenarios this process runs. The workflow splits them across jobs with
+ * WARDEN_EVAL_SHARD=<index>/<count> (1-based); vitest's --shard splits by
+ * file, and this suite is one file.
+ */
+function shardScenarios<T>(all: T[]): T[] {
+  const value = process.env['WARDEN_EVAL_SHARD'] ?? '1/1';
+  const match = /^(\d+)\/(\d+)$/.exec(value);
+  const index = Number(match?.[1]);
+  const count = Number(match?.[2]);
+  if (!match || index < 1 || index > count) {
+    throw new Error(`WARDEN_EVAL_SHARD must be <index>/<count>, got ${value}`);
+  }
+  return all.filter((_, i) => i % count === index - 1);
+}
+
+const scenarios = shardScenarios(loadScenarios({ category: 'security-corpus', skill: SKILL, runtime: 'pi', model: 'anthropic/claude-sonnet-4-6' }));
 
 describeEval(
   'security-corpus',
