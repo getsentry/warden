@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -53,7 +53,7 @@ jobs:
           # Roach replays model calls it has recorded and records the rest. See roach.json.
           ROACH_TOKEN: ${{ secrets.ROACH_TOKEN }}
           VITEST_EVALS_JSON: ${{ github.workspace }}/security-evals-${{ matrix.shard }}.json
-          WARDEN_EVAL_SHARD: ${{ matrix.shard }}/4
+          WARDEN_EVAL_SHARD: ${{ matrix.shard }}/8
         run: pnpm evals:security
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
