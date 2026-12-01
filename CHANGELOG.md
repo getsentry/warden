@@ -1,4 +1,47 @@
 # Changelog
+## 0.55.0
+
+### New Features ✨
+
+- (config) Inherit base incremental default in repo skills by @Jeffreyhung with @sentry-junior and @getsantry in [#578](https://github.com/getsentry/warden/pull/578)
+- (evals) Add auxiliary model and effort overrides by @gricha in [#581](https://github.com/getsentry/warden/pull/581)
+
+### Bug Fixes 🐛
+
+- (action) Keep open findings when no trigger matches the event by @lcian with @sentry-junior and @getsantry in [#576](https://github.com/getsentry/warden/pull/576)
+- (telemetry) Hash gen_ai input messages instead of sending content by @dcramer with @sentry-junior and @getsantry in [#579](https://github.com/getsentry/warden/pull/579)
+
+### Internal Changes 🔧
+
+- (deps) Upgrade every package to Sentry JS SDK v11 by @dcramer with @sentry-junior and @getsantry in [#580](https://github.com/getsentry/warden/pull/580)
+- (mcp) Use the Sentry CLI stdio server for Sentry MCP by @dcramer with @sentry-junior in [#571](https://github.com/getsentry/warden/pull/571)
+
+## 0.54.0
+
+### New Features ✨
+
+- (integrity-review) Scope the gate from the last covered run by @Jeffreyhung with @sentry-junior and @sentry-release-bot in [#574](https://github.com/getsentry/warden/pull/574)
+
+### Bug Fixes 🐛
+
+- (service) Count only filtered skill findings in outcome totals by @Jeffreyhung with @sentry-junior in [#572](https://github.com/getsentry/warden/pull/572)
+
+### Internal Changes 🔧
+
+- (action) Use internal app token to commit action bundle by @Jeffreyhung with @sentry-junior in [#575](https://github.com/getsentry/warden/pull/575)
+
+## 0.53.0
+
+### Internal Changes 🔧
+
+#### Release
+
+- Move to Craft auto versioning by @BYK with @sentry-junior in [#567](https://github.com/getsentry/warden/pull/567)
+
+#### Other
+
+- (warden) Enable incremental review by @Jeffreyhung with @sentry-junior in [#566](https://github.com/getsentry/warden/pull/566)
+
 ## 0.52.0
 
 ### New Features ✨

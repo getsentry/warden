@@ -189,8 +189,10 @@ checks: `github-actions` when the report or run step uses the default
 `GITHUB_TOKEN`, or your app's slug when it uses a GitHub App token. Warden only
 trusts baselines from that app, so look-alike checks from other apps cannot
 make it skip hunks. Without `incrementalApp`, Warden warns and reviews the full
-PR. With a base config, repo-defined skills inherit the base `incrementalApp`,
-and the repo config cannot change the mode of skills the base config defines.
+PR. With a base config, repo-defined skills inherit the base `incremental` and
+`incrementalApp` defaults. A repo can set `incremental = false` in its own
+`[defaults]`, skill, or trigger to opt its skills out, but it cannot change the
+mode of skills the base config defines.
 
 The analysis step needs `checks: read`:
 
@@ -235,6 +237,14 @@ re-checked against changes elsewhere in the pull request.
 
 Baselines come from per-skill check runs, so incremental review has no effect
 with `post-checks: false`. The CLI ignores `incremental`.
+
+`integrity-review` uses the same checks even with `incremental` off. Its gate
+only looks at hunks changed since the last run that covered the pull request,
+so it needs `incrementalApp` to know which checks to trust. A run counts once
+its check completes without failing and its findings reach the pull request,
+even when the gate skipped most hunks. Neutral checks for skipped triggers do
+not count. Without a covered run among the last 10 commits, the gate sees the
+full pull request. Without `incrementalApp`, it sees only the triggering push.
 
 ## Required Status Checks
 

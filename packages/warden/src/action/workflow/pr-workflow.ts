@@ -56,7 +56,7 @@ import {
   feedbackDelivered,
   hasOpenCarriedComment,
   isOnCarriedHunk,
-  type IncrementalBaselineSource,
+  type PullRequestCheckHistory,
   type SkillCarriedRange,
 } from '../incremental.js';
 import type { TriggerCheckReporter, TriggerResult } from '../triggers/executor.js';
@@ -216,8 +216,9 @@ function checkOptionsForPullRequest(context: EventContext, postChecks: boolean):
 }
 
 /**
- * The only caller, `toSkippedTriggers`, is always fed a list pre-filtered by
- * `reportsPullRequestCheck` to `pull_request`/`'*'`-type triggers, so this
+ * Callers (`toSkippedTriggers`, `cleanupOrphanedComments`) always pass
+ * `skippedTriggers`, pre-filtered by `reportsPullRequestCheck` to
+ * `pull_request`/`'*'`-type triggers, so this
  * only ever needs to explain why a PR-scoped trigger didn't fire this run —
  * not schedule/local triggers, which never reach this function.
  */
@@ -633,14 +634,18 @@ function createTriggerCheckReporter(
   };
 }
 
-/** Build the incremental baseline source when any matched trigger has `incremental` on. */
-function incrementalSourceFor(
+/**
+ * Build the PR check history when any matched trigger can use it: triggers
+ * with `incremental` on, or with an `incrementalApp` to trust for gate
+ * scoping. Lookups are lazy, so skills that use neither make no API calls.
+ */
+function checkHistoryFor(
   octokit: Octokit,
   context: EventContext,
   matchedTriggers: readonly ResolvedTrigger[]
-): IncrementalBaselineSource | undefined {
+): PullRequestCheckHistory | undefined {
   if (context.eventType !== 'pull_request' || !context.pullRequest) return undefined;
-  if (!matchedTriggers.some((trigger) => trigger.incremental)) return undefined;
+  if (!matchedTriggers.some((trigger) => trigger.incremental || trigger.incrementalApp)) return undefined;
   return createIncrementalBaselineSource(octokit, {
     owner: context.repository.owner,
     repo: context.repository.name,
@@ -659,7 +664,7 @@ async function executeAllTriggers(
   options: {
     checks?: TriggerCheckReporter;
     memoryRecall?: ActionMemoryRecall;
-    incremental?: IncrementalBaselineSource;
+    checkHistory?: PullRequestCheckHistory;
     /** Fired after each trigger settles, with every result settled so far (completion order, not input order). */
     onTriggerComplete?: (completedSoFar: TriggerResult[]) => void;
   } = {}
@@ -691,7 +696,8 @@ async function executeAllTriggers(
         circuitBreaker,
         checks: options.checks,
         historicalEvidence: options.memoryRecall?.historicalEvidence,
-        incremental: options.incremental,
+        incremental: options.checkHistory,
+        gateScope: options.checkHistory,
       });
       completedSoFar.push(result);
       options.onTriggerComplete?.([...completedSoFar]);
@@ -734,10 +740,10 @@ function requestsChanges(result: TriggerResult): boolean {
 }
 
 /**
- * Mark a trigger's skill check as an incremental baseline once its findings
- * reached the PR. A run that requested changes is never a baseline: skipping
- * its hunks later would let the blocking review be dismissed without the
- * finding being checked again. A write failure leaves no baseline, so the
+ * Mark a trigger's skill check as an incremental baseline or gate scope once
+ * its findings reached the PR. A run that requested changes is never marked:
+ * skipping its hunks later would let the blocking review be dismissed without
+ * the finding being checked again. A write failure leaves no baseline, so the
  * next run is full.
  */
 async function recordIncrementalBaseline(
@@ -2011,15 +2017,24 @@ async function finalizeReportWorkflow(
  * comments from earlier pushes get resolved even when the current push
  * only touches files outside all skills' paths filters.
  * Skips cleanup when this run is no longer analyzing the current PR head.
+ * Skips cleanup unless a trigger was skipped only by its path filters: an
+ * event no trigger reviews (for example `labeled` or `stacked`) proves
+ * nothing about existing comments.
  */
 async function cleanupOrphanedComments(
   octokit: Octokit,
   context: EventContext,
   inputs: ActionInputs,
   auxiliaryOptions: AuxiliaryWorkflowOptions,
+  skippedTriggers: ResolvedTrigger[],
   options: { failOnWriteError?: boolean } = {}
 ): Promise<FindingObservation[]> {
   if (!context.pullRequest) {
+    return [];
+  }
+
+  if (!skippedTriggers.some((t) => deriveSkippedReason(t, context) === 'path_filter')) {
+    logAction('No trigger reviews this event. Leaving existing Warden comments as-is.');
     return [];
   }
 
@@ -2138,7 +2153,7 @@ async function runAnalyzeMode(
     },
     () => executeAllTriggers(matchedTriggers, context, runnerConcurrency, inputs, {
       memoryRecall,
-      incremental: incrementalSourceFor(octokit, context, matchedTriggers),
+      checkHistory: checkHistoryFor(octokit, context, matchedTriggers),
       onTriggerComplete: (completedSoFar) => {
         const reportsSoFar = completedSoFar.flatMap((r) => (r.report ? [r.report] : []));
         writeFindingsOutputLive(reportsSoFar, context, [], {
@@ -2257,6 +2272,7 @@ async function runReportMode(
         context,
         inputs,
         auxiliaryOptions,
+        skippedTriggers,
         { failOnWriteError: true }
       );
       const outputs = { findingsCount: 0, highCount: 0, summary: 'No triggers matched' };
@@ -2482,7 +2498,8 @@ export async function runPRWorkflow(
             octokit,
             context,
             inputs,
-            auxiliaryOptions
+            auxiliaryOptions,
+            skippedTriggers
           );
           setOutput('findings-count', 0);
           setOutput('high-count', 0);
@@ -2519,7 +2536,7 @@ export async function runPRWorkflow(
           () => executeAllTriggers(matchedTriggers, context, runnerConcurrency, inputs, {
             checks: createTriggerCheckReporter(octokit, context, postChecks),
             memoryRecall,
-            incremental: incrementalSourceFor(octokit, context, matchedTriggers),
+            checkHistory: checkHistoryFor(octokit, context, matchedTriggers),
             onTriggerComplete: (completedSoFar) => {
               const reportsSoFar = completedSoFar.flatMap((r) => (r.report ? [r.report] : []));
               writeFindingsOutputLive(reportsSoFar, context, [], {
