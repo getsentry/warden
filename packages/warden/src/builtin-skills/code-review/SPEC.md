@@ -13,7 +13,7 @@ In scope:
 - Logic, state, async, data contract, persistence, edge-case, API, public metadata/config, UI, build, test, and workflow correctness bugs.
 - Changed production code, user entry points, public APIs, shipped workflows, and tests that can mask shipped regressions.
 - General bug-finding guidance that applies across application code.
-- Focused notes for JavaScript/TypeScript, Python, and GitHub Actions workflow correctness.
+- Focused notes for JavaScript/TypeScript, Python, Java/Kotlin/Android, and GitHub Actions workflow correctness.
 
 Out of scope:
 
@@ -45,6 +45,7 @@ Out of scope:
 - Expected bundled files loaded at runtime:
   - `references/javascript-typescript.md` for JS/TS/Node/React/Next/browser correctness.
   - `references/python.md` for Python/Django/Flask/FastAPI/Celery correctness.
+  - `references/java-kotlin-android.md` for Java/Kotlin/Android/JVM and coroutine correctness.
   - `references/github-workflows.md` for GitHub Actions workflow correctness.
 
 ## Source And Evidence Model
@@ -100,7 +101,7 @@ Data that must not be stored:
 ## Known Limitations
 
 - The skill cannot prove bugs that require running complex integration environments unless the code path itself is sufficient evidence.
-- Language coverage is intentionally strongest for JS/TS, Python, and GitHub Actions workflows.
+- Language coverage is intentionally strongest for JS/TS, Python, Java/Kotlin/Android, and GitHub Actions workflows.
 - It may miss domain-specific business-rule bugs when the changed code does not expose the business contract.
 
 ## Maintenance Notes
