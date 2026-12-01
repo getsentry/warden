@@ -86,7 +86,8 @@ describeEval(
         // A failed run is an error, never a miss.
         const output = WardenEvalOutputSchema.parse(result.output);
         if (result.errors.length > 0 || output.failedHunks) {
-          throw new Error(`Warden did not finish: ${JSON.stringify(result.errors)} (${output.failedHunks ?? 0} failed hunks)`);
+          const hunks = (output.hunkFailures ?? []).map((f) => `${f.code}: ${f.message}`);
+          throw new Error(`Warden did not finish: ${JSON.stringify([...result.errors, ...hunks])}`);
         }
       });
     }

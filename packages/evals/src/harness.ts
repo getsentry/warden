@@ -12,7 +12,7 @@ import { runJudge, type JudgeOptions } from './judge.js';
 import { runEvalSkill, type RunEvalOptions } from './runner.js';
 import { evalPassed, type EvalMeta, type JudgeResponse } from './types.js';
 import { usageToSummary } from './usage.js';
-import { FindingSchema, type Finding, type SkillReport, type UsageStats } from '@sentry/warden';
+import { FindingSchema, HunkFailureSchema, type Finding, type SkillReport, type UsageStats } from '@sentry/warden';
 
 export const WardenEvalOutputSchema = z.object({
   name: z.string(),
@@ -23,6 +23,7 @@ export const WardenEvalOutputSchema = z.object({
   findings: z.array(FindingSchema),
   failedHunks: z.number().int().nonnegative().optional(),
   failedExtractions: z.number().int().nonnegative().optional(),
+  hunkFailures: z.array(HunkFailureSchema).optional(),
 });
 export type WardenEvalOutput = z.infer<typeof WardenEvalOutputSchema>;
 
@@ -48,6 +49,7 @@ function reportToOutput(name: string, report: SkillReport): WardenEvalOutput {
     findings: report.findings,
     failedHunks: report.failedHunks,
     failedExtractions: report.failedExtractions,
+    hunkFailures: report.hunkFailures,
   };
 }
 
