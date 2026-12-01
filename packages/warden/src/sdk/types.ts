@@ -1,7 +1,7 @@
 import type { Finding, UsageStats, SkippedFile, RetryConfig, ErrorCode, HunkFailure, HunkTrace } from '../types/index.js';
 import type { HunkWithContext } from '../diff/index.js';
 import type { ChunkingConfig, Effort, IgnoreConfig, ScanConfig } from '../config/schema.js';
-import type { RuntimeName } from './runtimes/index.js';
+import type { RuntimeName, SkillRunStatus } from './runtimes/index.js';
 import type { ProviderFailureCircuitBreaker } from './circuit-breaker.js';
 
 /** A single auxiliary usage entry, keyed by agent name (e.g. 'extraction', 'dedup'). */
@@ -44,6 +44,10 @@ export interface HunkAnalysisResult {
   failureMessage?: string;
   /** Retry attempts made before giving up (analysis failures only). */
   attempts?: number;
+  /** Runtime status when the runtime returned a non-success result. */
+  runStatus?: SkillRunStatus;
+  /** Model that produced this result, when it differs from the configured one. */
+  model?: string;
   /** Usage from auxiliary LLM calls (e.g., extraction repair) */
   auxiliaryUsage?: AuxiliaryUsageEntry[];
   /** Optional runtime trace captured for this hunk. */
@@ -112,6 +116,8 @@ export interface SkillRunnerOptions {
   batchDelayMs?: number;
   /** Model to use for analysis (e.g., 'openai/gpt-5.5'). Uses SDK default if not specified. */
   model?: string;
+  /** Model that retries a hunk when `model` fails with a provider error. */
+  fallbackModel?: string;
   /** Effort level to use for analysis. Uses the runtime-specific default if not specified. */
   effort?: Effort;
   /** Runtime backend for all model-backed execution. Defaults to Pi. */

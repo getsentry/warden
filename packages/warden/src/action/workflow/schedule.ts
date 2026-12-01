@@ -300,6 +300,7 @@ async function runScheduleWorkflowInner(
       const report = await runSkill(skill, context, {
         apiKey: inputs.anthropicApiKey,
         model: resolved.model,
+        fallbackModel: resolved.fallbackModel,
         runtime: resolved.runtime,
         effort: resolved.effort,
         auxiliaryModel: resolved.auxiliaryModel,

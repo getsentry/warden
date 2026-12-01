@@ -150,9 +150,20 @@ function isProviderUnavailableError(error: unknown): boolean {
 
   const message = error instanceof Error ? error.message : String(error);
   return (
+    // A stalled model call: the Pi runtime gave up waiting for the provider.
+    /Pi runtime timed out after \d+ms/i.test(message) ||
     /Claude Code process exited with code \d+/i.test(message) ||
     /Claude Code stderr:[\s\S]*\b(overloaded|rate limit|timed? out|timeout|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT)\b/i.test(message)
   );
+}
+
+/**
+ * Check if a provider error is a spend cap, such as OpenRouter's org budget
+ * guardrail. A spend cap stops the run: it is never retried or sent to a
+ * fallback model, so the cap stays a cap.
+ */
+export function isBudgetLimitError(message: string): boolean {
+  return /Budget limit exceeded/i.test(message);
 }
 
 /**
@@ -184,6 +195,9 @@ export function classifyError(error: unknown): { code: ErrorCode; message: strin
   }
   if (isSubprocessError(error)) {
     return { code: 'subprocess_failure', message };
+  }
+  if (isBudgetLimitError(message)) {
+    return { code: 'budget_exceeded', message: humanizeProviderError(message) };
   }
   if (isAuthenticationError(error)) {
     return { code: 'auth_failed', message };

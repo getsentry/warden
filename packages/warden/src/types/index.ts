@@ -243,6 +243,7 @@ export type FileReport = z.infer<typeof FileReportSchema>;
 export const ErrorCodeSchema = z.enum([
   'auth_failed',
   'provider_unavailable',
+  'budget_exceeded',
   'sdk_error',
   'subprocess_failure',
   'max_turns',

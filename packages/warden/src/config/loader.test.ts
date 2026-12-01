@@ -487,7 +487,7 @@ describe('resolveSkillConfigs', () => {
         ...baseConfig,
         defaults: {
           runtime: 'claude',
-          agent: { model: 'claude-main', maxTurns: 12, effort: 'medium' },
+          agent: { model: 'claude-main', fallbackModel: 'claude-fallback', maxTurns: 12, effort: 'medium' },
           auxiliary: { model: 'claude-haiku-4-5', effort: 'high', maxRetries: 2 },
           synthesis: { model: 'claude-opus-4-5' },
           auxiliaryMaxRetries: 5,
@@ -498,6 +498,7 @@ describe('resolveSkillConfigs', () => {
 
       expect(resolved?.runtime).toBe('claude');
       expect(resolved?.model).toBe('claude-main');
+      expect(resolved?.fallbackModel).toBe('claude-fallback');
       expect(resolved?.maxTurns).toBe(12);
       expect(resolved?.effort).toBe('medium');
       expect(resolved?.auxiliaryModel).toBe('claude-haiku-4-5');
@@ -1188,6 +1189,26 @@ describe('resolveLayeredSkillConfigs', () => {
       auxiliaryMaxRetries: 2,
       synthesisModel: 'openrouter/openai/gpt-5.5',
     });
+  });
+
+  it('passes the agent fallback model through layered configs', () => {
+    const baseConfig: WardenConfig = {
+      version: 1,
+      defaults: { agent: { model: 'openrouter/x-ai/grok-4.5', fallbackModel: 'openrouter/openai/gpt-5.6-luna' } },
+      skills: [{ name: 'org-skill' }],
+    };
+    const resolve = (repoDefaults: WardenConfig['defaults']) => {
+      const repoConfig: WardenConfig = { version: 1, defaults: repoDefaults, skills: [{ name: 'repo-skill' }] };
+      return resolveLayeredSkillConfigs({
+        config: mergeWardenConfigs(baseConfig, repoConfig),
+        baseConfig,
+        repoConfig,
+      })[1];
+    };
+
+    expect(resolve({ agent: { effort: 'low' } })?.fallbackModel).toBe('openrouter/openai/gpt-5.6-luna');
+    expect(resolve({ agent: { fallbackModel: 'anthropic/claude-sonnet-4-6' } })?.fallbackModel)
+      .toBe('anthropic/claude-sonnet-4-6');
   });
 
   it('lets a repo-layer skill override inherited base verification defaults', () => {

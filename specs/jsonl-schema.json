@@ -446,6 +446,7 @@
       "enum": [
         "auth_failed",
         "provider_unavailable",
+        "budget_exceeded",
         "sdk_error",
         "subprocess_failure",
         "max_turns",

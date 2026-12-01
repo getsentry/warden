@@ -46,6 +46,7 @@ maxFileLines = 3000                   # Max lines for files whose contents may b
 
 [defaults.agent]
 model = "openai/gpt-5.5"              # Default repo-aware analysis model
+fallbackModel = "anthropic/claude-sonnet-4-6"  # Retries hunks when the model's provider fails
 maxTurns = 50                         # Max agentic turns per hunk
 effort = "medium"                     # off | low | medium | high | xhigh
 

@@ -6,12 +6,13 @@ export function isPiModelSelector(model: string): boolean {
   return slashIndex > 0 && slashIndex < model.length - 1;
 }
 
-export type PiModelSelectorOption = 'model' | 'auxiliaryModel' | 'synthesisModel';
+export type PiModelSelectorOption = 'model' | 'fallbackModel' | 'auxiliaryModel' | 'synthesisModel';
 
 export interface PiModelSelectorTarget {
   name?: string;
   runtime?: string;
   model?: string;
+  fallbackModel?: string;
   auxiliaryModel?: string;
   synthesisModel?: string;
 }
@@ -55,7 +56,7 @@ export function findInvalidPiModelSelector(
       continue;
     }
 
-    for (const option of ['model', 'auxiliaryModel', 'synthesisModel'] as const) {
+    for (const option of ['model', 'fallbackModel', 'auxiliaryModel', 'synthesisModel'] as const) {
       const model = target[option];
       if (model && !isPiModelSelector(model)) {
         return { specName: target.name, option, model };

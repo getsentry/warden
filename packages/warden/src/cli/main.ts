@@ -1388,6 +1388,7 @@ export async function runSkills(
   const runnerOptions: SkillRunnerOptions = {
     apiKey,
     model: sdkModel,
+    fallbackModel: emptyToUndefined(config?.defaults?.agent?.fallbackModel),
     runtime: defaultRuntime,
     pathToClaudeCodeExecutable,
     auxiliaryModel: defaultAuxiliaryModel,
@@ -1777,6 +1778,7 @@ async function runConfigMode(options: CLIOptions, reporter: Reporter): Promise<n
     runnerOptions: {
       apiKey,
       model: trigger.model,
+      fallbackModel: trigger.fallbackModel,
       runtime: options.runtime ?? trigger.runtime,
       pathToClaudeCodeExecutable,
       effort: options.effort ?? trigger.effort,

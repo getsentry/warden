@@ -131,6 +131,13 @@ Warden can use different models for different stages:
   </div>
   <div>
     <dt>
+      <code>defaults.agent.fallbackModel</code>
+      <span class="sentry-property-meta">string</span>
+    </dt>
+    <dd>Main analysis when the agent model's provider fails. See <a href="#fallback-model">Fallback Model</a>.</dd>
+  </div>
+  <div>
+    <dt>
       <code>defaults.auxiliary.model</code>
       <span class="sentry-property-meta">string</span>
     </dt>
@@ -175,6 +182,35 @@ Claude runtime; Pi uses its own default thinking level.
 auxiliary structured calls such as extraction repair, verification, merge,
 dedupe, and fix evaluation. When omitted, Pi uses its own default. Claude
 structured helper calls currently ignore this field.
+
+## Fallback Model
+
+`defaults.agent.fallbackModel` keeps reviews running when the main model is
+over capacity, erroring, or stalled:
+
+```toml title="warden.toml"
+[defaults.agent]
+model = "openrouter/x-ai/grok-4.5"
+fallbackModel = "openrouter/openai/gpt-5.6-luna"
+```
+
+When a hunk fails with a provider error after the runtime's own retries, Warden
+reviews that hunk again with the fallback model. After five provider failures
+in a row on a main model, the rest of the run uses the fallback model for it
+directly. If the fallback model also fails five hunks in a row, Warden stops
+the run. A hunk whose answer hits the output token limit gets one best-effort
+retry on the fallback model that never counts toward stopping the run.
+
+Auth failures and invalid model selectors on the main model still stop the run
+immediately. So does a provider spend cap, such as OpenRouter's "Budget limit
+exceeded": Warden fails with `budget_exceeded` instead of spending past the cap
+on the fallback. If the fallback model fails auth, Warden warns and finishes the
+run without it. Auxiliary and synthesis calls keep their own models.
+
+Pick a fallback from a different model vendor than the main model. Routing both
+through one gateway, such as OpenRouter, covers model outages but not a gateway
+outage. To cover that too, use a direct provider model and set its
+`WARDEN_{PROVIDER}_API_KEY`.
 
 ## Overrides
 

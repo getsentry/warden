@@ -633,6 +633,7 @@ function determineCoreConclusion(shouldFailAction, totalFindings) {
 
 function shouldFingerprintTriggerError(code) {
     return (code === 'provider_unavailable'
+        || code === 'budget_exceeded'
         || code === 'all_hunks_failed'
         || code === 'invalid_model_selector');
 }
@@ -2732,6 +2733,7 @@ async function executeTrigger(trigger, deps) {
                 runnerOptions: {
                     apiKey: anthropicApiKey,
                     model: trigger.model,
+                    fallbackModel: trigger.fallbackModel,
                     runtime: trigger.runtime,
                     effort: trigger.effort,
                     auxiliaryModel: trigger.auxiliaryModel,
@@ -5488,6 +5490,7 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
             const report = await (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_2__/* .runSkill */ .pd)(skill, context, {
                 apiKey: inputs.anthropicApiKey,
                 model: resolved.model,
+                fallbackModel: resolved.fallbackModel,
                 runtime: resolved.runtime,
                 effort: resolved.effort,
                 auxiliaryModel: resolved.auxiliaryModel,
@@ -9878,6 +9881,7 @@ function effectiveAgentDefaults(defaults) {
     const model = emptyToUndefined(defaults?.agent?.model) ?? emptyToUndefined(defaults?.model);
     const maxTurns = defaults?.agent?.maxTurns ?? defaults?.maxTurns;
     const effort = defaults?.agent?.effort;
+    const fallbackModel = emptyToUndefined(defaults?.agent?.fallbackModel);
     const effective = {};
     if (model !== undefined)
         effective.model = model;
@@ -9885,6 +9889,8 @@ function effectiveAgentDefaults(defaults) {
         effective.maxTurns = maxTurns;
     if (effort !== undefined)
         effective.effort = effort;
+    if (fallbackModel !== undefined)
+        effective.fallbackModel = fallbackModel;
     return Object.keys(effective).length > 0 ? effective : undefined;
 }
 function effectiveAuxiliaryDefaults(defaults) {
@@ -10120,6 +10126,7 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
     const envModel = emptyToUndefined(process.env['WARDEN_MODEL']);
     const result = [];
     const runtime = defaults?.runtime ?? 'pi';
+    const fallbackModel = emptyToUndefined(defaults?.agent?.fallbackModel);
     const auxiliaryModel = emptyToUndefined(defaults?.auxiliary?.model);
     const auxiliaryEffort = defaults?.auxiliary?.effort;
     const synthesisModel = emptyToUndefined(defaults?.synthesis?.model) ??
@@ -10164,6 +10171,7 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
                 incremental: skill.incremental ?? defaults?.incremental,
                 incrementalApp: defaults?.incrementalApp,
                 model: baseModel,
+                fallbackModel,
                 maxTurns: baseMaxTurns,
                 effort,
                 runtime,
@@ -10204,6 +10212,7 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
                     incremental: trigger.incremental ?? skill.incremental ?? defaults?.incremental,
                     incrementalApp: defaults?.incrementalApp,
                     model: emptyToUndefined(trigger.model) ?? baseModel,
+                    fallbackModel,
                     maxTurns: trigger.maxTurns ?? baseMaxTurns,
                     effort,
                     runtime,
@@ -10330,6 +10339,11 @@ const EffortSchema = schemas/* enum */.k5n(['off', 'low', 'medium', 'high', 'xhi
 const AgentRuntimeConfigSchema = schemas/* object */.Ikc({
     /** Model for repo-aware skill execution. Overrides legacy defaults.model. */
     model: schemas/* string */.YjP().optional(),
+    /**
+     * Model that retries a hunk when the primary model's provider fails. After
+     * repeated primary failures, the rest of the run uses it directly.
+     */
+    fallbackModel: schemas/* string */.YjP().optional(),
     /** Maximum agentic turns for repo-aware skill execution. Overrides legacy defaults.maxTurns. */
     maxTurns: schemas/* number */.aig().int().positive().optional(),
     /** Effort level to use for repo-aware skill execution. Uses runtime default when omitted. */
@@ -13501,7 +13515,10 @@ function isAbortRequested(error, abortController) {
     return (abortController?.signal.aborted ?? false) || (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .classifyError */ .fe)(error).code === 'aborted';
 }
 function isCircuitBreakerCode(code) {
-    return code === 'auth_failed' || code === 'provider_unavailable' || code === 'invalid_model_selector';
+    return code === 'auth_failed'
+        || code === 'provider_unavailable'
+        || code === 'budget_exceeded'
+        || code === 'invalid_model_selector';
 }
 function hunkFailureFromCircuit(reason, usage, attempts, trace, responseModel) {
     return {
@@ -13516,14 +13533,23 @@ function hunkFailureFromCircuit(reason, usage, attempts, trace, responseModel) {
         responseModel,
     };
 }
-function recordCircuitFailure(options, code, message, providerContext) {
+function recordCircuitFailure(options, pass, code, message, providerContext) {
     if (!isCircuitBreakerCode(code))
+        return undefined;
+    // The fallback model's outcome decides whether this hunk counts as a provider failure.
+    if (pass.uncounted && code === 'provider_unavailable')
         return undefined;
     options.circuitBreaker?.recordFailure(code, message, providerContext, providerContext ? options : undefined);
     return options.circuitBreaker?.reason;
 }
-function providerErrorContext(options, result, message) {
-    const model = result.responseModel ?? options.model;
+/** Auth failures on the fallback pass disable the fallback instead of stopping the run. */
+function recordAuthFailure(options, pass, message) {
+    if (pass.fallback)
+        return;
+    options.circuitBreaker?.recordFailure('auth_failed', message);
+}
+function providerErrorContext(options, requestedModel, result, message) {
+    const model = result.responseModel ?? requestedModel;
     const runtime = options.runtime ?? 'pi';
     return {
         runtime,
@@ -13695,9 +13721,72 @@ function attachSourceSnippets(findings, hunkCtx) {
     });
 }
 /**
- * Analyze a single hunk with retry logic for transient failures.
+ * Analyze a single hunk, retrying it on the fallback model when the primary
+ * model's provider fails or its answer hits the output limit. Once the primary
+ * provider fails repeatedly, the run skips it.
  */
 async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prContext, parentSpan) {
+    const run = (pass) => analyzeHunkWithModel(skill, hunkCtx, repoPath, options, pass, callbacks, prContext, parentSpan);
+    const { fallbackModel, circuitBreaker } = options;
+    const primaryModel = options.model ?? '';
+    if (!fallbackModel || fallbackModel === options.model || circuitBreaker?.fallbackAvailable === false) {
+        return run({ model: options.model });
+    }
+    const skipPrimary = circuitBreaker?.primaryUnavailable(primaryModel) ?? false;
+    const primary = skipPrimary ? undefined : await run({ model: options.model, uncounted: true });
+    // A runaway answer is not an outage: retry it once as best effort, leaving
+    // the failure streak and the circuit breaker alone.
+    const outputLimited = primary?.runStatus === 'output_limit';
+    if (primary) {
+        const providerFailed = primary.failureCode === 'provider_unavailable';
+        if (!(providerFailed || outputLimited) || circuitBreaker?.reason) {
+            if (!primary.failed)
+                circuitBreaker?.recordPrimarySuccess(primaryModel);
+            return primary;
+        }
+        if (providerFailed)
+            circuitBreaker?.recordPrimaryFailure(primaryModel);
+    }
+    _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.addBreadcrumb */ .sQ.addBreadcrumb({
+        category: 'model.fallback',
+        message: 'Analyzing hunk on fallback model',
+        data: { skill: skill.name, filename: hunkCtx.filename, model: options.model, fallbackModel, reason: primary?.runStatus ?? primary?.failureCode },
+        level: 'warning',
+    });
+    let fallback;
+    try {
+        fallback = await run({ model: fallbackModel, fallback: true, uncounted: outputLimited });
+    }
+    catch (error) {
+        if (!(error instanceof _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq))
+            throw error;
+        // A missing or bad fallback key must not make a run worse than no fallback.
+        circuitBreaker?.disableFallback();
+        console.error(`Fallback model ${fallbackModel} failed authentication; continuing without it.`);
+        if (!primary)
+            return run({ model: options.model });
+        if (primary.failureCode === 'provider_unavailable') {
+            circuitBreaker?.recordFailure('provider_unavailable', primary.failureMessage ?? 'Provider unavailable');
+        }
+        return primary;
+    }
+    if (!primary)
+        return { ...fallback, model: fallbackModel };
+    // Keep the output-limited primary only when the retry hit an uncounted outage;
+    // other fallback failures, such as a budget cap, must surface.
+    const kept = outputLimited && fallback.failureCode === 'provider_unavailable'
+        ? primary
+        : { ...fallback, model: fallbackModel };
+    return {
+        ...kept,
+        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)([primary.usage, fallback.usage]),
+        attempts: (primary.attempts ?? 0) + (fallback.attempts ?? 0),
+    };
+}
+/**
+ * Analyze a single hunk on one model with retry logic for transient failures.
+ */
+async function analyzeHunkWithModel(skill, hunkCtx, repoPath, options, pass, callbacks, prContext, parentSpan) {
     if (options.captureTraces) {
         (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .ensureLocalTracing */ .G_)();
     }
@@ -13785,7 +13874,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     traceRecorder,
                     options: {
                         maxTurns: options.maxTurns,
-                        model: options.model,
+                        model: pass.model,
                         effort: options.effort,
                         abortController: options.abortController,
                     },
@@ -13840,11 +13929,11 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     const failureCode = resultMessage.status === 'turn_limit'
                         ? 'max_turns'
                         : resultMessage.status === 'provider_error'
-                            ? 'provider_unavailable'
+                            ? ((0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .isBudgetLimitError */ .Nl)(errorSummary) ? 'budget_exceeded' : 'provider_unavailable')
                             : 'sdk_error';
                     const failureMessage = `Runtime execution failed: ${errorSummary}`;
-                    const openReason = recordCircuitFailure(options, failureCode, failureMessage, failureCode === 'provider_unavailable'
-                        ? providerErrorContext(options, resultMessage, errorSummary)
+                    const openReason = recordCircuitFailure(options, pass, failureCode, failureMessage, failureCode === 'provider_unavailable'
+                        ? providerErrorContext(options, pass.model, resultMessage, errorSummary)
                         : undefined);
                     notifyHunkFailed(callbacks, callbacks?.lineRange ?? lineRange, failureMessage);
                     if (openReason) {
@@ -13867,6 +13956,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                         failureCode,
                         failureMessage,
                         attempts: attempt + 1,
+                        runStatus: resultMessage.status,
                         responseModel: resultMessage.responseModel,
                         trace: buildHunkTrace({
                             enabled: options.captureTraces,
@@ -13963,21 +14053,21 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 // Re-throw authentication errors (they shouldn't be retried)
                 if (error instanceof _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq) {
                     const message = (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(error.message);
-                    options.circuitBreaker?.recordFailure('auth_failed', message);
+                    recordAuthFailure(options, pass, message);
                     throw error;
                 }
                 // Subprocess IPC failures (EPIPE, ECONNRESET, etc.) indicate the Claude CLI
                 // can't communicate — surface as an auth error with actionable guidance
                 if ((0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .isSubprocessError */ .mu)(error)) {
                     const errorMessage = error instanceof Error ? error.message : String(error);
-                    options.circuitBreaker?.recordFailure('auth_failed', (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(errorMessage));
+                    recordAuthFailure(options, pass, (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(errorMessage));
                     throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq(`Claude Code subprocess failed (${errorMessage}).\n` +
                         `This usually means the claude CLI cannot run in this environment.`, { cause: error });
                 }
                 // Authentication errors should surface immediately with helpful guidance
                 if ((0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .isAuthenticationError */ .HD)(error)) {
                     const errorMessage = error instanceof Error ? error.message : String(error);
-                    options.circuitBreaker?.recordFailure('auth_failed', (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(errorMessage));
+                    recordAuthFailure(options, pass, (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(errorMessage));
                     throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq(undefined, { runtime: options.runtime ?? 'pi', cause: error });
                 }
                 // Don't retry if not a retryable error or we've exhausted retries
@@ -14038,11 +14128,11 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
         span.setAttribute('warden.finding.count', 0);
         const { code: retryCode, message } = (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .classifyError */ .fe)(lastError);
         const retryMsg = (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(message);
-        const openReason = recordCircuitFailure(options, retryCode, retryMsg, retryCode === 'provider_unavailable'
+        const openReason = recordCircuitFailure(options, pass, retryCode, retryMsg, retryCode === 'provider_unavailable'
             ? {
                 runtime: runtimeName,
-                provider: (0,_otel_js__WEBPACK_IMPORTED_MODULE_4__/* .genAiProviderName */ .Jo)(runtimeName, options.model),
-                model: options.model,
+                provider: (0,_otel_js__WEBPACK_IMPORTED_MODULE_4__/* .genAiProviderName */ .Jo)(runtimeName, pass.model),
+                model: pass.model,
                 status: 'provider_error',
                 attempts: retryConfig.maxRetries + 1,
                 message: retryMsg,
@@ -14154,7 +14244,7 @@ async function analyzeFile(skill, file, repoPath, options = {}, callbacks, prCon
             callbacks?.onHunkComplete?.(hunkIndex + 1, result.findings, result.usage);
             const chunkResult = {
                 filename: file.filename,
-                model: options.model,
+                model: result.model ?? options.model,
                 index: hunkIndex + 1,
                 total: file.hunks.length,
                 lineRange,
@@ -14607,11 +14697,19 @@ function providerUnavailableMessage(count, lastMessage) {
     const suffix = detail ? ` ${detail}` : '';
     return `Provider unavailable after ${count} consecutive failures. Warden stopped early.${suffix}`;
 }
+function budgetExceededMessage(message) {
+    const detail = (0,_errors_js__WEBPACK_IMPORTED_MODULE_0__/* .humanizeProviderError */ .Ro)((0,_errors_js__WEBPACK_IMPORTED_MODULE_0__/* .sanitizeErrorMessage */ .$w)(message)).trim();
+    const suffix = detail ? ` ${detail}` : '';
+    return `Provider budget cap reached. Warden stopped early instead of spending past it.${suffix}`;
+}
 /**
  * Tracks unrecoverable provider failures across a Warden run.
  */
 class ProviderFailureCircuitBreaker {
     consecutiveProviderFailures = 0;
+    /** Consecutive provider failures per primary model that a fallback retried. */
+    primaryFailures = new Map();
+    fallbackDisabled = false;
     openReason;
     /** Avoid retaining sensitive runner options or adding them to the serializable reason. */
     providerContextScope;
@@ -14625,6 +14723,32 @@ class ProviderFailureCircuitBreaker {
     get reason() {
         return this.openReason;
     }
+    /** False once the fallback model failed auth; the run then keeps using primaries. */
+    get fallbackAvailable() {
+        return !this.fallbackDisabled;
+    }
+    /** Stop using the fallback model for the rest of the run. */
+    disableFallback() {
+        this.fallbackDisabled = true;
+    }
+    /**
+     * True once `model` has failed enough times in a row that the run should go
+     * straight to the fallback model. It stays true for the rest of the run, so a
+     * flapping provider does not bounce work between models.
+     */
+    primaryUnavailable(model) {
+        return (this.primaryFailures.get(model) ?? 0) >= this.maxConsecutiveProviderFailures;
+    }
+    /** Record a primary-model provider failure that a fallback model retries. */
+    recordPrimaryFailure(model) {
+        this.primaryFailures.set(model, (this.primaryFailures.get(model) ?? 0) + 1);
+    }
+    /** Reset the primary-model failure streak, unless the run already gave up on it. */
+    recordPrimarySuccess(model) {
+        if (this.primaryUnavailable(model))
+            return;
+        this.primaryFailures.delete(model);
+    }
     recordSuccess() {
         if (this.openReason)
             return;
@@ -14635,6 +14759,10 @@ class ProviderFailureCircuitBreaker {
             return;
         if (code === 'auth_failed' || code === 'invalid_model_selector') {
             this.open({ code, message });
+            return;
+        }
+        if (code === 'budget_exceeded') {
+            this.open({ code, message: budgetExceededMessage(message) });
             return;
         }
         if (code !== 'provider_unavailable')

@@ -864,6 +864,319 @@ describe('analyzeFile', () => {
   });
 });
 
+describe('analyzeFile fallback model', () => {
+  const PRIMARY = 'openrouter/x-ai/grok-4.5';
+  const FALLBACK = 'openai/gpt-5.6-luna';
+  const skill: SkillDefinition = {
+    name: 'security-review',
+    description: 'Security review.',
+    prompt: 'Return findings as JSON.',
+  };
+  const noRetry = { maxRetries: 0, initialDelayMs: 1, backoffMultiplier: 1, maxDelayMs: 1 };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Mock a runtime where each model answers, or fails with `failure` (a provider error by default). */
+  function mockModels(healthy: Record<string, boolean>, failure: 'provider_error' | 'output_limit' = 'provider_error') {
+    const runSkill = vi.fn(async (request: SkillRunRequest) => {
+      const model = request.options.model ?? '';
+      return {
+        result: healthy[model]
+          ? { status: 'success', text: '{"findings":[]}', errors: [], usage: makeUsage(), responseModel: model }
+          : { status: failure, text: '', errors: ['upstream failure'], usage: makeUsage() },
+      };
+    });
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    return () => runSkill.mock.calls.map(([request]) => request.options.model);
+  }
+
+  it('retries a hunk on the fallback model when the primary provider fails', async () => {
+    const calledModels = mockModels({ [FALLBACK]: true });
+    const circuitBreaker = new ProviderFailureCircuitBreaker({ abortController: new AbortController() });
+
+    const result = await analyzeFile(skill, makePreparedFile(1), '/tmp/repo', {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      circuitBreaker,
+      concurrency: 1,
+      retry: noRetry,
+    });
+
+    expect(calledModels()).toEqual([PRIMARY, FALLBACK]);
+    expect(result.failedHunks).toBe(0);
+    expect(result.responseModels).toEqual([FALLBACK]);
+    expect(circuitBreaker.reason).toBeUndefined();
+  });
+
+  it('skips the primary for the rest of the run after repeated primary failures', async () => {
+    const calledModels = mockModels({ [FALLBACK]: true });
+    const circuitBreaker = new ProviderFailureCircuitBreaker({
+      maxConsecutiveProviderFailures: 2,
+      abortController: new AbortController(),
+    });
+
+    const result = await analyzeFile(skill, makePreparedFile(4), '/tmp/repo', {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      circuitBreaker,
+      concurrency: 1,
+      retry: noRetry,
+    });
+
+    expect(calledModels()).toEqual([PRIMARY, FALLBACK, PRIMARY, FALLBACK, FALLBACK, FALLBACK]);
+    expect(circuitBreaker.primaryUnavailable(PRIMARY)).toBe(true);
+    expect(result.failedHunks).toBe(0);
+  });
+
+  it('stops the run when the fallback model also fails', async () => {
+    const calledModels = mockModels({});
+    const controller = new AbortController();
+    const circuitBreaker = new ProviderFailureCircuitBreaker({
+      maxConsecutiveProviderFailures: 2,
+      abortController: controller,
+    });
+
+    const result = await analyzeFile(skill, makePreparedFile(3), '/tmp/repo', {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      abortController: controller,
+      circuitBreaker,
+      concurrency: 1,
+      retry: noRetry,
+    });
+
+    expect(calledModels()).toEqual([PRIMARY, FALLBACK, PRIMARY, FALLBACK]);
+    expect(circuitBreaker.reason?.code).toBe('provider_unavailable');
+    expect(controller.signal.aborted).toBe(true);
+    expect(result.failedHunks).toBe(2);
+  });
+
+  it('retries an output-limited hunk on the fallback without counting a provider failure', async () => {
+    const calledModels = mockModels({ [FALLBACK]: true }, 'output_limit');
+    const circuitBreaker = new ProviderFailureCircuitBreaker({
+      maxConsecutiveProviderFailures: 1,
+      abortController: new AbortController(),
+    });
+
+    const result = await analyzeFile(skill, makePreparedFile(2), '/tmp/repo', {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      circuitBreaker,
+      concurrency: 1,
+      retry: noRetry,
+    });
+
+    expect(calledModels()).toEqual([PRIMARY, FALLBACK, PRIMARY, FALLBACK]);
+    expect(circuitBreaker.primaryUnavailable(PRIMARY)).toBe(false);
+    expect(result.failedHunks).toBe(0);
+  });
+
+  it('stops the run on a provider budget cap without trying the fallback', async () => {
+    const budgetError = '403: {"message":"Budget limit exceeded (daily limit). Contact your org admin. $5005.01 of $5000.00 used; resets 2026-11-25T00:00:00.000Z.","code":403}';
+    const runSkill = vi.fn(async () => ({
+      result: { status: 'provider_error', text: '', errors: [budgetError], usage: makeUsage() },
+    }));
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const controller = new AbortController();
+    const circuitBreaker = new ProviderFailureCircuitBreaker({ abortController: controller });
+
+    const result = await analyzeFile(skill, makePreparedFile(3), '/tmp/repo', {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      abortController: controller,
+      circuitBreaker,
+      concurrency: 1,
+      retry: noRetry,
+    });
+
+    expect(runSkill).toHaveBeenCalledTimes(1);
+    expect(controller.signal.aborted).toBe(true);
+    expect(circuitBreaker.primaryUnavailable(PRIMARY)).toBe(false);
+    expect(circuitBreaker.reason?.code).toBe('budget_exceeded');
+    expect(circuitBreaker.reason?.message).toContain('Provider budget cap reached');
+    expect(circuitBreaker.reason?.message).toContain('$5005.01 of $5000.00 used');
+    expect(result.hunkFailures[0]?.code).toBe('budget_exceeded');
+  });
+
+  it('keeps the run going without the fallback when its credentials fail', async () => {
+    const runSkill = vi.fn(async (request: SkillRunRequest) => (
+      request.options.model === FALLBACK
+        ? { authError: 'No API key for provider: openai' }
+        : { result: { status: 'provider_error', text: '', errors: ['upstream failure'], usage: makeUsage() } }
+    ));
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const controller = new AbortController();
+    const circuitBreaker = new ProviderFailureCircuitBreaker({ abortController: controller });
+
+    const result = await analyzeFile(skill, makePreparedFile(2), '/tmp/repo', {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      abortController: controller,
+      circuitBreaker,
+      concurrency: 1,
+      retry: noRetry,
+    });
+
+    expect(runSkill.mock.calls.map(([request]) => request.options.model)).toEqual([PRIMARY, FALLBACK, PRIMARY]);
+    expect(circuitBreaker.fallbackAvailable).toBe(false);
+    expect(circuitBreaker.reason).toBeUndefined();
+    expect(controller.signal.aborted).toBe(false);
+    expect(result.hunkFailures.map((failure) => failure.code)).toEqual(['provider_unavailable', 'provider_unavailable']);
+  });
+
+  it('keeps the primary result when the output-limit retry hits a provider failure', async () => {
+    const runSkill = vi.fn(async (request: SkillRunRequest) => ({
+      result: request.options.model === PRIMARY
+        ? { status: 'output_limit', text: '', errors: ['max tokens'], usage: makeUsage() }
+        : { status: 'provider_error', text: '', errors: ['upstream failure'], usage: makeUsage() },
+    }));
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const controller = new AbortController();
+    const circuitBreaker = new ProviderFailureCircuitBreaker({
+      maxConsecutiveProviderFailures: 2,
+      abortController: controller,
+    });
+
+    const result = await analyzeFile(skill, makePreparedFile(2), '/tmp/repo', {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      abortController: controller,
+      circuitBreaker,
+      concurrency: 1,
+      retry: noRetry,
+    });
+
+    expect(runSkill).toHaveBeenCalledTimes(4);
+    expect(controller.signal.aborted).toBe(false);
+    expect(circuitBreaker.reason).toBeUndefined();
+    expect(result.hunkFailures.map((failure) => failure.code)).toEqual(['sdk_error', 'sdk_error']);
+    expect(result.usage.inputTokens).toBe(makeUsage().inputTokens * 4);
+  });
+
+  it('surfaces a budget cap hit by the output-limit retry', async () => {
+    const runSkill = vi.fn(async (request: SkillRunRequest) => ({
+      result: request.options.model === PRIMARY
+        ? { status: 'output_limit', text: '', errors: ['max tokens'], usage: makeUsage() }
+        : { status: 'provider_error', text: '', errors: ['403: {"message":"Budget limit exceeded (daily limit)."}'], usage: makeUsage() },
+    }));
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const controller = new AbortController();
+    const circuitBreaker = new ProviderFailureCircuitBreaker({ abortController: controller });
+
+    const result = await analyzeFile(skill, makePreparedFile(1), '/tmp/repo', {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      abortController: controller,
+      circuitBreaker,
+      concurrency: 1,
+      retry: noRetry,
+    });
+
+    expect(circuitBreaker.reason?.code).toBe('budget_exceeded');
+    expect(result.hunkFailures[0]?.code).toBe('budget_exceeded');
+  });
+
+  it('tracks primary failures per model', async () => {
+    const OTHER = 'anthropic/claude-sonnet-4-6';
+    const calledModels = mockModels({ [FALLBACK]: true, [OTHER]: true });
+    const circuitBreaker = new ProviderFailureCircuitBreaker({
+      maxConsecutiveProviderFailures: 1,
+      abortController: new AbortController(),
+    });
+    const options = { fallbackModel: FALLBACK, circuitBreaker, concurrency: 1, retry: noRetry };
+
+    await analyzeFile(skill, makePreparedFile(1), '/tmp/repo', { ...options, model: PRIMARY });
+    await analyzeFile(skill, makePreparedFile(1), '/tmp/repo', { ...options, model: OTHER });
+
+    expect(calledModels()).toEqual([PRIMARY, FALLBACK, OTHER]);
+    expect(circuitBreaker.primaryUnavailable(PRIMARY)).toBe(true);
+    expect(circuitBreaker.primaryUnavailable(OTHER)).toBe(false);
+  });
+
+  it('retries a stalled primary call on the fallback', async () => {
+    const runSkill = vi.fn(async (request: SkillRunRequest) => {
+      if (request.options.model === PRIMARY) throw new Error('Pi runtime timed out after 600000ms');
+      return { result: { status: 'success', text: '{"findings":[]}', errors: [], usage: makeUsage(), responseModel: FALLBACK } };
+    });
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const result = await analyzeFile(skill, makePreparedFile(1), '/tmp/repo', {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      circuitBreaker: new ProviderFailureCircuitBreaker({ abortController: new AbortController() }),
+      concurrency: 1,
+      retry: noRetry,
+    });
+
+    expect(runSkill).toHaveBeenCalledTimes(2);
+    expect(result.failedHunks).toBe(0);
+    expect(result.responseModels).toEqual([FALLBACK]);
+  });
+
+  it('keeps the primary when it recovers before the failure limit', async () => {
+    const healthy: Record<string, boolean> = { [FALLBACK]: true };
+    const calledModels = mockModels(healthy);
+    const circuitBreaker = new ProviderFailureCircuitBreaker({
+      maxConsecutiveProviderFailures: 2,
+      abortController: new AbortController(),
+    });
+    const options = {
+      model: PRIMARY,
+      fallbackModel: FALLBACK,
+      circuitBreaker,
+      concurrency: 1,
+      retry: noRetry,
+    };
+
+    await analyzeFile(skill, makePreparedFile(1), '/tmp/repo', options);
+    healthy[PRIMARY] = true;
+    await analyzeFile(skill, makePreparedFile(1), '/tmp/repo', options);
+    healthy[PRIMARY] = false;
+    await analyzeFile(skill, makePreparedFile(1), '/tmp/repo', options);
+
+    expect(calledModels()).toEqual([PRIMARY, FALLBACK, PRIMARY, PRIMARY, FALLBACK]);
+    expect(circuitBreaker.primaryUnavailable(PRIMARY)).toBe(false);
+  });
+});
+
 describe('runSkill', () => {
   afterEach(() => {
     vi.restoreAllMocks();

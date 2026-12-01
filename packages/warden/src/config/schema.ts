@@ -54,6 +54,11 @@ export type Effort = z.infer<typeof EffortSchema>;
 export const AgentRuntimeConfigSchema = z.object({
   /** Model for repo-aware skill execution. Overrides legacy defaults.model. */
   model: z.string().optional(),
+  /**
+   * Model that retries a hunk when the primary model's provider fails. After
+   * repeated primary failures, the rest of the run uses it directly.
+   */
+  fallbackModel: z.string().optional(),
   /** Maximum agentic turns for repo-aware skill execution. Overrides legacy defaults.maxTurns. */
   maxTurns: z.number().int().positive().optional(),
   /** Effort level to use for repo-aware skill execution. Uses runtime default when omitted. */
