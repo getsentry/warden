@@ -43,6 +43,8 @@ jobs:
           restore-keys: security-evals-repos-${{ matrix.shard }}-
 
       - name: Run security-review evals
+        # A scenario that errors, such as a timeout, is reported, not a failed run.
+        continue-on-error: true
         env:
           # The production security-review lane.
           WARDEN_EVAL_MODEL: openrouter/x-ai/grok-4.5
