@@ -16,6 +16,7 @@
 - Lint: `pnpm --filter warden-service-app lint`
 - Test one file: `pnpm --filter warden-service-app test src/client/app.test.tsx`
 - Build client: `pnpm --filter warden-service-app build:client`
+- Dev server: `pnpm --filter warden-service-app dev` (needs the Vercel CLI installed globally: `npm i -g vercel`)
 
 ## Commit Attribution
 
