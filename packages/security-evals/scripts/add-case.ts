@@ -40,4 +40,4 @@ console.log(`
 Next:
   1. Replace the TODO summary in both files with the same sentence: the bug, where it lives, what an attacker gets.
   2. pnpm -C packages/security-evals test   (free; checks the pair, ids, and summary)
-  3. pnpm evals:security --entries ${result.bugId},${result.cleanId} --repeats 3`);
+  3. pnpm evals:security --entries ${result.bugId},${result.cleanId}`);

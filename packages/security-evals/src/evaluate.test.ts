@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildFileEventContext } from '../../warden/src/cli/context.js';
 import { resolveSuiteOptions } from './options.js';
 import { scoreEntry } from './score.js';
-import { loadSkills, runShardPass } from './shard.js';
+import { evaluateEntry, loadSkills } from './evaluate.js';
 import { testEntry } from './testing.js';
 
 vi.mock('@sentry/warden', async (importOriginal) => ({
@@ -64,76 +64,59 @@ describe('loadSkills', () => {
   });
 });
 
-describe('runShardPass', () => {
+describe('evaluateEntry', () => {
   const usage = { inputTokens: 100, outputTokens: 10, costUSD: 0.5 };
-  const shard = {
-    repository: 'getsentry/sentry',
-    ref: 'a'.repeat(40),
-    targets: ['a.py', 'b.py'],
-    entries: [testEntry('on-a', { targets: ['a.py'] }), testEntry('on-b', { targets: ['b.py'] })],
-  };
-  const skill = { name: 'wrdn-authz' } as never;
+  const finding = { title: 'IDOR', description: 'd', location: { path: 'a.py', startLine: 3 } };
 
-  function pass(skills: string[] = ['wrdn-authz']) {
-    return runShardPass({
-      shard,
+  function evaluate(kind: 'bug' | 'clean' = 'bug') {
+    return evaluateEntry({
+      entry: testEntry('on-a', { kind, targets: ['a.py'] }),
       worktree: '/worktree',
-      skills: new Map(skills.map((name) => [name, skill])),
+      skillName: 'wrdn-authz',
+      skill: { name: 'wrdn-authz' } as never,
       options: resolveSuiteOptions({}),
       apiKey: 'key',
-      log: () => undefined,
     });
   }
 
   beforeEach(() => {
-    vi.mocked(buildFileEventContext).mockResolvedValue({
-      pullRequest: { files: [{ filename: 'a.py' }, { filename: 'b.py' }] },
-    } as never);
-    vi.mocked(scoreEntry).mockResolvedValue({ hit: true, usage: { costUSD: 0.01 } } as never);
+    vi.mocked(buildFileEventContext).mockResolvedValue({ pullRequest: { files: [{ filename: 'a.py' }] } } as never);
+    vi.mocked(runSkill).mockResolvedValue({ findings: [finding], usage } as unknown as SkillReport);
   });
 
   afterEach(() => {
     vi.resetAllMocks();
   });
 
-  it('scores every entry when the pass succeeds', async () => {
-    vi.mocked(runSkill).mockResolvedValue({ findings: [], usage } as unknown as SkillReport);
-    const [run] = await pass();
-    expect(run).toMatchObject({ skill: 'wrdn-authz', errors: [], usage: { costUSD: 0.5, judgeCostUSD: 0.02 } });
-    expect([...run!.hits]).toEqual([['on-a', true], ['on-b', true]]);
+  it('passes a bug entry the skill caught, with skill and judge spend', async () => {
+    vi.mocked(scoreEntry).mockResolvedValue({ hit: true, reasoning: 'same bug', usage: { inputTokens: 5, outputTokens: 1, costUSD: 0.01 } });
+    expect(await evaluate()).toMatchObject({
+      skill: 'wrdn-authz',
+      passed: true,
+      caught: true,
+      reasoning: 'same bug',
+      findings: [{ path: 'a.py', line: 3, title: 'IDOR' }],
+      usage: { inputTokens: 105, costUSD: 0.51 },
+    });
   });
 
-  it('records entries on a failed chunk as errors and still scores the rest', async () => {
-    vi.mocked(runSkill).mockResolvedValue({
-      findings: [], usage, hunkFailures: [{ filename: 'b.py' }],
-    } as unknown as SkillReport);
-    const [run] = await pass();
-    expect(run).toMatchObject({ errors: ['on-b'] });
-    expect([...run!.hits.keys()]).toEqual(['on-a']);
+  it('fails a bug entry it missed and a clean entry it flagged', async () => {
+    vi.mocked(scoreEntry).mockResolvedValueOnce({ hit: false, reasoning: 'different bug' });
+    vi.mocked(scoreEntry).mockResolvedValueOnce({ hit: true, reasoning: 'flagged the fix' });
+    expect(await evaluate('bug')).toMatchObject({ passed: false, caught: false });
+    expect(await evaluate('clean')).toMatchObject({ passed: false, caught: true });
   });
 
-  it('records every entry as an error when the skill reports or throws one, keeping its spend', async () => {
-    vi.mocked(runSkill).mockResolvedValueOnce({
-      findings: [], usage, error: { message: 'provider 429' },
-    } as unknown as SkillReport);
-    vi.mocked(runSkill).mockRejectedValueOnce(new Error('GnuTLS recv error'));
-    const runs = await pass(['wrdn-authz', 'security-review']);
-    expect(runs.map(({ skill, error, errors, hits }) => ({ skill, error, errors, hits: hits.size }))).toEqual([
-      { skill: 'wrdn-authz', error: 'provider 429', errors: ['on-a', 'on-b'], hits: 0 },
-      { skill: 'security-review', error: 'GnuTLS recv error', errors: ['on-a', 'on-b'], hits: 0 },
-    ]);
-    expect(runs[0]!.usage.costUSD).toBe(0.5);
-  });
-
-  it('records a judge failure as errors, not misses', async () => {
-    vi.mocked(runSkill).mockResolvedValue({ findings: [], usage } as unknown as SkillReport);
-    vi.mocked(scoreEntry).mockRejectedValue(new Error('judge timed out'));
-    const [run] = await pass();
-    expect(run).toMatchObject({ error: 'judge timed out', errors: ['on-a', 'on-b'] });
+  it('throws when the skill errors or a target chunk fails, so it is not read as a miss', async () => {
+    vi.mocked(runSkill).mockResolvedValueOnce({ findings: [], usage, error: { message: 'provider 429' } } as unknown as SkillReport);
+    await expect(evaluate()).rejects.toThrow('wrdn-authz failed on on-a: provider 429');
+    vi.mocked(runSkill).mockResolvedValueOnce({ findings: [], usage, hunkFailures: [{ filename: 'a.py' }] } as unknown as SkillReport);
+    await expect(evaluate()).rejects.toThrow('failed to analyze a.py');
+    expect(scoreEntry).not.toHaveBeenCalled();
   });
 
   it('refuses a worktree that is missing a target', async () => {
-    vi.mocked(buildFileEventContext).mockResolvedValue({ pullRequest: { files: [{ filename: 'a.py' }] } } as never);
-    await expect(pass()).rejects.toThrow('missing targets: b.py');
+    vi.mocked(buildFileEventContext).mockResolvedValue({ pullRequest: { files: [] } } as never);
+    await expect(evaluate()).rejects.toThrow('missing targets: a.py');
   });
 });

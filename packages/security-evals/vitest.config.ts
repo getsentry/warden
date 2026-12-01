@@ -1,6 +1,8 @@
 import { defineConfig } from 'vitest/config';
 import { fileURLToPath } from 'node:url';
 
+const jsonOutputFile = process.env['VITEST_EVALS_JSON'];
+
 // Run through `pnpm evals:security`, which maps CLI flags onto WARDEN_SECURITY_EVALS_* env vars.
 export default defineConfig({
   resolve: {
@@ -12,10 +14,15 @@ export default defineConfig({
   test: {
     include: ['src/**/*.eval.ts'],
     exclude: ['**/node_modules/**', '**/dist/**'],
-    // Roach records model calls and replays them while the worktree content stays pinned.
-    globalSetup: ['@sentry/roach/vitest'],
-    setupFiles: ['./src/setup.ts', '@sentry/roach/vitest/setup'],
-    // Passes share one results object and one worktree per shard.
-    fileParallelism: false,
+    setupFiles: ['./src/setup.ts'],
+    // Entries evaluated at once; each runs every selected skill.
+    maxConcurrency: Number(process.env['WARDEN_SECURITY_EVALS_PARALLEL']) || 4,
+    reporters: [
+      ['vitest-evals/reporter', { toolDetails: false }],
+      ...(jsonOutputFile ? [['json']] : []),
+    ],
+    outputFile: {
+      ...(jsonOutputFile ? { json: jsonOutputFile } : {}),
+    },
   },
 });

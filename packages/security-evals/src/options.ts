@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EffortSchema, RuntimeNameSchema, type Effort, type RuntimeName } from '@sentry/warden';
 
@@ -25,9 +24,6 @@ export const WARDEN_SKILLS_REF = 'daf01f970a28450627a8d2d61d9915a742a735e2';
 
 const PACKAGE_DIR = join(import.meta.dirname, '..');
 
-/** Committed results used for lanes a run does not execute. */
-export const DEFAULT_BASELINE = join(PACKAGE_DIR, 'baseline', 'results.json');
-
 export interface SuiteOptions {
   /** Optional local clone per repository, keyed `owner/name`. Others are cloned into `cacheDir`. */
   repos: Record<string, string>;
@@ -35,7 +31,6 @@ export interface SuiteOptions {
   skillsRepo?: string;
   skills: string[];
   entries: string[];
-  repeats: number;
   runtime: RuntimeName;
   model: string;
   effort: Effort;
@@ -45,15 +40,8 @@ export interface SuiteOptions {
   maxTurns: number;
   /** Concurrent chunk analyses per skill. */
   concurrency: number;
-  /** Vitest processes `scripts/run.ts` starts; each runs its own slice of the shards. */
-  shardConcurrency: number;
-  /** The slice of shards this process runs, set by `scripts/run.ts` per process. */
-  slice?: { index: number; count: number };
   cacheDir: string;
-  output: string;
-  /** Results file whose lanes fill in skills this run skips. Undefined disables it. */
-  baseline?: string;
-  /** Delete each worktree after its shard finishes, for disk-limited CI runners. */
+  /** Delete each worktree once every entry at its ref is done, for disk-limited CI runners. */
   removeWorktrees: boolean;
 }
 
@@ -93,17 +81,6 @@ function positiveInt(name: string, value: string | undefined, fallback: number):
   return parsed;
 }
 
-function parseSlice(value: string | undefined): SuiteOptions['slice'] {
-  if (!value) return undefined;
-  const match = /^(\d+)\/(\d+)$/.exec(value);
-  const index = Number(match?.[1]);
-  const count = Number(match?.[2]);
-  if (!match || count < 1 || index >= count) {
-    throw new Error(`${PREFIX}SLICE looks like <index>/<count> with index < count, got ${value}`);
-  }
-  return { index, count };
-}
-
 /**
  * Read suite options from `WARDEN_SECURITY_EVALS_*`. `scripts/run.ts` maps CLI
  * flags onto the same variables. Defaults match the production lane and the
@@ -119,14 +96,12 @@ export function resolveSuiteOptions(env: NodeJS.ProcessEnv = process.env): Suite
   }
 
   const cacheDir = read('CACHE_DIR') ?? join(PACKAGE_DIR, '.cache');
-  const baseline = read('BASELINE') ?? DEFAULT_BASELINE;
 
   return {
     repos: repoPaths(read('REPOS'), read('SENTRY_REPO')),
     skillsRepo: read('SKILLS_REPO'),
     skills: skills.length > 0 ? skills : [...DEFAULT_SKILLS],
     entries: list(read('ENTRIES')),
-    repeats: positiveInt('REPEATS', read('REPEATS'), 1),
     runtime: RuntimeNameSchema.parse(read('RUNTIME') ?? 'pi'),
     model: read('MODEL') ?? 'openrouter/x-ai/grok-4.5',
     effort: EffortSchema.parse(read('EFFORT') ?? 'high'),
@@ -135,47 +110,7 @@ export function resolveSuiteOptions(env: NodeJS.ProcessEnv = process.env): Suite
     judgeModel: read('JUDGE_MODEL') ?? 'openrouter/anthropic/claude-sonnet-4.6',
     maxTurns: positiveInt('MAX_TURNS', read('MAX_TURNS'), 100),
     concurrency: positiveInt('CONCURRENCY', read('CONCURRENCY'), 4),
-    shardConcurrency: positiveInt('SHARD_CONCURRENCY', read('SHARD_CONCURRENCY'), 4),
-    slice: parseSlice(read('SLICE')),
     cacheDir,
-    output: read('OUTPUT') ?? join(cacheDir, 'results.json'),
-    baseline: baseline === 'none' ? undefined : baseline,
     removeWorktrees: read('REMOVE_WORKTREES') === '1',
-  };
-}
-
-const WARDEN_VERSION = (JSON.parse(
-  readFileSync(join(PACKAGE_DIR, '..', 'warden', 'package.json'), 'utf8'),
-) as { version: string }).version;
-
-/**
- * Everything that changes what a lane finds or how it is scored. A baseline
- * lane only stands in for a lane whose config matches field for field.
- */
-export interface LaneConfig {
-  runtime: string;
-  model: string;
-  effort: string;
-  auxiliaryModel: string;
-  auxiliaryEffort: string;
-  maxTurns: number;
-  judgeModel: string;
-  wardenVersion: string;
-  /** `builtin` for security-review, `getsentry/warden-skills@<sha>` for wrdn-* skills. */
-  skillRef: string;
-}
-
-/** The config a lane runs with under these options. */
-export function laneConfig(skill: string, options: SuiteOptions): LaneConfig {
-  return {
-    runtime: options.runtime,
-    model: options.model,
-    effort: options.effort,
-    auxiliaryModel: options.auxiliaryModel,
-    auxiliaryEffort: options.auxiliaryEffort,
-    maxTurns: options.maxTurns,
-    judgeModel: options.judgeModel,
-    wardenVersion: WARDEN_VERSION,
-    skillRef: skill === 'security-review' ? 'builtin' : `getsentry/warden-skills@${WARDEN_SKILLS_REF}`,
   };
 }

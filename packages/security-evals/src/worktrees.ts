@@ -26,6 +26,16 @@ async function hasCommit(repoPath: string, ref: string): Promise<boolean> {
   }
 }
 
+// Git commands that write to one clone (worktree add and remove, lazy blob
+// fetches) run one at a time per clone; evals run concurrently in one process.
+const queues = new Map<string, Promise<unknown>>();
+
+function serialized<T>(repoPath: string, task: () => Promise<T>): Promise<T> {
+  const run = (queues.get(repoPath) ?? Promise.resolve()).then(task, task);
+  queues.set(repoPath, run.catch(() => undefined));
+  return run;
+}
+
 /**
  * Return a clone of `repository` that has every commit in `refs`. Uses
  * `localPath` when given; otherwise keeps one blobless clone per repository
@@ -69,44 +79,48 @@ export async function ensureClone(args: {
 }
 
 /** Return a detached worktree of `ref`, creating it once and reusing it after. */
-export async function ensureWorktree(repoPath: string, worktreesDir: string, ref: string): Promise<string> {
-  const path = join(worktreesDir, ref);
-  if (existsSync(path)) {
-    const head = await git(['rev-parse', 'HEAD'], path);
-    if (head !== ref) {
-      throw new Error(`Worktree ${path} is at ${head}, expected ${ref}. Remove it and rerun.`);
+export function ensureWorktree(repoPath: string, worktreesDir: string, ref: string): Promise<string> {
+  return serialized(repoPath, async () => {
+    const path = join(worktreesDir, ref);
+    if (existsSync(path)) {
+      const head = await git(['rev-parse', 'HEAD'], path);
+      if (head !== ref) {
+        throw new Error(`Worktree ${path} is at ${head}, expected ${ref}. Remove it and rerun.`);
+      }
+      return path;
     }
+    mkdirSync(worktreesDir, { recursive: true });
+    await git(['worktree', 'add', '--quiet', '--detach', path, ref], repoPath);
     return path;
-  }
-  mkdirSync(worktreesDir, { recursive: true });
-  await git(['worktree', 'add', '--quiet', '--detach', path, ref], repoPath);
-  return path;
+  });
 }
 
 /** Remove a worktree created by `ensureWorktree`. CI uses this to cap disk use. */
-export async function removeWorktree(repoPath: string, path: string): Promise<void> {
-  await git(['worktree', 'remove', '--force', path], repoPath);
+export function removeWorktree(repoPath: string, path: string): Promise<void> {
+  return serialized(repoPath, async () => {
+    await git(['worktree', 'remove', '--force', path], repoPath);
+  });
 }
 
 const SKILLS_REPOSITORY = 'getsentry/warden-skills';
 
 /**
- * Get every clone the shards need, in parallel, plus a warden-skills worktree
+ * Get every clone the entries need, in parallel, plus a warden-skills worktree
  * at `skillsRef` when one is given. Idempotent: a second call with the same
  * cache and paths clones, fetches, and creates nothing.
  */
 export async function prepareCheckouts(args: {
-  shards: { repository: string; ref: string }[];
+  entries: { repository: string; ref: string }[];
   cacheDir: string;
   /** Local clones to use instead of cached ones, keyed `owner/name`. */
   repos: Record<string, string | undefined>;
   skillsRepo?: string;
   skillsRef?: string;
 }): Promise<{ clones: Map<string, string>; skillsWorktree?: string }> {
-  const { shards, cacheDir, repos, skillsRepo, skillsRef } = args;
+  const { entries, cacheDir, repos, skillsRepo, skillsRef } = args;
   const refsByRepo = new Map<string, string[]>();
-  for (const shard of shards) {
-    refsByRepo.set(shard.repository, [...(refsByRepo.get(shard.repository) ?? []), shard.ref]);
+  for (const entry of entries) {
+    refsByRepo.set(entry.repository, [...(refsByRepo.get(entry.repository) ?? []), entry.ref]);
   }
   if (skillsRef) refsByRepo.set(SKILLS_REPOSITORY, [skillsRef]);
   const localPaths: Record<string, string | undefined> = { ...repos, [SKILLS_REPOSITORY]: skillsRepo };

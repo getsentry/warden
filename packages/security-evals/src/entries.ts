@@ -32,14 +32,6 @@ export interface SuiteEntry {
   summary: string;
 }
 
-/** Entries that share a repository and ref run as one Warden pass over one worktree. */
-export interface SuiteShard {
-  repository: string;
-  ref: string;
-  targets: string[];
-  entries: SuiteEntry[];
-}
-
 const CorpusSchema = z.object({
   findings: z.array(z.object({
     id: z.string(),
@@ -137,22 +129,4 @@ export function filterEntries(entries: SuiteEntry[], filters: string[]): SuiteEn
     throw new Error(`No entries match ${filters.join(', ')}`);
   }
   return selected;
-}
-
-/** The shards one process runs: every `count`th shard, starting at `index`. No slice keeps all. */
-export function sliceShards(shards: SuiteShard[], slice: { index: number; count: number } | undefined): SuiteShard[] {
-  return slice ? shards.filter((_, i) => i % slice.count === slice.index) : shards;
-}
-
-/** Group entries into one shard per repository and ref. */
-export function groupShards(entries: SuiteEntry[]): SuiteShard[] {
-  const shards = new Map<string, SuiteShard>();
-  for (const entry of entries) {
-    const key = `${entry.repository}@${entry.ref}`;
-    const shard = shards.get(key) ?? { repository: entry.repository, ref: entry.ref, targets: [], entries: [] };
-    shard.entries.push(entry);
-    shard.targets = [...new Set([...shard.targets, ...entry.targets])].sort();
-    shards.set(key, shard);
-  }
-  return [...shards.values()].sort((a, b) => a.ref.localeCompare(b.ref));
 }

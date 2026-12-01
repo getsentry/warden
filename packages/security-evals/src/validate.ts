@@ -1,20 +1,17 @@
 import { SUMMARY_TODO, type CaseFile, type SuiteEntry } from './entries.js';
-import type { SuiteResults } from './results.js';
 
 const sameTargets = (a: string[], b: string[]): boolean =>
   a.length === b.length && [...a].sort().every((target, index) => target === [...b].sort()[index]);
 
 /**
  * Check everything about the suite that needs no model and no clone. Returns
- * one message per problem; an empty list means cases, corpus, and baseline
- * agree.
+ * one message per problem; an empty list means cases and corpus agree.
  */
 export function validateSuite(args: {
   cases: CaseFile[];
   corpus: SuiteEntry[];
-  baseline: SuiteResults;
 }): string[] {
-  const { cases, corpus, baseline } = args;
+  const { cases, corpus } = args;
   const problems: string[] = [];
 
   const ids = [...corpus.map((entry) => entry.id), ...cases.map((file) => file.id)];
@@ -57,17 +54,5 @@ export function validateSuite(args: {
     }
   }
 
-  const pinned = new Map<string, { repository: string; ref: string }>();
-  for (const entry of corpus) pinned.set(entry.id, entry);
-  for (const file of cases) pinned.set(file.id, file.data);
-  for (const [id, recorded] of Object.entries(baseline.entries)) {
-    const entry = pinned.get(id);
-    if (!entry) {
-      problems.push(`baseline: ${id} is not a corpus entry or case`);
-    } else if (entry.repository !== recorded.repository || entry.ref !== recorded.ref) {
-      problems.push(`baseline: ${id} was recorded at ${recorded.repository}@${recorded.ref.slice(0, 8)}, `
-        + `the entry now pins ${entry.repository}@${entry.ref.slice(0, 8)}`);
-    }
-  }
   return problems;
 }
