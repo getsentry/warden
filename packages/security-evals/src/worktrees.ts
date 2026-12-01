@@ -26,16 +26,6 @@ async function hasCommit(repoPath: string, ref: string): Promise<boolean> {
   }
 }
 
-// Git commands that write to one clone (worktree add and remove, lazy blob
-// fetches) run one at a time per clone; evals run concurrently in one process.
-const queues = new Map<string, Promise<unknown>>();
-
-function serialized<T>(repoPath: string, task: () => Promise<T>): Promise<T> {
-  const run = (queues.get(repoPath) ?? Promise.resolve()).then(task, task);
-  queues.set(repoPath, run.catch(() => undefined));
-  return run;
-}
-
 /**
  * Return a clone of `repository` that has every commit in `refs`. Uses
  * `localPath` when given; otherwise keeps one blobless clone per repository
@@ -79,27 +69,23 @@ export async function ensureClone(args: {
 }
 
 /** Return a detached worktree of `ref`, creating it once and reusing it after. */
-export function ensureWorktree(repoPath: string, worktreesDir: string, ref: string): Promise<string> {
-  return serialized(repoPath, async () => {
-    const path = join(worktreesDir, ref);
-    if (existsSync(path)) {
-      const head = await git(['rev-parse', 'HEAD'], path);
-      if (head !== ref) {
-        throw new Error(`Worktree ${path} is at ${head}, expected ${ref}. Remove it and rerun.`);
-      }
-      return path;
+export async function ensureWorktree(repoPath: string, worktreesDir: string, ref: string): Promise<string> {
+  const path = join(worktreesDir, ref);
+  if (existsSync(path)) {
+    const head = await git(['rev-parse', 'HEAD'], path);
+    if (head !== ref) {
+      throw new Error(`Worktree ${path} is at ${head}, expected ${ref}. Remove it and rerun.`);
     }
-    mkdirSync(worktreesDir, { recursive: true });
-    await git(['worktree', 'add', '--quiet', '--detach', path, ref], repoPath);
     return path;
-  });
+  }
+  mkdirSync(worktreesDir, { recursive: true });
+  await git(['worktree', 'add', '--quiet', '--detach', path, ref], repoPath);
+  return path;
 }
 
 /** Remove a worktree created by `ensureWorktree`. CI uses this to cap disk use. */
-export function removeWorktree(repoPath: string, path: string): Promise<void> {
-  return serialized(repoPath, async () => {
-    await git(['worktree', 'remove', '--force', path], repoPath);
-  });
+export async function removeWorktree(repoPath: string, path: string): Promise<void> {
+  await git(['worktree', 'remove', '--force', path], repoPath);
 }
 
 const SKILLS_REPOSITORY = 'getsentry/warden-skills';

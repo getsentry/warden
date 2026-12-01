@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { filterEntries, loadCaseEntries, loadCaseFiles, loadCorpusEntries, type SuiteEntry } from './entries.js';
+import { filterEntries, loadCaseEntries, loadCaseFiles, loadCorpusEntries, sliceEntries, type SuiteEntry } from './entries.js';
 
 function entry(id: string, ref: string, targets: string[]): SuiteEntry {
   return { id, source: 'corpus', kind: 'bug', repository: 'getsentry/sentry', ref, targets, summary: id };
@@ -50,5 +50,16 @@ describe('filterEntries', () => {
 
   it('fails when nothing matches', () => {
     expect(() => filterEntries(entries, ['nope'])).toThrow('No entries match nope');
+  });
+});
+
+describe('sliceEntries', () => {
+  it('keeps each ref in one slice, balances by size, and sorts by ref', () => {
+    const entries = [
+      entry('b1', 'b', ['x.py']), entry('a1', 'a', ['x.py']), entry('b2', 'b', ['y.py']),
+      entry('c1', 'c', ['x.py']), entry('b3', 'b', ['z.py']),
+    ];
+    const slices = [0, 1].map((index) => sliceEntries(entries, index, 2).map((e) => e.id));
+    expect(slices).toEqual([['b1', 'b2', 'b3'], ['a1', 'c1']]);
   });
 });

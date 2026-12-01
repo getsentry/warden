@@ -52,11 +52,18 @@ for every pinned SHA it lacks. A case from a new repository needs no setup;
 `--repo owner/name=<path>` reuses a clone you already have. A clone or fetch
 problem fails the run before anything is scored.
 
-Then each entry gets a `git worktree add --detach` of its ref, and every
-selected skill runs on that entry at once. Entries run concurrently, 4 by
-default (`--parallel`). Entries at the same ref share one worktree. In CI
-(`--remove-worktrees`) a worktree is deleted once the last entry at its ref is
-done, so disk use stays bounded.
+Model calls go through Roach like `packages/evals`. Roach replays every call
+it has recorded, so a rerun with no change to the skill, model, or entry costs
+almost nothing, and only what changed calls a model. Set `ROACH_TOKEN` to use
+it, or `ROACH_MODE=off` to call models directly. `roach.json` normalizes the
+worktree, checkout, and skill paths, and sends git to GitHub around the proxy.
+
+Roach runs the tests of one process one at a time, so the suite runs as one
+vitest project per worker (`--parallel`, default 4). Each project takes its own
+set of refs, so one process owns each worktree. Inside a project, entries run
+in ref order, every selected skill runs on an entry before the next, and in
+CI (`--remove-worktrees`) a worktree is deleted once its last entry is done,
+so disk use stays bounded.
 
 In CI, the **Security Evals** workflow runs security-review alone every
 Monday. Run it by hand for other skills. It restores the cached clones, runs
@@ -64,19 +71,22 @@ the suite, and uploads vitest's JSON report.
 
 ## How it scores
 
-There is one eval per skill and entry, grouped by skill. Only findings in the
-entry's target files reach the judge, which applies the corpus rule: same
-bug, roughly the same location. Another bug in the same file does not count.
-No findings in the targets is a miss with no judge call.
+There is one eval per entry and skill. Only findings in the entry's target
+files reach the judge, which applies the corpus rule: same bug, roughly the
+same location. Another bug in the same file does not count. No findings in
+the targets is a miss with no judge call.
 
-- A `bug` entry passes when the skill caught it.
-- A `clean` entry passes when the skill stayed quiet.
+- A `bug` entry scores 1 when the skill caught it.
+- A `clean` entry scores 1 when the skill stayed quiet.
 
-The report shows each skill's pass rate and lists every entry it failed, with
-the judge's reasoning. A failed security-review bug entry is a gap; the other
-skills' results for the same entry show who caught it. A failed skill run,
-failed chunk, or failed judge call fails the eval with that error, so read
-errors before reading them as misses.
+Scores never fail an eval, so Roach keeps the recordings of misses too. Only a
+failed skill run, failed chunk, or failed judge call fails an eval, and it
+counts as an error, never a miss.
+
+After the vitest-evals report, a summary (also in the job summary) gives each
+skill's catch rate on bugs, the bugs it missed with the skills that did catch
+them, the fixed code it flagged, and its errors. A security-review miss is a
+gap.
 
 Single runs are noisy: two production-config security-review corpus runs
 agreed on 32 of the 46 entries either one found. Rerun before treating one

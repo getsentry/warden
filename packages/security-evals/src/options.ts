@@ -40,6 +40,10 @@ export interface SuiteOptions {
   maxTurns: number;
   /** Concurrent chunk analyses per skill. */
   concurrency: number;
+  /** Worker processes `scripts/run.ts` asks vitest for, each over its own slice. */
+  parallel: number;
+  /** The slice of entries this vitest project runs; see `vitest.config.ts`. */
+  slice: { index: number; count: number };
   cacheDir: string;
   /** Delete each worktree once every entry at its ref is done, for disk-limited CI runners. */
   removeWorktrees: boolean;
@@ -81,6 +85,17 @@ function positiveInt(name: string, value: string | undefined, fallback: number):
   return parsed;
 }
 
+function parseSlice(value: string | undefined): { index: number; count: number } {
+  if (!value) return { index: 0, count: 1 };
+  const match = /^(\d+)\/(\d+)$/.exec(value);
+  const index = Number(match?.[1]);
+  const count = Number(match?.[2]);
+  if (!match || count < 1 || index >= count) {
+    throw new Error(`${PREFIX}SLICE must look like <index>/<count> with index < count, got ${value}`);
+  }
+  return { index, count };
+}
+
 /**
  * Read suite options from `WARDEN_SECURITY_EVALS_*`. `scripts/run.ts` maps CLI
  * flags onto the same variables. Defaults match the production lane and the
@@ -110,6 +125,8 @@ export function resolveSuiteOptions(env: NodeJS.ProcessEnv = process.env): Suite
     judgeModel: read('JUDGE_MODEL') ?? 'openrouter/anthropic/claude-sonnet-4.6',
     maxTurns: positiveInt('MAX_TURNS', read('MAX_TURNS'), 100),
     concurrency: positiveInt('CONCURRENCY', read('CONCURRENCY'), 4),
+    parallel: positiveInt('PARALLEL', read('PARALLEL'), 4),
+    slice: parseSlice(read('SLICE')),
     cacheDir,
     removeWorktrees: read('REMOVE_WORKTREES') === '1',
   };

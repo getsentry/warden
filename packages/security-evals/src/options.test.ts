@@ -40,6 +40,12 @@ describe('resolveSuiteOptions', () => {
     })).toThrow('set by both');
   });
 
+  it('reads the slice a project runs', () => {
+    expect(resolveSuiteOptions({}).slice).toEqual({ index: 0, count: 1 });
+    expect(resolveSuiteOptions({ WARDEN_SECURITY_EVALS_SLICE: '1/4' }).slice).toEqual({ index: 1, count: 4 });
+    expect(() => resolveSuiteOptions({ WARDEN_SECURITY_EVALS_SLICE: '4/4' })).toThrow('index < count');
+  });
+
   it('takes any skill name and rejects bad names and counts', () => {
     expect(resolveSuiteOptions({ WARDEN_SECURITY_EVALS_SKILLS: 'wrdn-new-skill' }).skills).toEqual(['wrdn-new-skill']);
     expect(() => resolveSuiteOptions({ WARDEN_SECURITY_EVALS_SKILLS: '../x' })).toThrow('Invalid skill names');

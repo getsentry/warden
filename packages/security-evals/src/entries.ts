@@ -130,3 +130,23 @@ export function filterEntries(entries: SuiteEntry[], filters: string[]): SuiteEn
   }
   return selected;
 }
+
+/**
+ * The entries one vitest project runs, out of `count`. Entries at one ref stay
+ * in one slice, so one process owns each worktree. Refs go to the slice with
+ * the fewest entries, largest first, and come back sorted by ref so a
+ * worktree can be removed once its last entry is done.
+ */
+export function sliceEntries(entries: SuiteEntry[], index: number, count: number): SuiteEntry[] {
+  const byRef = new Map<string, SuiteEntry[]>();
+  for (const entry of entries) {
+    byRef.set(entry.ref, [...(byRef.get(entry.ref) ?? []), entry]);
+  }
+  const groups = [...byRef].sort(([refA, a], [refB, b]) => b.length - a.length || refA.localeCompare(refB));
+  const slices: SuiteEntry[][] = Array.from({ length: count }, () => []);
+  for (const [, group] of groups) {
+    const smallest = slices.reduce((min, slice) => (slice.length < min.length ? slice : min));
+    smallest.push(...group);
+  }
+  return (slices[index] ?? []).sort((a, b) => a.ref.localeCompare(b.ref) || a.id.localeCompare(b.id));
+}

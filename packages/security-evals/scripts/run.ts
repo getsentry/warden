@@ -2,6 +2,9 @@
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { filterEntries, loadCaseEntries, loadCorpusEntries } from '../src/entries.js';
+import { WARDEN_SKILLS_REF, resolveSuiteOptions } from '../src/options.js';
+import { prepareCheckouts } from '../src/worktrees.js';
 
 // Each flag maps to WARDEN_SECURITY_EVALS_<ENV>; see src/options.ts for defaults.
 const FLAGS = {
@@ -26,11 +29,13 @@ const PATH_FLAGS = new Set(['sentry-repo', 'skills-repo', 'cache-dir']);
 const USAGE = `usage: pnpm evals:security [options]
 
 Repositories are cloned (blobless) into <cache-dir>/repos on first use.
+Model calls go through Roach, which replays any call it has recorded. Set
+ROACH_TOKEN to use it, or ROACH_MODE=off to call models directly.
 
   --skills <a,b>         Skills to run: security-review or any warden-skills skill
                          (default: security-review and the five wrdn-* skills)
   --entries <a,b>        Entry ids, or prefixes ending in * (default: all)
-  --parallel <n>         Entries evaluated at once (default: 4)
+  --parallel <n>         Worker processes, each over its own refs (default: 4)
   --repo <owner/name=path>
                          Use an existing local clone. Repeatable
   --sentry-repo <path>   Same as --repo getsentry/sentry=<path>
@@ -82,6 +87,20 @@ if (values['remove-worktrees']) {
 if (env['VITEST_EVALS_JSON']) {
   env['VITEST_EVALS_JSON'] = callerPath(env['VITEST_EVALS_JSON']);
 }
+
+// Clone and fetch once, here, so the vitest workers never race on a clone.
+const options = resolveSuiteOptions(env);
+const entries = filterEntries([...loadCorpusEntries(), ...loadCaseEntries()], options.entries);
+const { clones, skillsWorktree } = await prepareCheckouts({
+  entries,
+  cacheDir: options.cacheDir,
+  repos: options.repos,
+  skillsRepo: options.skillsRepo,
+  skillsRef: options.skills.some((skill) => skill !== 'security-review') ? WARDEN_SKILLS_REF : undefined,
+});
+env['WARDEN_SECURITY_EVALS_CHECKOUTS'] = JSON.stringify({ clones: Object.fromEntries(clones), skillsWorktree });
+// One slice per worker; never more slices than refs, so none is empty.
+env['WARDEN_SECURITY_EVALS_SLICES'] = String(Math.min(options.parallel, new Set(entries.map((entry) => entry.ref)).size));
 
 const result = spawnSync('pnpm', ['exec', 'vitest', 'run', '--config', 'vitest.config.ts'], {
   cwd: resolve(import.meta.dirname, '..'),
