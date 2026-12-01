@@ -142,6 +142,11 @@ export function filterEntries(entries: SuiteEntry[], filters: string[]): SuiteEn
   return selected;
 }
 
+/** The shards one process runs: every `count`th shard, starting at `index`. No slice keeps all. */
+export function sliceShards(shards: SuiteShard[], slice: { index: number; count: number } | undefined): SuiteShard[] {
+  return slice ? shards.filter((_, i) => i % slice.count === slice.index) : shards;
+}
+
 /** Group entries into one shard per repository and ref. */
 export function groupShards(entries: SuiteEntry[]): SuiteShard[] {
   const shards = new Map<string, SuiteShard>();

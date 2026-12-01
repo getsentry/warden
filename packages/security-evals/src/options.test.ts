@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MATRIX_SKILLS, WARDEN_SKILLS_REF, laneConfig, resolveSuiteOptions } from './options.js';
 
@@ -55,12 +53,10 @@ describe('resolveSuiteOptions', () => {
     expect(laneConfig('wrdn-pii', options).wardenVersion).toMatch(/^\d+\.\d+\.\d+/);
   });
 
-  it('pins the same warden-skills ref the CI workflow checks out', () => {
-    const workflow = readFileSync(
-      join(import.meta.dirname, '..', '..', '..', '.github', 'workflows', 'security-evals.yml'),
-      'utf8',
-    );
-    expect(workflow).toContain(`WARDEN_SKILLS_REF: ${WARDEN_SKILLS_REF}`);
+  it('reads the slice a process runs', () => {
+    expect(resolveSuiteOptions({}).slice).toBeUndefined();
+    expect(resolveSuiteOptions({ WARDEN_SECURITY_EVALS_SLICE: '1/4' }).slice).toEqual({ index: 1, count: 4 });
+    expect(() => resolveSuiteOptions({ WARDEN_SECURITY_EVALS_SLICE: '4/4' })).toThrow('index < count');
   });
 
   it('rejects unknown skills and bad counts', () => {

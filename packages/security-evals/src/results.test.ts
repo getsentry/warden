@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createResults, recordShardRun, renderMarkdown, serializeResults, summarize } from './results.js';
+import { combineResults, createResults, recordShardRun, renderMarkdown, serializeResults, summarize } from './results.js';
 import { recordRepeats, testConfig, testEntry, testUsage } from './testing.js';
 
 describe('summarize', () => {
@@ -27,6 +27,21 @@ describe('summarize', () => {
     expect(results.lanes['wrdn-authz']).toMatchObject({ runs: 0, failedRuns: 1, usage: { costUSD: 3 } });
     expect(results.entries['authz']!.lanes['wrdn-authz']).toEqual({ hits: 0, runs: 0, errors: 1 });
     expect(summarize(results)['wrdn-authz']).toMatchObject({ bugEntries: 0, recall: null, errors: 1 });
+  });
+});
+
+describe('combineResults', () => {
+  it('unions entries and adds up lanes from processes that ran disjoint shards', () => {
+    const first = createResults([testEntry('authz')]);
+    recordRepeats(first, 'security-review', { authz: 1 }, 2);
+    const second = createResults([testEntry('dos')]);
+    recordRepeats(second, 'security-review', { dos: 0 }, 1);
+
+    const combined = combineResults([first, second]);
+    expect(Object.keys(combined.entries).sort()).toEqual(['authz', 'dos']);
+    expect(combined.lanes['security-review']).toMatchObject({ runs: 3, usage: { costUSD: 3 } });
+    expect(combined.summary['security-review']).toMatchObject({ found: 1, bugEntries: 2 });
+    expect(first.lanes['security-review']!.runs).toBe(2);
   });
 });
 

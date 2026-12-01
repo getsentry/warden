@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { filterEntries, groupShards, loadCaseEntries, loadCaseFiles, loadCorpusEntries, type SuiteEntry } from './entries.js';
+import { filterEntries, groupShards, loadCaseEntries, loadCaseFiles, loadCorpusEntries, sliceShards, type SuiteEntry } from './entries.js';
 
 function entry(id: string, ref: string, targets: string[]): SuiteEntry {
   return { id, source: 'corpus', kind: 'bug', repository: 'getsentry/sentry', ref, targets, summary: id };
@@ -65,5 +65,14 @@ describe('groupShards', () => {
       ['a', ['y.py'], 1],
       ['b', ['x.py', 'z.py'], 2],
     ]);
+  });
+});
+
+describe('sliceShards', () => {
+  it('splits shards across processes with no overlap', () => {
+    const shards = groupShards(['a', 'b', 'c', 'd', 'e'].map((ref) => entry(ref, ref, ['x.py'])));
+    const slices = [0, 1].map((index) => sliceShards(shards, { index, count: 2 }).map((s) => s.ref));
+    expect(slices).toEqual([['a', 'c', 'e'], ['b', 'd']]);
+    expect(sliceShards(shards, undefined)).toBe(shards);
   });
 });

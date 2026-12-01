@@ -1,85 +1,125 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 
-/** A repository the suite reads from a local clone, never clones itself. */
-export interface CheckoutSpec {
-  repository: string;
-  /** Env var that names the clone; the CLI flag maps onto it. */
-  env: string;
-  flag: string;
-}
-
-/** A scanned repository. Entries name it; `--repo owner/name=<path>` supplies the clone. */
-export function repoCheckout(repository: string): CheckoutSpec {
-  return { repository, env: 'WARDEN_SECURITY_EVALS_REPOS', flag: `--repo ${repository}=<path>` };
-}
-
-export const SKILLS_CHECKOUT: CheckoutSpec = {
-  repository: 'getsentry/warden-skills',
-  env: 'WARDEN_SECURITY_EVALS_SKILLS_REPO',
-  flag: '--skills-repo',
-};
+const execFileAsync = promisify(execFile);
 
 // Roach hands its proxy variables to test workers and refuses origins other
 // than the model APIs, so git goes direct.
 const PROXY_VARS = new Set(['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy']);
 
-function git(args: string[], cwd: string, extraEnv: NodeJS.ProcessEnv = {}): string {
+async function git(args: string[], cwd: string, extraEnv: NodeJS.ProcessEnv = {}): Promise<string> {
   const env = Object.fromEntries(Object.entries({ ...process.env, ...extraEnv })
     .filter(([name]) => !PROXY_VARS.has(name)));
-  return execFileSync('git', args, { cwd, encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const { stdout } = await execFileAsync('git', args, { cwd, encoding: 'utf8', env, maxBuffer: 16 * 1024 * 1024 });
+  return stdout.trim();
 }
 
-function hasCommit(repoPath: string, ref: string): boolean {
+async function hasCommit(repoPath: string, ref: string): Promise<boolean> {
   try {
     // Without this, a blobless clone would fetch a missing commit during the check.
-    git(['cat-file', '-e', `${ref}^{commit}`], repoPath, { GIT_NO_LAZY_FETCH: '1' });
+    await git(['cat-file', '-e', `${ref}^{commit}`], repoPath, { GIT_NO_LAZY_FETCH: '1' });
     return true;
   } catch {
     return false;
   }
 }
 
-/** Resolve a local clone the suite builds worktrees from. Never clones on its own. */
-export function resolveCheckout(spec: CheckoutSpec, path: string | undefined): string {
-  if (!path) {
-    throw new Error(
-      `${spec.env} (or ${spec.flag}) must point at a local ${spec.repository} clone. `
-      + `A blobless clone is enough: git clone --filter=blob:none https://github.com/${spec.repository}.git`,
-    );
+/**
+ * Return a clone of `repository` that has every commit in `refs`. Uses
+ * `localPath` when given; otherwise keeps one blobless clone per repository
+ * under `<cacheDir>/repos/`, cloning it on first use. Missing commits are
+ * fetched in one request.
+ */
+export async function ensureClone(args: {
+  repository: string;
+  refs: string[];
+  cacheDir: string;
+  localPath?: string;
+}): Promise<string> {
+  const { repository, refs, cacheDir, localPath } = args;
+  let repoPath: string;
+  if (localPath) {
+    try {
+      repoPath = await git(['rev-parse', '--show-toplevel'], resolve(localPath));
+    } catch {
+      throw new Error(`${resolve(localPath)} is not a git checkout of ${repository}.`);
+    }
+  } else {
+    repoPath = join(cacheDir, 'repos', repository);
+    if (!existsSync(join(repoPath, '.git'))) {
+      mkdirSync(dirname(repoPath), { recursive: true });
+      await git(['clone', '--quiet', '--filter=blob:none', '--no-checkout',
+        `https://github.com/${repository}.git`, repoPath], cacheDir);
+    }
   }
-  const repoPath = resolve(path);
-  try {
-    return git(['rev-parse', '--show-toplevel'], repoPath);
-  } catch {
-    throw new Error(`${repoPath} is not a git checkout. Point ${spec.env} at a ${spec.repository} clone.`);
+
+  // A restored cache can list worktrees an interrupted run never removed.
+  await git(['worktree', 'prune'], repoPath);
+
+  const missing: string[] = [];
+  for (const ref of new Set(refs)) {
+    if (!(await hasCommit(repoPath, ref))) missing.push(ref);
   }
+  if (missing.length > 0) {
+    await git(['fetch', '--quiet', 'origin', ...missing], repoPath);
+  }
+  return repoPath;
 }
 
-/**
- * Return a detached worktree of `ref`, creating it once and reusing it after.
- * Fetches `ref` from origin only when the clone does not already have it.
- */
-export function ensureWorktree(repoPath: string, worktreesDir: string, ref: string): string {
+/** Return a detached worktree of `ref`, creating it once and reusing it after. */
+export async function ensureWorktree(repoPath: string, worktreesDir: string, ref: string): Promise<string> {
   const path = join(worktreesDir, ref);
   if (existsSync(path)) {
-    const head = git(['rev-parse', 'HEAD'], path);
+    const head = await git(['rev-parse', 'HEAD'], path);
     if (head !== ref) {
       throw new Error(`Worktree ${path} is at ${head}, expected ${ref}. Remove it and rerun.`);
     }
     return path;
   }
-
-  if (!hasCommit(repoPath, ref)) {
-    git(['fetch', '--quiet', 'origin', ref], repoPath);
-  }
   mkdirSync(worktreesDir, { recursive: true });
-  git(['worktree', 'add', '--quiet', '--detach', path, ref], repoPath);
+  await git(['worktree', 'add', '--quiet', '--detach', path, ref], repoPath);
   return path;
 }
 
 /** Remove a worktree created by `ensureWorktree`. CI uses this to cap disk use. */
-export function removeWorktree(repoPath: string, path: string): void {
-  git(['worktree', 'remove', '--force', path], repoPath);
+export async function removeWorktree(repoPath: string, path: string): Promise<void> {
+  await git(['worktree', 'remove', '--force', path], repoPath);
+}
+
+const SKILLS_REPOSITORY = 'getsentry/warden-skills';
+
+/**
+ * Get every clone the shards need, in parallel, plus a warden-skills worktree
+ * at `skillsRef` when one is given. Idempotent: a second call with the same
+ * cache and paths clones, fetches, and creates nothing.
+ */
+export async function prepareCheckouts(args: {
+  shards: { repository: string; ref: string }[];
+  cacheDir: string;
+  /** Local clones to use instead of cached ones, keyed `owner/name`. */
+  repos: Record<string, string | undefined>;
+  skillsRepo?: string;
+  skillsRef?: string;
+}): Promise<{ clones: Map<string, string>; skillsWorktree?: string }> {
+  const { shards, cacheDir, repos, skillsRepo, skillsRef } = args;
+  const refsByRepo = new Map<string, string[]>();
+  for (const shard of shards) {
+    refsByRepo.set(shard.repository, [...(refsByRepo.get(shard.repository) ?? []), shard.ref]);
+  }
+  if (skillsRef) refsByRepo.set(SKILLS_REPOSITORY, [skillsRef]);
+  const localPaths: Record<string, string | undefined> = { ...repos, [SKILLS_REPOSITORY]: skillsRepo };
+
+  const clones = new Map(await Promise.all([...refsByRepo].map(async ([repository, refs]) => [
+    repository,
+    await ensureClone({ repository, refs, cacheDir, localPath: localPaths[repository] }),
+  ] as const)));
+
+  const skillsClone = clones.get(SKILLS_REPOSITORY);
+  clones.delete(SKILLS_REPOSITORY);
+  const skillsWorktree = skillsClone && skillsRef
+    ? await ensureWorktree(skillsClone, join(cacheDir, 'skills-worktrees'), skillsRef)
+    : undefined;
+  return { clones, skillsWorktree };
 }

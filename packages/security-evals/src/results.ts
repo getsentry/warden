@@ -195,6 +195,29 @@ export function renderMarkdown(results: SuiteResults): string {
   return lines.join('\n');
 }
 
+/**
+ * Combine results of processes that ran disjoint shards with the same lanes:
+ * entries are unioned, and lane usage and run counts add up.
+ */
+export function combineResults(parts: SuiteResults[]): SuiteResults {
+  const combined: SuiteResults = { version: 2, lanes: {}, entries: {}, summary: {} };
+  for (const part of parts) {
+    Object.assign(combined.entries, part.entries);
+    for (const [skill, lane] of Object.entries(part.lanes)) {
+      const total = combined.lanes[skill];
+      if (!total) {
+        combined.lanes[skill] = { ...lane, usage: { ...lane.usage } };
+        continue;
+      }
+      for (const key of Object.keys(total.usage) as (keyof LaneUsage)[]) total.usage[key] += lane.usage[key];
+      total.runs += lane.runs;
+      total.failedRuns += lane.failedRuns;
+    }
+  }
+  combined.summary = summarize(combined);
+  return combined;
+}
+
 /** Serialize with sorted keys so two result files diff cleanly. */
 export function serializeResults(results: SuiteResults): string {
   const sortKeys = (_key: string, value: unknown): unknown => {

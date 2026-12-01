@@ -14,8 +14,8 @@ export const MATRIX_SKILLS = [
 
 /**
  * getsentry/warden-skills commit the wrdn-* lanes load from. Pinned so a
- * warden-skills edit cannot silently move results. Bump on purpose, update
- * .github/workflows/security-evals.yml to match, and rerun the affected lanes.
+ * warden-skills edit cannot silently move results. Bump on purpose and rerun
+ * the affected lanes.
  */
 export const WARDEN_SKILLS_REF = 'daf01f970a28450627a8d2d61d9915a742a735e2';
 
@@ -25,9 +25,9 @@ const PACKAGE_DIR = join(import.meta.dirname, '..');
 export const DEFAULT_BASELINE = join(PACKAGE_DIR, 'baseline', 'results.json');
 
 export interface SuiteOptions {
-  /** Local clone per repository, keyed `owner/name`. Every entry's repository needs one. */
+  /** Optional local clone per repository, keyed `owner/name`. Others are cloned into `cacheDir`. */
   repos: Record<string, string>;
-  /** Local getsentry/warden-skills checkout. Required when a wrdn-* lane is selected. */
+  /** Optional local getsentry/warden-skills clone, used by wrdn-* lanes. */
   skillsRepo?: string;
   skills: string[];
   entries: string[];
@@ -41,6 +41,10 @@ export interface SuiteOptions {
   maxTurns: number;
   /** Concurrent chunk analyses per skill. */
   concurrency: number;
+  /** Vitest processes `scripts/run.ts` starts; each runs its own slice of the shards. */
+  shardConcurrency: number;
+  /** The slice of shards this process runs, set by `scripts/run.ts` per process. */
+  slice?: { index: number; count: number };
   cacheDir: string;
   output: string;
   /** Results file whose lanes fill in skills this run skips. Undefined disables it. */
@@ -85,6 +89,17 @@ function positiveInt(name: string, value: string | undefined, fallback: number):
   return parsed;
 }
 
+function parseSlice(value: string | undefined): SuiteOptions['slice'] {
+  if (!value) return undefined;
+  const match = /^(\d+)\/(\d+)$/.exec(value);
+  const index = Number(match?.[1]);
+  const count = Number(match?.[2]);
+  if (!match || count < 1 || index >= count) {
+    throw new Error(`${PREFIX}SLICE looks like <index>/<count> with index < count, got ${value}`);
+  }
+  return { index, count };
+}
+
 /**
  * Read suite options from `WARDEN_SECURITY_EVALS_*`. `scripts/run.ts` maps CLI
  * flags onto the same variables. Defaults match the production lane and the
@@ -116,6 +131,8 @@ export function resolveSuiteOptions(env: NodeJS.ProcessEnv = process.env): Suite
     judgeModel: read('JUDGE_MODEL') ?? 'openrouter/anthropic/claude-sonnet-4.6',
     maxTurns: positiveInt('MAX_TURNS', read('MAX_TURNS'), 100),
     concurrency: positiveInt('CONCURRENCY', read('CONCURRENCY'), 4),
+    shardConcurrency: positiveInt('SHARD_CONCURRENCY', read('SHARD_CONCURRENCY'), 4),
+    slice: parseSlice(read('SLICE')),
     cacheDir,
     output: read('OUTPUT') ?? join(cacheDir, 'results.json'),
     baseline: baseline === 'none' ? undefined : baseline,
