@@ -30,6 +30,8 @@ export interface RunEvalOptions {
   verifyFindings?: boolean;
   /** Whether to run Warden post-processing. Disable for raw skill benchmarks. */
   postProcessFindings?: boolean;
+  /** Analyze hunks concurrently, like the action does. Off by default. */
+  parallel?: boolean;
   /** Enable verbose logging */
   verbose?: boolean;
 }
@@ -215,7 +217,7 @@ export async function runEvalSkill(
           verifyFindings: options.verifyFindings,
           postProcessFindings: options.postProcessFindings,
           verbose: options.verbose,
-          parallel: false,
+          parallel: options.parallel ?? false,
           callbacks: options.verbose
             ? {
                 onFindingProcessing: (event) => {
