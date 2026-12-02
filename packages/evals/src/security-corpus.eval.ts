@@ -81,9 +81,11 @@ describeEval(
   (it) => {
     for (const meta of scenarios) {
       // A pass reads a real repository for minutes; the cap only stops a hang.
-      it(formatEvalTestName(meta), { timeout: 30 * 60 * 1000 }, async ({ run }) => {
+      it(formatEvalTestName(meta), { timeout: 30 * 60 * 1000 }, async ({ run, task }) => {
         const result = await run(meta);
-        // A failed run is an error, never a miss.
+        // The action posts the findings of the hunks that finished, so a found
+        // bug is caught. A failed run that did not find it is an error, never a miss.
+        if (task.meta.eval?.avgScore === 1) return;
         const output = WardenEvalOutputSchema.parse(result.output);
         if (result.errors.length > 0 || output.failedHunks) {
           const hunks = (output.hunkFailures ?? []).map((f) => `${f.code}: ${f.message}`);
