@@ -32,8 +32,6 @@ export interface RunEvalOptions {
   postProcessFindings?: boolean;
   /** Analyze hunks concurrently, like the action does. Off by default. */
   parallel?: boolean;
-  /** Keep the tool calls of each hunk that did not finish, for diagnosis. */
-  captureTraces?: boolean;
   /** Enable verbose logging */
   verbose?: boolean;
 }
@@ -220,7 +218,8 @@ export async function runEvalSkill(
           postProcessFindings: options.postProcessFindings,
           verbose: options.verbose,
           parallel: options.parallel ?? false,
-          captureTraces: options.captureTraces,
+          // Every eval report carries per-hunk traces for introspection.
+          captureTraces: true,
           callbacks: options.verbose
             ? {
                 onFindingProcessing: (event) => {

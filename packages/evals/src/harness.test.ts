@@ -163,7 +163,7 @@ describe('createWardenEvalJudge', () => {
 });
 
 describe('createWardenEvalHarness', () => {
-  it('keeps the tool calls of a hunk that hit the turn limit when the run fails', async () => {
+  it('keeps per-hunk traces when the run fails', async () => {
     const error = new SkillRunnerError('All 1 chunk failed to analyze', {
       code: 'all_hunks_failed',
       traces: [{
@@ -197,12 +197,15 @@ describe('createWardenEvalHarness', () => {
     const thrown = await harness.run(makeMeta(), { metadata: {} } as never).catch((caught: unknown) => caught);
 
     expect(thrown).toBe(error);
-    expect(getHarnessRunFromError(thrown)?.artifacts?.['hunkTraces']).toEqual([{
-      file: 'src/webhook.py',
-      lineRange: '1-209',
-      status: 'turn_limit',
-      numTurns: 50,
-      toolCalls: ['read {"path":"src/webhook.py"}', 'grep {"pattern":"get_release_hook"}'],
-    }]);
+    const [trace] = getHarnessRunFromError(thrown)?.traces ?? [];
+    expect(trace).toMatchObject({
+      name: 'src/webhook.py:1-209',
+      metadata: { status: 'turn_limit', numTurns: 50 },
+    });
+    expect(trace?.spans.map((span) => [span.kind, span.attributes?.['gen_ai.tool.name']])).toEqual([
+      ['tool', 'grep'],
+      ['tool', 'read'],
+      ['model', undefined],
+    ]);
   });
 });

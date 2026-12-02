@@ -72,8 +72,6 @@ describeEval(
       auxiliaryEffort: provider.auxiliaryEffort,
       // Run like the action: its hunk concurrency and turn limit, not eval ones.
       parallel: true,
-      // Keep the tool calls of hunks that hit the turn limit or fail.
-      captureTraces: true,
     }),
     judges: [createWardenEvalJudge({ apiKey: provider.apiKey, model: provider.judgeModel })],
     // Report misses as scores instead of failures, so Roach keeps their recordings.
