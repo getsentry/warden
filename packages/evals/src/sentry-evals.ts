@@ -5,7 +5,7 @@ import { appendFile, readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 const API_URL = 'https://evals.sentry.dev';
-const DATASETS = ['warden', 'warden-security-corpus'];
+const DATASET = 'warden';
 
 type Env = Record<string, string | undefined>;
 type Json = Record<string, unknown>;
@@ -198,16 +198,12 @@ async function post(endpoint: string, body: unknown, apiKey: string): Promise<Js
 }
 
 /**
- * Publish one dataset from its Vitest JSON reports as one run. Without an API
+ * Publish the Vitest JSON reports of `pnpm evals` as one run. Without an API
  * key, nothing is uploaded.
  */
-export async function reportEvals(
-  dataset: string,
-  files: string[],
-  env: Env = process.env
-): Promise<string | undefined> {
-  if (!DATASETS.includes(dataset) || files.length === 0) {
-    throw new Error(`Usage: sentry-evals.ts <${DATASETS.join('|')}> <results.json>...`);
+export async function reportEvals(files: string[], env: Env = process.env): Promise<string | undefined> {
+  if (files.length === 0) {
+    throw new Error('Usage: sentry-evals.ts <results.json>...');
   }
   const apiKey = env['SENTRY_EVALS_API_KEY']?.trim();
   if (!apiKey) {
@@ -229,8 +225,8 @@ export async function reportEvals(
   const created = await post(
     '/api/runs',
     {
-      dataset,
-      name: `${dataset} / ${attempt}`,
+      dataset: DATASET,
+      name: `${DATASET} / ${attempt}`,
       created_at: new Date(Math.min(...reports.map((report) => report.startTime))).toISOString(),
       source: await sourceFromEnvironment(env),
       metadata: {
@@ -246,7 +242,7 @@ export async function reportEvals(
   const url = `${API_URL}/run/${encodeURIComponent(id)}`;
   console.log(`Sentry Evals run: ${url}`);
   if (env['GITHUB_STEP_SUMMARY']) {
-    await appendFile(env['GITHUB_STEP_SUMMARY'], `\nSentry Evals: [${dataset}](${url})\n`);
+    await appendFile(env['GITHUB_STEP_SUMMARY'], `\nSentry Evals: [${DATASET}](${url})\n`);
   }
 
   // One case per request bounds transcript payloads and keeps partial progress
@@ -266,5 +262,5 @@ export async function reportEvals(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await reportEvals(process.argv[2] ?? '', process.argv.slice(3));
+  await reportEvals(process.argv.slice(2));
 }

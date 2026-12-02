@@ -164,4 +164,4 @@ jobs:
         if: ${{ !cancelled() && hashFiles('eval-results.json') != '' }}
         env:
           SENTRY_EVALS_API_KEY: ${{ secrets.SENTRY_EVALS_API_KEY }}
-        run: node packages/evals/src/sentry-evals.ts warden eval-results.json
+        run: node packages/evals/src/sentry-evals.ts eval-results.json

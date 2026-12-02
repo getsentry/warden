@@ -183,7 +183,7 @@ describe('reportEvals', () => {
     const summary = path.join(root, 'summary.md');
     stubApi();
 
-    const url = await reportEvals('warden', [file], {
+    const url = await reportEvals([file], {
       ...(await pullRequestEnv()),
       GITHUB_STEP_SUMMARY: summary,
     });
@@ -246,28 +246,23 @@ describe('reportEvals', () => {
     expect(error).toMatchObject({ status: 'error', input: [] });
   });
 
-  it('uploads a scheduled run outside a pull request', async () => {
+  it('uploads a run outside a pull request', async () => {
     const file = await reportFile('results.json', [passed]);
     stubApi();
 
-    await reportEvals('warden-security-corpus', [file], {
-      SENTRY_EVALS_API_KEY: 'evk_test',
-    });
+    await reportEvals([file], { SENTRY_EVALS_API_KEY: 'evk_test' });
 
     expect(requests.map(({ url }) => url)).toEqual([
       'https://evals.sentry.dev/api/runs',
       'https://evals.sentry.dev/api/runs/run-1/cases',
     ]);
-    expect(requests[0]?.body).toMatchObject({
-      dataset: 'warden-security-corpus',
-      source: { trigger: 'local' },
-    });
+    expect(requests[0]?.body).toMatchObject({ dataset: 'warden', source: { trigger: 'local', pr_number: null } });
   });
 
   it('does not contact the API without a key', async () => {
     stubApi();
 
-    await reportEvals('warden', ['missing.json'], {});
+    await reportEvals(['missing.json'], {});
 
     expect(requests).toHaveLength(0);
   });
@@ -278,7 +273,7 @@ describe('reportEvals', () => {
       request.url.endsWith('/cases') ? new Response('sensitive server content', { status: 503 }) : undefined
     );
 
-    await expect(reportEvals('warden', [file], { SENTRY_EVALS_API_KEY: 'evk_test' })).rejects.toThrow(
+    await expect(reportEvals([file], { SENTRY_EVALS_API_KEY: 'evk_test' })).rejects.toThrow(
       'Sentry Evals POST /api/runs/run-1/cases failed (HTTP 503)'
     );
   });
