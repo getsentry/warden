@@ -105,6 +105,8 @@ class SkillRunnerError extends Error {
     providerContext;
     /** Per-hunk diagnostics safe to surface in execution failure reports. */
     hunkFailures;
+    /** Per-hunk runtime traces, set only when the run captured them. */
+    traces;
     constructor(message, options) {
         super(message, options);
         this.name = 'SkillRunnerError';
@@ -114,6 +116,8 @@ class SkillRunnerError extends Error {
             this.providerContext = options.providerContext;
         if (options?.hunkFailures)
             this.hunkFailures = options.hunkFailures;
+        if (options?.traces)
+            this.traces = options.traces;
     }
 }
 const SENSITIVE_VALUE = '[redacted]';

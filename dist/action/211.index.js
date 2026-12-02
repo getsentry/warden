@@ -14463,18 +14463,19 @@ async function runSkillAnalysis(skill, context, options = {}) {
             }
         }
         const analysisFailures = allHunkFailures.filter((failure) => failure.type === 'analysis');
+        const traces = allTraces.length > 0 ? allTraces : undefined;
         if (analysisFailures.length > 0
             && analysisFailures.every((failure) => failure.code === 'invalid_model_selector')) {
             throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(analysisFailures[0]?.message ?? 'Invalid Pi model selector.', { code: 'invalid_model_selector' });
         }
         if (analysisFailures.length > 0
             && analysisFailures.every((failure) => failure.code === 'provider_unavailable')) {
-            throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`Provider unavailable: all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze. Warden stopped early.`, { code: 'provider_unavailable' });
+            throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`Provider unavailable: all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze. Warden stopped early.`, { code: 'provider_unavailable', traces });
         }
         const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
         throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`All ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze` +
             `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
-            `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`, { code: 'all_hunks_failed' });
+            `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`, { code: 'all_hunks_failed', traces });
     }
     let finalFindings = allFindings;
     let verifierRejections;
