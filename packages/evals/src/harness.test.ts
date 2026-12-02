@@ -1,14 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { JudgeContext } from 'vitest-evals';
-import { toJsonValue, type JsonValue } from 'vitest-evals/harness';
-import { createWardenEvalJudge } from './harness.js';
+import { getHarnessRunFromError, toJsonValue, type JsonValue } from 'vitest-evals/harness';
+import { createWardenEvalHarness, createWardenEvalJudge } from './harness.js';
 import { runJudge } from './judge.js';
+import { runEvalSkill } from './runner.js';
 import { DEFAULT_EVAL_MODEL, DEFAULT_EVAL_RUNTIME } from './types.js';
 import type { EvalMeta } from './types.js';
-import type { Finding, UsageStats } from '@sentry/warden';
+import { SkillRunnerError, type Finding, type UsageStats } from '@sentry/warden';
 
 vi.mock('./judge.js', () => ({
   runJudge: vi.fn(),
+}));
+
+vi.mock('./runner.js', () => ({
+  runEvalSkill: vi.fn(),
 }));
 
 const mockedRunJudge = vi.mocked(runJudge);
@@ -154,5 +159,53 @@ describe('createWardenEvalJudge', () => {
 
     expect(result.score).toBe(0);
     expect(result.metadata?.rationale).toBe('Judge failed: No JSON found in judge response');
+  });
+});
+
+describe('createWardenEvalHarness', () => {
+  it('keeps per-hunk traces when the run fails', async () => {
+    const error = new SkillRunnerError('All 1 chunk failed to analyze', {
+      code: 'all_hunks_failed',
+      traces: [{
+        filename: 'src/webhook.py',
+        lineRange: '1-209',
+        runtime: 'pi',
+        status: 'turn_limit',
+        numTurns: 50,
+        spans: [
+          {
+            traceId: 't',
+            spanId: 'b',
+            op: 'gen_ai.execute_tool',
+            startTimeUnixMs: 2,
+            attributes: { 'gen_ai.tool.name': 'grep', 'gen_ai.tool.call.arguments': '{"pattern":"get_release_hook"}' },
+          },
+          {
+            traceId: 't',
+            spanId: 'a',
+            op: 'gen_ai.execute_tool',
+            startTimeUnixMs: 1,
+            attributes: { 'gen_ai.tool.name': 'read', 'gen_ai.tool.call.arguments': '{"path":"src/webhook.py"}' },
+          },
+          { traceId: 't', spanId: 'c', op: 'gen_ai.chat', startTimeUnixMs: 0 },
+        ],
+      }],
+    });
+    vi.mocked(runEvalSkill).mockRejectedValueOnce(error);
+    const harness = createWardenEvalHarness({ apiKey: 'key' });
+
+    const thrown = await harness.run(makeMeta(), { metadata: {} } as never).catch((caught: unknown) => caught);
+
+    expect(thrown).toBe(error);
+    const [trace] = getHarnessRunFromError(thrown)?.traces ?? [];
+    expect(trace).toMatchObject({
+      name: 'src/webhook.py:1-209',
+      metadata: { status: 'turn_limit', numTurns: 50 },
+    });
+    expect(trace?.spans.map((span) => [span.kind, span.attributes?.['gen_ai.tool.name']])).toEqual([
+      ['tool', 'grep'],
+      ['tool', 'read'],
+      ['model', undefined],
+    ]);
   });
 });

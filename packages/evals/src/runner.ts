@@ -218,6 +218,8 @@ export async function runEvalSkill(
           postProcessFindings: options.postProcessFindings,
           verbose: options.verbose,
           parallel: options.parallel ?? false,
+          // Every eval report carries per-hunk traces for introspection.
+          captureTraces: true,
           callbacks: options.verbose
             ? {
                 onFindingProcessing: (event) => {

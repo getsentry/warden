@@ -2,17 +2,22 @@ import { z } from 'zod';
 import { createJudge } from 'vitest-evals';
 import type { JudgeContext } from 'vitest-evals';
 import {
+  attachHarnessRunToError,
+  createFailedHarnessRun,
   normalizeContent,
   normalizeMetadata,
+  normalizeSpanAttributes,
   toJsonValue,
   type Harness,
   type JsonValue,
+  type NormalizedSpan,
+  type NormalizedTrace,
 } from 'vitest-evals/harness';
 import { runJudge, type JudgeOptions } from './judge.js';
 import { runEvalSkill, type RunEvalOptions } from './runner.js';
 import { evalPassed, type EvalMeta, type JudgeResponse } from './types.js';
 import { usageToSummary } from './usage.js';
-import { FindingSchema, HunkFailureSchema, type Finding, type SkillReport, type UsageStats } from '@sentry/warden';
+import { FindingSchema, HunkFailureSchema, SkillRunnerError, type Finding, type HunkTrace, type SkillReport, type TraceSpan, type UsageStats } from '@sentry/warden';
 
 export const WardenEvalOutputSchema = z.object({
   name: z.string(),
@@ -51,6 +56,57 @@ function reportToOutput(name: string, report: SkillReport): WardenEvalOutput {
     failedExtractions: report.failedExtractions,
     hunkFailures: report.hunkFailures,
   };
+}
+
+/** Longest string attribute kept per span, such as a tool result holding a whole file. */
+const MAX_SPAN_ATTRIBUTE_CHARS = 2000;
+
+const SPAN_KINDS: Record<string, NonNullable<NormalizedSpan['kind']>> = {
+  'gen_ai.invoke_agent': 'agent',
+  'gen_ai.chat': 'model',
+  'gen_ai.execute_tool': 'tool',
+};
+
+function toNormalizedSpan(span: TraceSpan): NormalizedSpan {
+  const attributes = Object.fromEntries(
+    Object.entries(span.attributes ?? {}).map(([key, value]) => [
+      key,
+      typeof value === 'string' ? value.slice(0, MAX_SPAN_ATTRIBUTE_CHARS) : value,
+    ])
+  );
+  return {
+    id: span.spanId,
+    traceId: span.traceId,
+    parentId: span.parentSpanId,
+    name: span.name ?? span.op ?? 'span',
+    kind: SPAN_KINDS[span.op ?? ''] ?? 'custom',
+    startedAt: span.startTimeUnixMs !== undefined ? new Date(span.startTimeUnixMs).toISOString() : undefined,
+    finishedAt: span.endTimeUnixMs !== undefined ? new Date(span.endTimeUnixMs).toISOString() : undefined,
+    durationMs: span.durationMs,
+    status: span.status && span.status !== 'ok' ? 'error' : 'ok',
+    attributes: normalizeSpanAttributes(attributes),
+  };
+}
+
+/**
+ * One trace per analyzed hunk, with every model turn and tool call, so a
+ * report shows what Warden did on each case. Long attributes are truncated
+ * to keep reports small.
+ */
+function toNormalizedTraces(traces: HunkTrace[] | undefined): NormalizedTrace[] | undefined {
+  if (!traces || traces.length === 0) return undefined;
+  return traces.map((trace) => ({
+    id: trace.traceId,
+    name: `${trace.filename}:${trace.lineRange}`,
+    durationMs: trace.durationMs,
+    metadata: normalizeMetadata({
+      file: trace.filename,
+      lineRange: trace.lineRange,
+      status: trace.status,
+      numTurns: trace.numTurns,
+    }),
+    spans: (trace.spans ?? []).map(toNormalizedSpan),
+  }));
 }
 
 function failedJudgeReasons(
@@ -109,12 +165,20 @@ export function createWardenEvalHarness(options: RunEvalOptions): Harness<EvalMe
         || context.metadata['runtime'] === 'pi'
           ? context.metadata['runtime']
           : undefined;
-      const result = await runEvalSkill(meta, {
-        ...options,
-        model: modelOverride ?? options.model,
-        runtime: runtimeOverride ?? options.runtime,
-      });
+      let result: Awaited<ReturnType<typeof runEvalSkill>>;
+      try {
+        result = await runEvalSkill(meta, {
+          ...options,
+          model: modelOverride ?? options.model,
+          runtime: runtimeOverride ?? options.runtime,
+        });
+      } catch (error) {
+        const traces = error instanceof SkillRunnerError ? toNormalizedTraces(error.traces) : undefined;
+        if (!traces) throw error;
+        throw attachHarnessRunToError(error, { ...createFailedHarnessRun(meta, error), traces });
+      }
       const output = reportToOutput(result.name, result.report);
+      const traces = toNormalizedTraces(result.report.traces);
 
       return {
         output: toJsonValue(output) as JsonValue,
@@ -148,6 +212,7 @@ export function createWardenEvalHarness(options: RunEvalOptions): Harness<EvalMe
           usage: result.report.usage,
         }),
         timings: { totalMs: result.durationMs },
+        ...(traces ? { traces } : {}),
         artifacts: {
           logs: toJsonValue(result.logs) ?? [],
         },
