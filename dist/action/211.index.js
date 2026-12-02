@@ -14262,6 +14262,10 @@ function generateSummary(skillName, findings) {
  * Run a skill on a PR, analyzing each hunk separately.
  */
 async function runSkill(skill, context, options = {}) {
+    // Start tracing before the run span: spans started without a client are never recorded.
+    if (options.captureTraces) {
+        (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .ensureLocalTracing */ .G_)();
+    }
     // This clone's identity scopes circuit-breaker provider diagnostics to this skill run.
     const scopedOptions = {
         ...options,
