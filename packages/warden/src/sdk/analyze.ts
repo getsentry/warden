@@ -1022,6 +1022,10 @@ export async function runSkill(
   context: EventContext,
   options: SkillRunnerOptions = {}
 ): Promise<SkillReport> {
+  // Start tracing before the run span: spans started without a client are never recorded.
+  if (options.captureTraces) {
+    ensureLocalTracing();
+  }
   // This clone's identity scopes circuit-breaker provider diagnostics to this skill run.
   const scopedOptions: SkillRunnerOptions = {
     ...options,
