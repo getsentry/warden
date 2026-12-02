@@ -159,3 +159,9 @@ jobs:
           script: |
             const { createEvalCheck } = await import(`${process.env.GITHUB_WORKSPACE}/.github/workflows/scripts/eval-check.js`);
             await createEvalCheck({ github, context, core });
+
+      - name: Report evals to Sentry Evals
+        if: ${{ !cancelled() && hashFiles('eval-results.json') != '' }}
+        env:
+          SENTRY_EVALS_API_KEY: ${{ secrets.SENTRY_EVALS_API_KEY }}
+        run: node packages/evals/src/sentry-evals.ts warden eval-results.json
