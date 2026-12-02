@@ -50,6 +50,7 @@ Load only matching references:
 | Secrets and data exposure | Real credentials, tokens, private keys, signed URLs, auth headers, cookies, PII, stack traces, or internal fields are exposed to untrusted users, clients, or logs. |
 | Crypto and randomness | Weak hashes, predictable random values, static IVs, ECB mode, timing-unsafe compares, unsigned tokens, or custom crypto protect security-sensitive data. |
 | Abuse controls | Sensitive or expensive operations such as login, MFA, invites, exports, password reset, billing, email, SMS, or paid API calls lack meaningful rate, quota, replay, or idempotency controls. |
+| Resource exhaustion | Attacker-controlled input drives unbounded memory, CPU, recursion, decompression, regex backtracking, or output amplification, or a limit exists but bounds the wrong dimension or applies after the cost is paid. Latent sinks in unchanged code of the reviewed file count. |
 | CI and workflows | Workflow changes let untrusted or caller-controlled code, text, artifacts, caches, or actions reach privileged execution, secrets, write tokens, releases, packages, deployments, or sensitive runners. |
 
 ## Severity
@@ -67,7 +68,7 @@ Load only matching references:
 - Code fully mitigated by a verified guard in the effective path.
 - Sinks fed only by constants, trusted server-side values, test data, migrations, generated code, vendored code, examples, or build output.
 - Generic dependency CVEs unless the changed code makes the vulnerable behavior reachable.
-- Style, lint, maintainability, performance, missing comments, or generic best-practice recommendations.
+- Style, lint, maintainability, performance (other than resource exhaustion from untrusted input), missing comments, or generic best-practice recommendations.
 - Public endpoints that intentionally expose non-sensitive data and have no sensitive side effect.
 - Workflow style, actionlint issues, broad permissions, or mutable action refs without a traced path to execution, credential exposure, trusted artifacts, or privileged side effects.
 - Secret-looking placeholders such as `example`, `test`, `dummy`, documented fake keys, or values confined to tests.
