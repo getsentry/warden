@@ -70,8 +70,8 @@ describeEval(
       auxiliaryModel: provider.auxiliaryModel,
       effort: provider.effort,
       auxiliaryEffort: provider.auxiliaryEffort,
-      // Corpus runbook cap, so a turn limit does not read as a miss.
-      maxTurns: 100,
+      // Run like the action: its hunk concurrency and turn limit, not eval ones.
+      parallel: true,
     }),
     judges: [createWardenEvalJudge({ apiKey: provider.apiKey, model: provider.judgeModel })],
     // Report misses as scores instead of failures, so Roach keeps their recordings.
