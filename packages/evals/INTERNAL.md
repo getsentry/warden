@@ -18,6 +18,11 @@ metadata, or the lockfile. Add the `run-evals` label to a same-repository PR to
 force a run when runtime or prompt changes need benchmark coverage. Fork PRs do
 not get eval secrets.
 
+Each CI run also uploads its results to [Sentry Evals](https://evals.sentry.dev)
+with `src/sentry-evals.ts`: `pnpm evals` as the `warden` dataset, and the
+weekly security corpus as `warden-security-corpus`. The upload needs the
+`SENTRY_EVALS_API_KEY` secret and is skipped without it.
+
 ## Recordings
 
 Evals send model traffic through [Roach](https://github.com/getsentry/roach).

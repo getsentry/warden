@@ -20,6 +20,7 @@ export function usageToSummary({ provider, model, usage }: EvalUsageSummaryInput
     outputTokens: usage.outputTokens,
     totalTokens: usage.inputTokens + usage.outputTokens,
     metadata: normalizeMetadata({
+      costUsd: usage.costUSD,
       cacheReadInputTokens: usage.cacheReadInputTokens,
       cacheCreationInputTokens: usage.cacheCreationInputTokens,
       cacheCreation5mInputTokens: usage.cacheCreation5mInputTokens,

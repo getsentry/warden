@@ -73,6 +73,14 @@ jobs:
       contents: read
       checks: write
     steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: security-evals-*
@@ -84,3 +92,9 @@ jobs:
           publish-check: true
           check-name: Security Review Evals
           max-failures: 200
+
+      - name: Report evals to Sentry Evals
+        if: ${{ !cancelled() }}
+        env:
+          SENTRY_EVALS_API_KEY: ${{ secrets.SENTRY_EVALS_API_KEY }}
+        run: node packages/evals/src/sentry-evals.ts warden-security-corpus security-evals-*.json
