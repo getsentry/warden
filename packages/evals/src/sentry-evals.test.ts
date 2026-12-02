@@ -264,6 +264,23 @@ describe('reportEvals', () => {
     });
   });
 
+  it('uploads a security corpus miss as failed, even though its test passed', async () => {
+    const miss = {
+      ...passed,
+      fullName: 'security-review/sentry-vuln-001',
+      meta: { ...passed.meta, eval: { scores: [{ name: 'WardenEvalJudge', score: 0, metadata: { rationale: 'Missed.' } }] } },
+    };
+    const file = await reportFile('results.json', [passed, miss]);
+    stubApi();
+
+    await reportEvals('warden-security-corpus', [file], { SENTRY_EVALS_API_KEY: 'evk_test' });
+
+    const statuses = requests
+      .filter(({ url }) => url.endsWith('/cases'))
+      .map(({ body }) => (body['scenarios'] as { status: string }[])[0]?.status);
+    expect(statuses).toEqual(['passed', 'failed']);
+  });
+
   it('does not contact the API without a key', async () => {
     stubApi();
 

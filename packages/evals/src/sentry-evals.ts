@@ -81,10 +81,13 @@ function scenarioResult(file: string, assertion: Assertion): Scenario {
   const harnessErrors = run?.errors ?? [];
   const unfinished = assertion.status === 'pending';
   const messages = run?.session?.messages ?? [];
+  // Judges score 0 or 1. The security corpus reports misses as passing tests
+  // (judgeThreshold: null), so a score below 1 is the failure, not the status.
+  const judgeFailed = (evaluation?.scores ?? []).some((score) => typeof score.score === 'number' && score.score < 1);
   return {
     name: `${file} > ${assertion.fullName}`,
     // A harness error means the case could not run. A wrong result fails a judge.
-    status: unfinished || harnessErrors.length > 0 ? 'error' : assertion.status,
+    status: unfinished || harnessErrors.length > 0 ? 'error' : judgeFailed ? 'failed' : assertion.status,
     input: run ? messages.filter((message) => message.role === 'user') : null,
     output: run
       ? {
