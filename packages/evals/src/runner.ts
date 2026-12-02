@@ -3,7 +3,7 @@ import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, existsSync } from
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { runLocalSkill } from '@sentry/warden';
-import { setupCheckoutRepo } from './checkout.js';
+import { EVAL_REPO_PREFIX, setupCheckoutRepo } from './checkout.js';
 import { evalFixtureRepoPath, singleEvalFixtureSourceRepository } from './fixtures.js';
 import { formatEvalId } from './names.js';
 import type { EvalMeta } from './types.js';
@@ -89,9 +89,9 @@ function installEvalSkill(skillPath: string, repoDir: string): void {
  */
 export function setupEvalRepo(meta: EvalMeta, log: (msg: string) => void): string {
   if (meta.checkout) {
-    return setupCheckoutRepo(meta.checkout, meta.filePaths, meta.name, (repoDir) => installEvalSkill(meta.skillPath, repoDir), log);
+    return setupCheckoutRepo(meta.checkout, meta.filePaths, (repoDir) => installEvalSkill(meta.skillPath, repoDir), log);
   }
-  const tmpDir = mkdtempSync(join(tmpdir(), `warden-eval-${meta.name}-`));
+  const tmpDir = mkdtempSync(join(tmpdir(), EVAL_REPO_PREFIX));
 
   try {
     const git = (args: string[]) => execGit(args, tmpDir);
@@ -123,7 +123,8 @@ export function setupEvalRepo(meta: EvalMeta, log: (msg: string) => void): strin
     }
 
     git(['add', '.']);
-    git(['commit', '-m', `add fixture: ${meta.name}`]);
+    // Warden sees this subject as the PR title, so it must not name the case.
+    git(['commit', '-m', 'Add changes']);
 
     log(`Repo ready: ${tmpDir} (${meta.filePaths.length} file(s))`);
     return tmpDir;

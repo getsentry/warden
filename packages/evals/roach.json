@@ -11,7 +11,7 @@
       "name": "model",
       "match": { "method": "POST", "url": "https://api.anthropic.com/v1/" },
       "values": {
-        "eval-repo": "(?:/[A-Za-z0-9_.-]+)*/warden-eval-[A-Za-z0-9_.-]+",
+        "eval-repo": "(?:/[A-Za-z0-9_.-]+)*/warden-repo-[A-Za-z0-9_.-]+",
         "git-commit": { "builtin": "gitCommit" },
         "uuid": { "builtin": "uuid" },
         "time": { "builtin": "isoTime" },
@@ -23,7 +23,7 @@
       "name": "model-openrouter",
       "match": { "method": "POST", "url": "https://openrouter.ai/api/v1/" },
       "values": {
-        "eval-repo": "(?:/[A-Za-z0-9_.-]+)*/warden-eval-[A-Za-z0-9_.-]+",
+        "eval-repo": "(?:/[A-Za-z0-9_.-]+)*/warden-repo-[A-Za-z0-9_.-]+",
         "git-commit": { "builtin": "gitCommit" },
         "uuid": { "builtin": "uuid" },
         "time": { "builtin": "isoTime" },
@@ -35,7 +35,7 @@
       "name": "model-openai",
       "match": { "method": "POST", "url": "https://api.openai.com/v1/" },
       "values": {
-        "eval-repo": "(?:/[A-Za-z0-9_.-]+)*/warden-eval-[A-Za-z0-9_.-]+",
+        "eval-repo": "(?:/[A-Za-z0-9_.-]+)*/warden-repo-[A-Za-z0-9_.-]+",
         "git-commit": { "builtin": "gitCommit" },
         "uuid": { "builtin": "uuid" },
         "time": { "builtin": "isoTime" },
