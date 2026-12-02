@@ -50,6 +50,7 @@ Load only matching references:
 | Secrets and data exposure | Real credentials, tokens, private keys, signed URLs, auth headers, cookies, PII, stack traces, or internal fields are exposed to untrusted users, clients, or logs. |
 | Crypto and randomness | Weak hashes, predictable random values, static IVs, ECB mode, timing-unsafe compares, unsigned tokens, or custom crypto protect security-sensitive data. |
 | Abuse controls | Sensitive or expensive operations such as login, MFA, invites, exports, password reset, billing, email, SMS, or paid API calls lack meaningful rate, quota, replay, or idempotency controls. |
+| Privacy | Real user or customer identifiers (emails, IPs, names, customer org slugs, billing or usage data) reach durable logs, analytics, metrics or Sentry tags, URLs, third-party services, LLM prompts, or committed literals where they are not needed. This needs no attacker-controlled input. |
 | CI and workflows | Workflow changes let untrusted or caller-controlled code, text, artifacts, caches, or actions reach privileged execution, secrets, write tokens, releases, packages, deployments, or sensitive runners. |
 
 ## Severity
