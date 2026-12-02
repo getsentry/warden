@@ -494,6 +494,48 @@ describe('analyzeFile', () => {
     consoleSpy.mockRestore();
   });
 
+  it('retries a hunk when the runtime reports a provider error', async () => {
+    const runSkill = vi.fn()
+      .mockResolvedValueOnce({
+        result: {
+          status: 'provider_error',
+          text: '',
+          errors: ['Internal error during token generation'],
+          usage: makeUsage(),
+        },
+      })
+      .mockResolvedValueOnce({
+        result: { status: 'success', text: '{"findings":[]}', errors: [], usage: makeUsage() },
+      });
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    const onRetry = vi.fn();
+
+    const result = await analyzeFile(
+      {
+        name: 'security-review',
+        description: 'Security review.',
+        prompt: 'Return findings as JSON.',
+      },
+      makePreparedFile(1),
+      '/tmp/repo',
+      {
+        concurrency: 1,
+        retry: { maxRetries: 2, initialDelayMs: 1, backoffMultiplier: 1, maxDelayMs: 1 },
+      },
+      { onRetry },
+    );
+
+    expect(runSkill).toHaveBeenCalledTimes(2);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(result.failedHunks).toBe(0);
+    expect(result.hunkFailures).toEqual([]);
+  });
+
   it('preserves the response model when the circuit opens on an SDK-reported provider error', async () => {
     const controller = new AbortController();
     const circuitBreaker = new ProviderFailureCircuitBreaker({

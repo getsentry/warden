@@ -13843,6 +13843,11 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                             ? 'provider_unavailable'
                             : 'sdk_error';
                     const failureMessage = `Runtime execution failed: ${errorSummary}`;
+                    // Provider errors are often transient. Retry them like thrown API errors;
+                    // the last attempt falls through and reports the failure.
+                    if (failureCode === 'provider_unavailable' && attempt < retryConfig.maxRetries) {
+                        throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .ProviderResultError */ .z3(failureMessage);
+                    }
                     const openReason = recordCircuitFailure(options, failureCode, failureMessage, failureCode === 'provider_unavailable'
                         ? providerErrorContext(options, resultMessage, errorSummary)
                         : undefined);
@@ -14466,7 +14471,9 @@ async function runSkillAnalysis(skill, context, options = {}) {
             && analysisFailures.every((failure) => failure.code === 'provider_unavailable')) {
             throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`Provider unavailable: all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze. Warden stopped early.`, { code: 'provider_unavailable' });
         }
-        throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`All ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze. ` +
+        const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
+        throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`All ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze` +
+            `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
             `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`, { code: 'all_hunks_failed' });
     }
     let finalFindings = allFindings;
