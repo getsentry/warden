@@ -121,11 +121,21 @@ export class WardenAuthenticationError extends Error {
   }
 }
 
+/** A runtime run that ended with `provider_error` instead of throwing. Thrown so the hunk retries. */
+export class ProviderResultError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProviderResultError';
+  }
+}
+
 /**
  * Check if an error is retryable.
- * Retries on: rate limits (429), server errors (5xx), connection errors, timeouts.
+ * Retries on: rate limits (429), server errors (5xx), connection errors, timeouts,
+ * and runtime results that reported a provider error.
  */
 export function isRetryableError(error: unknown): boolean {
+  if (error instanceof ProviderResultError) return true;
   if (error instanceof RateLimitError) return true;
   if (error instanceof InternalServerError) return true;
   if (error instanceof APIConnectionError) return true;

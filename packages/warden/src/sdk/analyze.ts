@@ -4,7 +4,7 @@ import { isExtractionErrorCode } from '../types/index.js';
 import type { ErrorCode, Finding, RetryConfig } from '../types/index.js';
 import { getHunkLineRange, type HunkWithContext } from '../diff/index.js';
 import { Sentry, emitExtractionMetrics, emitRetryMetric, emitSkillMetrics, ensureLocalTracing } from '../sentry.js';
-import { SkillRunnerError, WardenAuthenticationError, isRetryableError, isAuthenticationError, isAuthenticationErrorMessage, isSubprocessError, classifyError, mapExtractionErrorCode, sanitizeErrorMessage, type ProviderErrorContext } from './errors.js';
+import { ProviderResultError, SkillRunnerError, WardenAuthenticationError, isRetryableError, isAuthenticationError, isAuthenticationErrorMessage, isSubprocessError, classifyError, mapExtractionErrorCode, sanitizeErrorMessage, type ProviderErrorContext } from './errors.js';
 import { genAiProviderName } from './otel.js';
 import type { CircuitBreakerReason } from './circuit-breaker.js';
 import { DEFAULT_RETRY_CONFIG, calculateRetryDelay, sleep } from './retry.js';
@@ -498,6 +498,11 @@ async function analyzeHunk(
                   ? 'provider_unavailable'
                   : 'sdk_error';
             const failureMessage = `Runtime execution failed: ${errorSummary}`;
+            // Provider errors are often transient. Retry them like thrown API errors;
+            // the last attempt falls through and reports the failure.
+            if (failureCode === 'provider_unavailable' && attempt < retryConfig.maxRetries) {
+              throw new ProviderResultError(failureMessage);
+            }
             const openReason = recordCircuitFailure(
               options,
               failureCode,
@@ -1278,8 +1283,10 @@ async function runSkillAnalysis(
         { code: 'provider_unavailable' },
       );
     }
+    const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
     throw new SkillRunnerError(
-      `All ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze. ` +
+      `All ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze` +
+      `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
       `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`,
       { code: 'all_hunks_failed' },
     );
