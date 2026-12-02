@@ -56,6 +56,9 @@ describe('setupEvalRepo', () => {
       expect(changedFiles).toEqual(['sentry-preprod-size-analysis-base-artifact-access/organization_preprod_size_analysis.py']);
       expect(existsSync(join(repoDir, '.warden', 'skills', 'security-review', 'SKILL.md'))).toBe(true);
       expect(git(repoDir, ['config', '--get', 'commit.gpgsign']).trim()).toBe('false');
+      // Warden sees the repo path and the commit subject, so neither names the case.
+      expect(repoDir).not.toContain(meta.name);
+      expect(git(repoDir, ['log', '-1', '--format=%s', 'eval'])).not.toContain(meta.name);
     } finally {
       rmSync(repoDir, { recursive: true, force: true });
     }
@@ -167,6 +170,8 @@ describe('setupEvalRepo with checkout', () => {
       expect(existsSync(join(repoDir, 'src', 'permissions.py'))).toBe(true);
       expect(existsSync(join(repoDir, '.warden', 'skills', 'security-review', 'SKILL.md'))).toBe(true);
       expect(git(repoDir, ['rev-parse', 'HEAD~2']).trim()).toBe(ref);
+      expect(repoDir).not.toContain(meta.name);
+      expect(git(repoDir, ['log', '-1', '--format=%s']).trim()).toBe('Add src/endpoint.py');
     } finally {
       rmSync(repoDir, { recursive: true, force: true });
       rmSync(join(evalsDir, '.cache', 'repos', 'warden-eval-test'), { recursive: true, force: true });
