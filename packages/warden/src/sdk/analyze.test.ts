@@ -1539,6 +1539,67 @@ describe('runSkill', () => {
     expect(trace?.spans?.[0]?.traceId).toBe(trace?.traceId);
   });
 
+  it('keeps captured traces on the error when every hunk hits the turn limit', async () => {
+    const runSkillMock = vi.fn(async () => startTracedSpan(
+      {
+        op: 'gen_ai.invoke_agent',
+        name: 'invoke_agent security-review',
+        attributes: { 'gen_ai.operation.name': 'invoke_agent' },
+      },
+      () => {
+        startTracedSpan(
+          {
+            op: 'gen_ai.execute_tool',
+            name: 'execute_tool read',
+            attributes: { 'gen_ai.tool.name': 'read', 'gen_ai.tool.call.arguments': '{"path":"src/example.ts"}' },
+          },
+          () => undefined,
+        );
+        return {
+          result: {
+            status: 'turn_limit',
+            text: '',
+            errors: ['This operation was aborted'],
+            usage: makeUsage(),
+            numTurns: 50,
+          },
+        };
+      },
+    ));
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill: runSkillMock,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+
+    const error = await runSkill(
+      {
+        name: 'security-review',
+        description: 'Security review.',
+        prompt: 'Return findings as JSON.',
+      },
+      makeContextWithOneHunk(),
+      { runtime: 'pi', captureTraces: true, postProcessFindings: false },
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(SkillRunnerError);
+    const traces = (error as SkillRunnerError).traces;
+    expect(traces).toEqual([
+      expect.objectContaining({
+        filename: 'src/example.ts',
+        status: 'turn_limit',
+        numTurns: 50,
+        spans: expect.arrayContaining([
+          expect.objectContaining({
+            op: 'gen_ai.execute_tool',
+            attributes: expect.objectContaining({ 'gen_ai.tool.name': 'read' }),
+          }),
+        ]),
+      }),
+    ]);
+  });
+
   it('classifies mixed provider and extraction failures as provider unavailable', async () => {
     const runSkillMock = vi.fn()
       .mockResolvedValueOnce({

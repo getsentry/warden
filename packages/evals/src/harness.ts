@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { createJudge } from 'vitest-evals';
 import type { JudgeContext } from 'vitest-evals';
 import {
+  attachHarnessRunToError,
+  createFailedHarnessRun,
   normalizeContent,
   normalizeMetadata,
   toJsonValue,
@@ -12,7 +14,7 @@ import { runJudge, type JudgeOptions } from './judge.js';
 import { runEvalSkill, type RunEvalOptions } from './runner.js';
 import { evalPassed, type EvalMeta, type JudgeResponse } from './types.js';
 import { usageToSummary } from './usage.js';
-import { FindingSchema, HunkFailureSchema, type Finding, type SkillReport, type UsageStats } from '@sentry/warden';
+import { FindingSchema, HunkFailureSchema, SkillRunnerError, type Finding, type HunkTrace, type SkillReport, type UsageStats } from '@sentry/warden';
 
 export const WardenEvalOutputSchema = z.object({
   name: z.string(),
@@ -51,6 +53,33 @@ function reportToOutput(name: string, report: SkillReport): WardenEvalOutput {
     failedExtractions: report.failedExtractions,
     hunkFailures: report.hunkFailures,
   };
+}
+
+/** Longest tool-call arguments kept per call. Enough to see the path or pattern. */
+const MAX_TOOL_ARGUMENT_CHARS = 300;
+
+/**
+ * The tool calls of each hunk that did not finish, in order, such as a hunk
+ * that hit the turn limit. A short list shows where the turns went.
+ */
+function unfinishedHunkTraces(traces: HunkTrace[] | undefined): JsonValue | undefined {
+  const unfinished = (traces ?? []).filter((trace) => trace.status !== 'success');
+  if (unfinished.length === 0) return undefined;
+  return toJsonValue(unfinished.map((trace) => ({
+    file: trace.filename,
+    lineRange: trace.lineRange,
+    status: trace.status,
+    numTurns: trace.numTurns,
+    toolCalls: (trace.spans ?? [])
+      .filter((span) => span.op === 'gen_ai.execute_tool')
+      .sort((a, b) => (a.startTimeUnixMs ?? 0) - (b.startTimeUnixMs ?? 0))
+      .map((span) => {
+        const name = String(span.attributes?.['gen_ai.tool.name'] ?? span.name ?? 'tool');
+        const args = String(span.attributes?.['gen_ai.tool.call.arguments'] ?? '').slice(0, MAX_TOOL_ARGUMENT_CHARS);
+        const failed = span.attributes?.['error.type'] !== undefined ? ' [error]' : '';
+        return `${name} ${args}${failed}`;
+      }),
+  })));
 }
 
 function failedJudgeReasons(
@@ -109,12 +138,20 @@ export function createWardenEvalHarness(options: RunEvalOptions): Harness<EvalMe
         || context.metadata['runtime'] === 'pi'
           ? context.metadata['runtime']
           : undefined;
-      const result = await runEvalSkill(meta, {
-        ...options,
-        model: modelOverride ?? options.model,
-        runtime: runtimeOverride ?? options.runtime,
-      });
+      let result: Awaited<ReturnType<typeof runEvalSkill>>;
+      try {
+        result = await runEvalSkill(meta, {
+          ...options,
+          model: modelOverride ?? options.model,
+          runtime: runtimeOverride ?? options.runtime,
+        });
+      } catch (error) {
+        const hunkTraces = error instanceof SkillRunnerError ? unfinishedHunkTraces(error.traces) : undefined;
+        if (!hunkTraces) throw error;
+        throw attachHarnessRunToError(error, createFailedHarnessRun(meta, error, { artifacts: { hunkTraces } }));
+      }
       const output = reportToOutput(result.name, result.report);
+      const hunkTraces = unfinishedHunkTraces(result.report.traces);
 
       return {
         output: toJsonValue(output) as JsonValue,
@@ -150,6 +187,7 @@ export function createWardenEvalHarness(options: RunEvalOptions): Harness<EvalMe
         timings: { totalMs: result.durationMs },
         artifacts: {
           logs: toJsonValue(result.logs) ?? [],
+          ...(hunkTraces ? { hunkTraces } : {}),
         },
         errors: result.report.error
           ? [{

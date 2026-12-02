@@ -1265,6 +1265,7 @@ async function runSkillAnalysis(
     }
 
     const analysisFailures = allHunkFailures.filter((failure) => failure.type === 'analysis');
+    const traces = allTraces.length > 0 ? allTraces : undefined;
     if (
       analysisFailures.length > 0
       && analysisFailures.every((failure) => failure.code === 'invalid_model_selector')
@@ -1280,7 +1281,7 @@ async function runSkillAnalysis(
     ) {
       throw new SkillRunnerError(
         `Provider unavailable: all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze. Warden stopped early.`,
-        { code: 'provider_unavailable' },
+        { code: 'provider_unavailable', traces },
       );
     }
     const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
@@ -1288,7 +1289,7 @@ async function runSkillAnalysis(
       `All ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze` +
       `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
       `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`,
-      { code: 'all_hunks_failed' },
+      { code: 'all_hunks_failed', traces },
     );
   }
 
