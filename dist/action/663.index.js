@@ -91,7 +91,8 @@ module.exports = webpackEmptyAsyncContext;
 /* harmony export */   bk: () => (/* binding */ mapExtractionErrorCode),
 /* harmony export */   cy: () => (/* binding */ SkillRunnerError),
 /* harmony export */   fe: () => (/* binding */ classifyError),
-/* harmony export */   mu: () => (/* binding */ isSubprocessError)
+/* harmony export */   mu: () => (/* binding */ isSubprocessError),
+/* harmony export */   z3: () => (/* binding */ ProviderResultError)
 /* harmony export */ });
 /* harmony import */ var _anthropic_ai_sdk__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(35035);
 /* harmony import */ var _runtimes_model_selectors_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(85286);
@@ -187,11 +188,21 @@ class WardenAuthenticationError extends Error {
         this.name = 'WardenAuthenticationError';
     }
 }
+/** A runtime run that ended with `provider_error` instead of throwing. Thrown so the hunk retries. */
+class ProviderResultError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'ProviderResultError';
+    }
+}
 /**
  * Check if an error is retryable.
- * Retries on: rate limits (429), server errors (5xx), connection errors, timeouts.
+ * Retries on: rate limits (429), server errors (5xx), connection errors, timeouts,
+ * and runtime results that reported a provider error.
  */
 function isRetryableError(error) {
+    if (error instanceof ProviderResultError)
+        return true;
     if (error instanceof _anthropic_ai_sdk__WEBPACK_IMPORTED_MODULE_0__/* .RateLimitError */ .OE)
         return true;
     if (error instanceof _anthropic_ai_sdk__WEBPACK_IMPORTED_MODULE_0__/* .InternalServerError */ .PO)
