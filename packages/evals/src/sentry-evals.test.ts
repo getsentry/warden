@@ -90,6 +90,7 @@ const passed = {
           },
         },
         errors: [],
+        artifacts: { conversationId: 'conv-1' },
         traces: [
           {
             spans: [
@@ -243,6 +244,7 @@ describe('reportEvals', () => {
       ],
       attributes: { unmatched_findings: 2 },
       duration_seconds: 1.5,
+      conversation_id: 'conv-1',
       otel_metrics: {
         input_tokens: 10,
         output_tokens: 5,
@@ -257,6 +259,7 @@ describe('reportEvals', () => {
     expect(wrong).toMatchObject({
       status: 'failed',
       attributes: { unmatched_findings: null },
+      conversation_id: null,
       error: 'Score: 0.00 below threshold: 1.00',
     });
     expect(error).toMatchObject({ status: 'error', input: [] });

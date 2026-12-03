@@ -32,7 +32,7 @@ import type { Span } from '@sentry/node';
 import { z } from 'zod';
 import type { Effort, ToolConfig, ToolName } from '../../config/schema.js';
 import { Sentry } from '../../sentry.js';
-import { recordTracedSpan, startInactiveTracedSpan, startTracedSpan, type TraceRecorder } from '../../sentry-trace.js';
+import { recordTracedSpan, runConversationId, startInactiveTracedSpan, startTracedSpan, type TraceRecorder } from '../../sentry-trace.js';
 import type { UsageStats } from '../../types/index.js';
 import { bridgeWardenProviderApiKeyEnv } from '../../utils/index.js';
 import { extractJson } from '../haiku.js';
@@ -1085,8 +1085,9 @@ export const piRuntime: Runtime = {
             if (result.status !== 'success') {
               span.setAttribute('error.type', result.status);
             }
-            if (result.sessionId) {
-              span.setAttribute('gen_ai.conversation.id', result.sessionId);
+            const conversationId = runConversationId(result.sessionId);
+            if (conversationId) {
+              span.setAttribute('gen_ai.conversation.id', conversationId);
             }
             if (result.durationMs !== undefined) {
               span.setAttribute('warden.sdk.duration_ms', result.durationMs);

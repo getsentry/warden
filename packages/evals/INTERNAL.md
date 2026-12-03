@@ -31,6 +31,11 @@ upload also sends `WardenEvalJudge.precision`, the share of a case's findings
 that match an expected bug, as its own score so runs compare on it. Pass or
 fail still comes only from the judge score.
 
+With `WARDEN_SENTRY_DSN` set, as in CI, each case also sends its spans to Sentry
+in the `evals` environment, as one trace and one conversation across all its
+hunks. The upload sends that conversation ID, so each case on Sentry Evals links
+to its agent trace in Sentry. `roach.json` keeps `.sentry.io` off the proxy.
+
 ## Recordings
 
 Evals send model traffic through [Roach](https://github.com/getsentry/roach).

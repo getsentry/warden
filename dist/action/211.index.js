@@ -16800,7 +16800,7 @@ const claudeRuntime = {
                     span.setAttribute('error.type', resultMessage.subtype);
                 }
                 const optionalAttrs = {
-                    'gen_ai.conversation.id': resultMessage.session_id,
+                    'gen_ai.conversation.id': (0,sentry_trace/* runConversationId */.A3)(resultMessage.session_id),
                     'warden.sdk.duration_ms': resultMessage.duration_ms,
                     'warden.sdk.duration_api_ms': resultMessage.duration_api_ms,
                     'warden.sdk.num_turns': resultMessage.num_turns,

@@ -6,7 +6,9 @@ import { runJudge } from './judge.js';
 import { runEvalSkill } from './runner.js';
 import { DEFAULT_EVAL_MODEL, DEFAULT_EVAL_RUNTIME } from './types.js';
 import type { EvalMeta } from './types.js';
-import { SkillRunnerError, type Finding, type UsageStats } from '@sentry/warden';
+import { SkillRunnerError, type Finding, type SkillReport, type UsageStats } from '@sentry/warden';
+import { Sentry } from '../../warden/src/sentry.js';
+import { runConversationId } from '../../warden/src/sentry-trace.js';
 
 vi.mock('./judge.js', () => ({
   runJudge: vi.fn(),
@@ -14,6 +16,12 @@ vi.mock('./judge.js', () => ({
 
 vi.mock('./runner.js', () => ({
   runEvalSkill: vi.fn(),
+}));
+
+const sentryEnabled = vi.hoisted(() => ({ value: false }));
+vi.mock('../../warden/src/sentry.js', async (importOriginal) => ({
+  ...await importOriginal<object>(),
+  isSentryEnabled: () => sentryEnabled.value,
 }));
 
 const mockedRunJudge = vi.mocked(runJudge);
@@ -209,6 +217,37 @@ describe('createWardenEvalJudge', () => {
 });
 
 describe('createWardenEvalHarness', () => {
+  it('gives every agent span of a case one conversation id and reports it', async () => {
+    sentryEnabled.value = true;
+    // A DSN turns on the SDK's integrations, such as the one that applies the scope's conversation id.
+    Sentry.init({
+      dsn: 'https://key@o1.ingest.us.sentry.io/1',
+      tracesSampleRate: 1,
+      transport: () => ({ send: async () => ({}), flush: async () => true }),
+    });
+    const seen: unknown[] = [];
+    vi.mocked(runEvalSkill).mockImplementationOnce(async (meta) => {
+      // Two hunks of one case, each with its own runtime session.
+      for (const sessionId of ['session-1', 'session-2']) {
+        Sentry.startSpan({ op: 'gen_ai.chat', name: 'chat' }, (span) => {
+          seen.push(Sentry.spanToJSON(span).attributes?.['gen_ai.conversation.id'], runConversationId(sessionId));
+        });
+      }
+      const report: SkillReport = { skill: 'code-review', summary: '', findings: [], usage: emptyUsage() };
+      return { name: meta.name, meta, report, logs: [], durationMs: 1 };
+    });
+    const harness = createWardenEvalHarness({ apiKey: 'key' });
+
+    const run = await harness.run(makeMeta(), { metadata: {} } as never).finally(async () => {
+      sentryEnabled.value = false;
+      await Sentry.close(0);
+    });
+
+    const conversationId = (run.artifacts as { conversationId?: string } | undefined)?.conversationId;
+    expect(conversationId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(seen).toEqual([conversationId, conversationId, conversationId, conversationId]);
+  });
+
   it('keeps per-hunk traces when the run fails', async () => {
     const error = new SkillRunnerError('All 1 chunk failed to analyze', {
       code: 'all_hunks_failed',

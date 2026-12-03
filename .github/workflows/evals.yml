@@ -134,6 +134,8 @@ jobs:
           VITEST_EVALS_JSON: ../../eval-results.json
           # Lets Roach record model calls it has no recording for. See roach.json.
           ROACH_TOKEN: ${{ secrets.ROACH_TOKEN }}
+          # Sends each case's agent trace to Sentry, linked from Sentry Evals.
+          WARDEN_SENTRY_DSN: ${{ secrets.WARDEN_SENTRY_DSN }}
         run: |
           set +e
           pnpm evals

@@ -54,6 +54,8 @@ jobs:
           WARDEN_OPENROUTER_API_KEY: ${{ secrets.WARDEN_OPENROUTER_API_KEY }}
           # Roach replays model calls it has recorded and records the rest. See roach.json.
           ROACH_TOKEN: ${{ secrets.ROACH_TOKEN }}
+          # Sends each case's agent trace to Sentry, linked from Sentry Evals.
+          WARDEN_SENTRY_DSN: ${{ secrets.WARDEN_SENTRY_DSN }}
           VITEST_EVALS_JSON: ${{ github.workspace }}/security-evals-${{ matrix.shard }}.json
           WARDEN_EVAL_SHARD: ${{ matrix.shard }}/8
         run: pnpm evals:security

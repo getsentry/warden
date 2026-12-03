@@ -18,7 +18,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { query, type EffortLevel, type SDKResultMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { Effort, ToolConfig, ToolName } from '../../config/schema.js';
-import { recordTracedSpan, startInactiveTracedSpan, startTracedSpan } from '../../sentry-trace.js';
+import { recordTracedSpan, runConversationId, startInactiveTracedSpan, startTracedSpan } from '../../sentry-trace.js';
 import { callHaiku, callHaikuWithTools } from '../haiku.js';
 import {
   type GenAiMessage,
@@ -607,7 +607,7 @@ export const claudeRuntime: Runtime = {
           }
 
           const optionalAttrs: Record<string, string | number | undefined> = {
-            'gen_ai.conversation.id': resultMessage.session_id,
+            'gen_ai.conversation.id': runConversationId(resultMessage.session_id),
             'warden.sdk.duration_ms': resultMessage.duration_ms,
             'warden.sdk.duration_api_ms': resultMessage.duration_api_ms,
             'warden.sdk.num_turns': resultMessage.num_turns,

@@ -42,6 +42,7 @@ interface Assertion {
           metadata?: Json;
         };
         errors?: { message?: string }[];
+        artifacts?: { conversationId?: string };
         traces?: Trace[];
       };
     };
@@ -165,6 +166,7 @@ function scenarioResult(file: string, assertion: Assertion): Scenario {
           ...traceMetrics(run?.traces),
         }
       : null,
+    conversation_id: run?.artifacts?.conversationId ?? null,
   };
 }
 

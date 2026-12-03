@@ -2162,8 +2162,9 @@ const piRuntime = {
                     if (result.status !== 'success') {
                         span.setAttribute('error.type', result.status);
                     }
-                    if (result.sessionId) {
-                        span.setAttribute('gen_ai.conversation.id', result.sessionId);
+                    const conversationId = (0,sentry_trace/* runConversationId */.A3)(result.sessionId);
+                    if (conversationId) {
+                        span.setAttribute('gen_ai.conversation.id', conversationId);
                     }
                     if (result.durationMs !== undefined) {
                         span.setAttribute('warden.sdk.duration_ms', result.durationMs);
@@ -2430,6 +2431,7 @@ function estimateTokens(chars) {
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   A3: () => (/* binding */ runConversationId),
 /* harmony export */   By: () => (/* binding */ startInactiveTracedSpan),
 /* harmony export */   gP: () => (/* binding */ withTraceRecorder),
 /* harmony export */   hb: () => (/* binding */ recordTracedSpan),
@@ -2563,6 +2565,13 @@ function startTracedSpan(options, callback, traceRecorder) {
         throw error;
     }
 }
+/**
+ * The conversation id for an agent run's span: the scope's when the caller set
+ * one (evals group every run of a case), else the run's own session id.
+ */
+function runConversationId(sessionId) {
+    return _sentry_js__WEBPACK_IMPORTED_MODULE_1__/* .Sentry.getCurrentScope */ .sQ.getCurrentScope().getScopeData().conversationId ?? sessionId;
+}
 /** Start an inactive Sentry span that can be ended and recorded manually. */
 function startInactiveTracedSpan(options) {
     return _sentry_js__WEBPACK_IMPORTED_MODULE_1__/* .Sentry.startInactiveSpan */ .sQ.startInactiveSpan(options);
@@ -2619,7 +2628,7 @@ function startTraceRecorder(parentSpan) {
 /* harmony export */   vx: () => (/* binding */ setRepositoryScope),
 /* harmony export */   yI: () => (/* binding */ emitExtractionMetrics)
 /* harmony export */ });
-/* unused harmony exports setGlobalAttributes, getTraceId */
+/* unused harmony exports isSentryEnabled, setGlobalAttributes, getTraceId */
 /* harmony import */ var _sentry_node__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(61135);
 /* harmony import */ var _sentry_node__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(53240);
 /* harmony import */ var _sentry_node__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(59070);
@@ -2638,7 +2647,16 @@ function startTraceRecorder(parentSpan) {
 
 
 
+const SENTRY_SOURCES = {
+    cli: 'cli',
+    action: 'github-action',
+    evals: 'evals',
+};
 let initialized = false;
+/** Whether production telemetry was initialized with a DSN. */
+function isSentryEnabled() {
+    return initialized;
+}
 function getGitHubServerUrl() {
     const serverUrl = process.env['GITHUB_SERVER_URL'] || 'https://github.com';
     return serverUrl.replace(/\/+$/, '');
@@ -2668,7 +2686,7 @@ function initSentry(context, options = {}) {
     _sentry_node__WEBPACK_IMPORTED_MODULE_4__/* .init */ .Ts({
         dsn,
         release: `warden@${(0,_utils_index_js__WEBPACK_IMPORTED_MODULE_1__/* .getVersion */ .HF)()}`,
-        environment: context === 'action' ? 'github-action' : 'cli',
+        environment: SENTRY_SOURCES[context],
         tracesSampleRate: 1.0,
         ...options,
         integrations: [
@@ -2679,7 +2697,7 @@ function initSentry(context, options = {}) {
     });
     _sentry_node__WEBPACK_IMPORTED_MODULE_8__/* .setTag */ .NA('service.version', (0,_utils_index_js__WEBPACK_IMPORTED_MODULE_1__/* .getVersion */ .HF)());
     _sentry_node__WEBPACK_IMPORTED_MODULE_9__/* .getGlobalScope */ .m6().setAttributes({
-        'warden.source': context === 'action' ? 'github-action' : 'cli',
+        'warden.source': SENTRY_SOURCES[context],
     });
 }
 /** Ensure local span objects are materialized for structured trace output. */
