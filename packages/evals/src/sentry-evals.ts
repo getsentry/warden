@@ -38,6 +38,7 @@ interface Assertion {
           metadata?: Json;
         };
         errors?: { message?: string }[];
+        artifacts?: { conversationId?: string };
       };
     };
   };
@@ -126,6 +127,7 @@ function scenarioResult(file: string, assertion: Assertion): Scenario {
           cost_usd: usage.metadata?.['costUsd'],
         }
       : null,
+    conversation_id: run?.artifacts?.conversationId ?? null,
   };
 }
 

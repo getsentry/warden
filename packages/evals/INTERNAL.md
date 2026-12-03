@@ -23,6 +23,11 @@ with `src/sentry-evals.ts`: `pnpm evals` as the `warden` dataset, and the
 weekly security corpus as `warden-security-corpus`. The upload needs the
 `SENTRY_EVALS_API_KEY` secret and is skipped without it.
 
+With `WARDEN_SENTRY_DSN` set, as in CI, each case also sends its spans to Sentry
+in the `evals` environment, as one trace and one conversation across all its
+hunks. The upload sends that conversation ID, so each case on Sentry Evals links
+to its agent trace in Sentry. `roach.json` keeps `.sentry.io` off the proxy.
+
 ## Recordings
 
 Evals send model traffic through [Roach](https://github.com/getsentry/roach).

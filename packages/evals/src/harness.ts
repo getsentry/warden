@@ -13,6 +13,8 @@ import {
   type NormalizedSpan,
   type NormalizedTrace,
 } from 'vitest-evals/harness';
+import { randomUUID } from 'node:crypto';
+import { isSentryEnabled, Sentry } from '../../warden/src/sentry.js';
 import { runJudge, type JudgeOptions } from './judge.js';
 import { runEvalSkill, type RunEvalOptions } from './runner.js';
 import { evalPassed, type EvalMeta, type JudgeResponse } from './types.js';
@@ -165,17 +167,29 @@ export function createWardenEvalHarness(options: RunEvalOptions): Harness<EvalMe
         || context.metadata['runtime'] === 'pi'
           ? context.metadata['runtime']
           : undefined;
+      // With Sentry on, every model and tool span of the case, across all of its
+      // hunks, shares one conversation that Sentry Evals links from the case.
+      const conversationId = isSentryEnabled() ? randomUUID() : undefined;
       let result: Awaited<ReturnType<typeof runEvalSkill>>;
       try {
-        result = await runEvalSkill(meta, {
-          ...options,
-          model: modelOverride ?? options.model,
-          runtime: runtimeOverride ?? options.runtime,
+        result = await Sentry.withScope((scope) => {
+          if (conversationId) scope.setConversationId(conversationId);
+          return Sentry.startSpan(
+            { op: 'eval.case', name: meta.name, forceTransaction: true },
+            () => runEvalSkill(meta, {
+              ...options,
+              model: modelOverride ?? options.model,
+              runtime: runtimeOverride ?? options.runtime,
+            }),
+          );
         });
       } catch (error) {
         const traces = error instanceof SkillRunnerError ? toNormalizedTraces(error.traces) : undefined;
-        if (!traces) throw error;
-        throw attachHarnessRunToError(error, { ...createFailedHarnessRun(meta, error), traces });
+        if (!traces && !conversationId) throw error;
+        throw attachHarnessRunToError(error, {
+          ...createFailedHarnessRun(meta, error, conversationId ? { artifacts: { conversationId } } : undefined),
+          ...(traces ? { traces } : {}),
+        });
       }
       const output = reportToOutput(result.name, result.report);
       const traces = toNormalizedTraces(result.report.traces);
@@ -215,6 +229,7 @@ export function createWardenEvalHarness(options: RunEvalOptions): Harness<EvalMe
         ...(traces ? { traces } : {}),
         artifacts: {
           logs: toJsonValue(result.logs) ?? [],
+          ...(conversationId ? { conversationId } : {}),
         },
         errors: result.report.error
           ? [{

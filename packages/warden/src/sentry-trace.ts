@@ -150,6 +150,14 @@ export function startTracedSpan<T>(
   }
 }
 
+/**
+ * The conversation id for an agent run's span: the scope's when the caller set
+ * one (evals group every run of a case), else the run's own session id.
+ */
+export function runConversationId(sessionId: string | undefined): string | undefined {
+  return Sentry.getCurrentScope().getScopeData().conversationId ?? sessionId;
+}
+
 /** Start an inactive Sentry span that can be ended and recorded manually. */
 export function startInactiveTracedSpan(options: SentryStartSpanOptions): Span {
   return Sentry.startInactiveSpan(options);
