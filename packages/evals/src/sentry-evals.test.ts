@@ -64,7 +64,7 @@ const passed = {
         {
           name: 'WardenEvalJudge',
           score: 1,
-          metadata: { rationale: 'All eval assertions passed.', unmatchedFindings: 2 },
+          metadata: { rationale: 'All eval assertions passed.', unmatchedFindings: 2, precision: 1 / 3 },
         },
       ],
     },
@@ -239,6 +239,7 @@ describe('reportEvals', () => {
           label: null,
           explanation: 'All eval assertions passed.',
         },
+        { name: 'WardenEvalJudge.precision', score: 1 / 3 },
       ],
       attributes: { unmatched_findings: 2 },
       duration_seconds: 1.5,

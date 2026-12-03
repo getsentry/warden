@@ -131,12 +131,21 @@ function scenarioResult(file: string, assertion: Assertion): Scenario {
       ]
         .filter(Boolean)
         .join('\n') || null,
-    scores: (evaluation?.scores ?? []).map((score, index) => ({
-      name: score.name ?? `judge-${index + 1}`,
-      score: score.score ?? null,
-      label: optionalString(score.metadata?.['label']),
-      explanation: optionalString(score.metadata?.['rationale']),
-    })),
+    scores: (evaluation?.scores ?? []).flatMap((score, index) => {
+      const name = score.name ?? `judge-${index + 1}`;
+      const precision = score.metadata?.['precision'];
+      return [
+        {
+          name,
+          score: score.score ?? null,
+          label: optionalString(score.metadata?.['label']),
+          explanation: optionalString(score.metadata?.['rationale']),
+        },
+        // A separate score, so Sentry Evals averages and compares it per run.
+        // It is not a pass rule: status above reads only the judge scores.
+        ...(typeof precision === 'number' ? [{ name: `${name}.precision`, score: precision }] : []),
+      ];
+    }),
     attributes: {
       file,
       test: assertion.fullName,

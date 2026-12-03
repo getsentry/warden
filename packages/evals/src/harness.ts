@@ -275,6 +275,10 @@ export function createWardenEvalJudge(options: JudgeOptions) {
       metadata: {
         rationale: reasons.length > 0 ? reasons.join('; ') : 'All eval assertions passed.',
         unmatchedFindings: unmatched?.length ?? null,
+        // Share of findings that match an expected bug. Null with no findings to rate.
+        precision: unmatched && findings.length > 0
+          ? (findings.length - unmatched.length) / findings.length
+          : null,
         unmatchedFindingTitles: unmatched?.map((finding) => finding.title) ?? null,
         output: judgeResult.response,
         usage: usageMetadata(judgeResult.usage),

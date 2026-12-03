@@ -160,6 +160,7 @@ describe('createWardenEvalJudge', () => {
     expect(result.metadata).toMatchObject({
       unmatchedFindings: 1,
       unmatchedFindingTitles: ['Unrelated style nit'],
+      precision: 0.5,
     });
   });
 
@@ -177,7 +178,7 @@ describe('createWardenEvalJudge', () => {
     const judge = createWardenEvalJudge({ apiKey: 'test-key', model: 'anthropic/claude-sonnet-4-6' });
     const result = await judge.assess(makeJudgeContext(meta, [makeFinding()]));
 
-    expect(result.metadata).toMatchObject({ unmatchedFindings: null, unmatchedFindingTitles: null });
+    expect(result.metadata).toMatchObject({ unmatchedFindings: null, unmatchedFindingTitles: null, precision: null });
   });
 
   it('fails when the judge fails even if all should_find assertions are optional', async () => {
