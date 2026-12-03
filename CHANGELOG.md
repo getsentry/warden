@@ -1,4 +1,45 @@
 # Changelog
+## 0.56.0
+
+### New Features ✨
+
+#### Evals
+
+- Report finding precision next to catches by @dcramer with @sentry-junior in [#609](https://github.com/getsentry/warden/pull/609)
+- Record per-hunk traces in every eval report by @dcramer with @sentry-junior and @getsantry in [#604](https://github.com/getsentry/warden/pull/604)
+- Upload eval results to Sentry Evals by @dcramer with @sentry-junior in [#602](https://github.com/getsentry/warden/pull/602)
+- Continuously eval security-review against known security bugs by @dcramer with @sentry-junior in [#568](https://github.com/getsentry/warden/pull/568)
+
+### Bug Fixes 🐛
+
+#### Evals
+
+- Report LLM calls and duration to Sentry Evals by @dcramer with @sentry-junior and @getsantry in [#607](https://github.com/getsentry/warden/pull/607)
+- Upload security corpus misses as failed to Sentry Evals by @dcramer with @sentry-junior in [#606](https://github.com/getsentry/warden/pull/606)
+- Stop leaking the case name and record traces on every case by @sentry-junior and @getsantry in [#605](https://github.com/getsentry/warden/pull/605)
+- Count a found security corpus bug as caught by @dcramer with @sentry-junior in [#603](https://github.com/getsentry/warden/pull/603)
+- Run the security corpus with the action's defaults by @dcramer with @sentry-junior in [#600](https://github.com/getsentry/warden/pull/600)
+- Report why security corpus hunks failed by @dcramer with @sentry-junior in [#596](https://github.com/getsentry/warden/pull/596)
+- Let pi download rg and fd past Roach by @dcramer with @sentry-junior in [#594](https://github.com/getsentry/warden/pull/594)
+- Shard security-review evals by scenario by @dcramer with @sentry-junior in [#589](https://github.com/getsentry/warden/pull/589)
+
+#### Other
+
+- (sdk) Retry hunks when the runtime reports a provider error by @dcramer with @sentry-junior and @getsantry in [#601](https://github.com/getsentry/warden/pull/601)
+
+### Internal Changes 🔧
+
+#### Evals
+
+- Report a score below baseline as neutral by @sentry-junior and @claude in [#598](https://github.com/getsentry/warden/pull/598)
+- Don't fail security-review eval shards on scenario errors by @dcramer with @sentry-junior in [#593](https://github.com/getsentry/warden/pull/593)
+- Run security-review evals in 8 shards by @dcramer with @sentry-junior in [#592](https://github.com/getsentry/warden/pull/592)
+- Bump @sentry/roach to 0.4.0 by @dcramer with @sentry-junior in [#591](https://github.com/getsentry/warden/pull/591)
+
+#### Other
+
+- (service) Drop vercel CLI devDependency by @dcramer with @sentry-junior in [#597](https://github.com/getsentry/warden/pull/597)
+
 ## 0.55.0
 
 ### New Features ✨
