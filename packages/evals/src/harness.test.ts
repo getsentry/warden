@@ -102,6 +102,7 @@ describe('createWardenEvalJudge', () => {
           { met: false, matchedFindingIndex: null, reasoning: 'not found' },
         ],
         antiExpectations: [],
+        findings: [],
       },
       usage: emptyUsage(),
     });
@@ -123,6 +124,7 @@ describe('createWardenEvalJudge', () => {
           { met: true, matchedFindingIndex: null, reasoning: 'found without index' },
         ],
         antiExpectations: [],
+        findings: [],
       },
       usage: emptyUsage(),
     });
@@ -134,6 +136,49 @@ describe('createWardenEvalJudge', () => {
     expect(result.metadata?.rationale).toBe(
       'should_find[0] severity could not be checked: no matched finding'
     );
+  });
+
+  it('counts findings that match no expected bug', async () => {
+    const meta = makeMeta({ should_find: [{ finding: 'required issue', required: true }] });
+    const findings = [makeFinding(), { ...makeFinding(), title: 'Unrelated style nit' }];
+    mockedRunJudge.mockResolvedValue({
+      response: {
+        expectations: [{ met: true, matchedFindingIndex: 0, reasoning: 'found' }],
+        antiExpectations: [],
+        findings: [
+          { matchedExpectationIndex: 0, reasoning: 'the bug' },
+          { matchedExpectationIndex: null, reasoning: 'not the bug' },
+        ],
+      },
+      usage: emptyUsage(),
+    });
+
+    const judge = createWardenEvalJudge({ apiKey: 'test-key', model: 'anthropic/claude-sonnet-4-6' });
+    const result = await judge.assess(makeJudgeContext(meta, findings));
+
+    expect(result.score).toBe(1);
+    expect(result.metadata).toMatchObject({
+      unmatchedFindings: 1,
+      unmatchedFindingTitles: ['Unrelated style nit'],
+      precision: 0.5,
+    });
+  });
+
+  it('leaves the unmatched count unknown without a verdict per finding', async () => {
+    const meta = makeMeta({ should_find: [{ finding: 'required issue', required: true }] });
+    mockedRunJudge.mockResolvedValue({
+      response: {
+        expectations: [{ met: true, matchedFindingIndex: 0, reasoning: 'found' }],
+        antiExpectations: [],
+        findings: [],
+      },
+      usage: emptyUsage(),
+    });
+
+    const judge = createWardenEvalJudge({ apiKey: 'test-key', model: 'anthropic/claude-sonnet-4-6' });
+    const result = await judge.assess(makeJudgeContext(meta, [makeFinding()]));
+
+    expect(result.metadata).toMatchObject({ unmatchedFindings: null, unmatchedFindingTitles: null, precision: null });
   });
 
   it('fails when the judge fails even if all should_find assertions are optional', async () => {
@@ -149,6 +194,7 @@ describe('createWardenEvalJudge', () => {
         antiExpectations: [
           { violated: false, violatingFindingIndex: null, reasoning: 'judge failed' },
         ],
+        findings: [],
       },
       usage: emptyUsage(),
       error: 'No JSON found in judge response',

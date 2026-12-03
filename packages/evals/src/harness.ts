@@ -228,6 +228,18 @@ export function createWardenEvalHarness(options: RunEvalOptions): Harness<EvalMe
 }
 
 /** Create the LLM judge that scores Warden findings against eval assertions. */
+/**
+ * Findings that match no should_find assertion: likely false positives, or
+ * real bugs the scenario does not know about. Null when the judge gave no
+ * verdict for each finding.
+ */
+function unmatchedFindings(response: JudgeResponse, findings: Finding[]): Finding[] | null {
+  if (response.findings.length !== findings.length) {
+    return null;
+  }
+  return findings.filter((_, i) => response.findings[i]?.matchedExpectationIndex === null);
+}
+
 export function createWardenEvalJudge(options: JudgeOptions) {
   return createJudge<JudgeContext<EvalMeta, JsonValue>>('WardenEvalJudge', async ({ input, run }) => {
     const output = WardenEvalOutputSchema.safeParse(run.output);
@@ -256,11 +268,18 @@ export function createWardenEvalJudge(options: JudgeOptions) {
 
     const passed = evalPassed(meta, judgeResult.response, findings);
     const reasons = failedJudgeReasons(meta, judgeResult.response, findings);
+    const unmatched = unmatchedFindings(judgeResult.response, findings);
 
     return {
       score: passed ? 1 : 0,
       metadata: {
         rationale: reasons.length > 0 ? reasons.join('; ') : 'All eval assertions passed.',
+        unmatchedFindings: unmatched?.length ?? null,
+        // Share of findings that match an expected bug. Null with no findings to rate.
+        precision: unmatched && findings.length > 0
+          ? (findings.length - unmatched.length) / findings.length
+          : null,
+        unmatchedFindingTitles: unmatched?.map((finding) => finding.title) ?? null,
         output: judgeResult.response,
         usage: usageMetadata(judgeResult.usage),
       },

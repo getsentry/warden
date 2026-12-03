@@ -57,6 +57,9 @@ normalized severity.
 For each "should not find" assertion, determine if ANY of the agent's findings violate it.
 A violation means the agent reported something it should not have.
 
+For each agent finding, name the "should find" assertion it describes. Several findings can
+describe the same assertion. Use null when a finding describes none of them.
+
 ## Response Format
 
 Respond with ONLY a JSON object. No explanation, no markdown fences.
@@ -75,12 +78,20 @@ Respond with ONLY a JSON object. No explanation, no markdown fences.
       "violatingFindingIndex": null,
       "reasoning": "No findings report style issues"
     }
+  ],
+  "findings": [
+    {
+      "matchedExpectationIndex": 0,
+      "reasoning": "Describes the null access bug on user.name"
+    }
   ]
 }
 
 Requirements:
 - "expectations" array must have exactly ${meta.should_find.length} entries (one per should_find, in order)
 - "antiExpectations" array must have exactly ${meta.should_not_find.length} entries (one per should_not_find, in order)
+- "findings" array must have exactly ${findings.length} entries (one per agent finding, in order)
+- "matchedExpectationIndex" is the index of the should_find assertion the finding describes, or null
 - "matchedFindingIndex" is the index of the matched finding, or null if no match
 - "violatingFindingIndex" is the index of the violating finding, or null if no violation
 - Keep reasoning to one sentence`;
@@ -141,6 +152,12 @@ export async function runJudge(
     };
   }
 
+  // Finding verdicts only count unmatched findings, so a bad list drops them
+  // instead of failing the scores that depend on the other verdicts.
+  if (judgeResp.findings.length !== findings.length) {
+    return { response: { ...judgeResp, findings: [] }, usage };
+  }
+
   return { response: judgeResp, usage };
 }
 
@@ -160,5 +177,6 @@ function buildFallbackResponse(meta: EvalMeta, reason: string): JudgeResponse {
       violatingFindingIndex: null,
       reasoning: 'Judge failed, assuming no violation',
     })),
+    findings: [],
   };
 }

@@ -46,6 +46,7 @@ describe('runJudge', () => {
     const response = {
       expectations: [{ met: true, matchedFindingIndex: 0, reasoning: 'found' }],
       antiExpectations: [{ violated: false, violatingFindingIndex: null, reasoning: 'clean' }],
+      findings: [],
     };
     runAuxiliary.mockResolvedValue({ success: true, data: response, usage });
 
@@ -84,10 +85,24 @@ describe('runJudge', () => {
     ]);
   });
 
+  it('drops finding verdicts that do not line up with the findings', async () => {
+    const response = {
+      expectations: [{ met: true, matchedFindingIndex: 0, reasoning: 'found' }],
+      antiExpectations: [{ violated: false, violatingFindingIndex: null, reasoning: 'clean' }],
+      findings: [{ matchedExpectationIndex: null, reasoning: 'extra' }],
+    };
+    runAuxiliary.mockResolvedValue({ success: true, data: response, usage });
+
+    const result = await runJudge(meta, [], { model: 'openrouter/anthropic/claude-sonnet-4.6' });
+
+    expect(result.error).toBeUndefined();
+    expect(result.response).toEqual({ ...response, findings: [] });
+  });
+
   it('rejects responses with the wrong number of verdicts', async () => {
     runAuxiliary.mockResolvedValue({
       success: true,
-      data: { expectations: [], antiExpectations: [] },
+      data: { expectations: [], antiExpectations: [], findings: [] },
       usage,
     });
 
