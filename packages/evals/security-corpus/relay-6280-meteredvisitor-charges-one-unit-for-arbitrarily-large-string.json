@@ -12,7 +12,11 @@
       "finding": "`MeteredVisitor` charges one unit for arbitrarily large strings and byte buffers: `visit_string`, `visit_byte_buf`, and sibling methods charge a single operation after the inner deserializer has already materialized the value, so a huge string or byte buffer bypasses the operation budget and can trigger an allocator abort / OOM."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6280#discussion_r3713472974"
+    "source": "https://github.com/getsentry/relay/pull/6280#discussion_r3713472974",
+    "tier_reason": "Op-budget undercount in an unwired crate; strings stay bounded by body size, so there's no amplification."
   }
 }

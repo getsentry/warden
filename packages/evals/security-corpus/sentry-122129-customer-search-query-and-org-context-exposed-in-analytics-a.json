@@ -12,7 +12,11 @@
       "finding": "Customer search query and org context exposed in analytics and URL routing: The `trackAnalytics` call passes the full `organization` object, and `generateExploreCompareRoute` embeds `draftQuery` (user-constructed search filters) into a URL."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/122129#discussion_r3813572310"
+    "source": "https://github.com/getsentry/sentry/pull/122129#discussion_r3813572310",
+    "tier_reason": "The org object and the user's own search query go to analytics and URL history."
   }
 }

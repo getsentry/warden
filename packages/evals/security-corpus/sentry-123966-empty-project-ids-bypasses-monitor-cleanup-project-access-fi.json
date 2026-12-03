@@ -12,7 +12,11 @@
       "finding": "Empty project_ids bypasses monitor-cleanup project access filtering: Runs with empty stored `project_ids` match every caller's accessible-project list via `contained_by`, so org members without access to the scanned projects can list those runs and receive status, error metadata, and `seerRunId`."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/123966#discussion_r4008753396"
+    "source": "https://github.com/getsentry/sentry/pull/123966#discussion_r4008753396",
+    "tier_reason": "Org member sees status, error metadata and seerRunId of other-project runs; low-sensitivity leak."
   }
 }

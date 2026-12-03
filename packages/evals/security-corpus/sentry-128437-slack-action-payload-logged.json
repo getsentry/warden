@@ -12,7 +12,11 @@
       "finding": "SlackActionEndpoint.post in integrations/slack/webhooks/action.py, after slack_request.validate(), logs slack.action.request with extra request_data set to slack_request.data, the entire Slack interactive payload. Every button click or modal submission therefore writes the capability-bearing response_url, the Slack user's id, name and team, and the message blocks (issue titles and other customer content) into application logs, where anyone with log access can read them and reuse response_url to post into the customer's Slack channel while it is valid."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/128437"
+    "source": "https://github.com/getsentry/sentry/pull/128437",
+    "tier_reason": "No external attacker; Slack payloads with short-lived response_url and user details reach internal logs."
   }
 }

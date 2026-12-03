@@ -159,6 +159,7 @@ The Vitest entrypoints are intentionally split by eval layer:
 | `should_find[].severity` | No | Expected severity. When provided, the matched finding must use this exact normalized severity. |
 | `should_find[].required` | No | If true (default), eval fails when not found |
 | `should_not_find` | No | Things the pipeline should NOT report (precision) |
+| `metadata` | No | Labels for slicing results, e.g. `{ "tier": "must_have" }`. String, number, or boolean values. They never change how a case runs or is judged. |
 | `notes` | No | Maintainer-only provenance, ignored by eval execution |
 | `notes.repository` | No | Source repository for GitHub-captured fixtures, e.g. `getsentry/sentry` |
 | `notes.source_ref` | No | Exact source commit SHA to checkout for reproducing GitHub-captured fixture state |
@@ -294,13 +295,13 @@ To add a bug, write `security-corpus/<repo>-<pr>-<slug>.json` with `given`,
 `files`, `checkout` (the commit before the fix), and `should_find`. A good
 case is a real, fixed bug that can be explained from the repository alone.
 
-Every corpus bug also has a tier in `security-corpus-tiers.json`, with a short
-reason. `must_have` is a higher-severity concern: cross-user, cross-project, or
-cross-tenant access, credential disclosure, privilege escalation, code
-execution, or a cheap DoS of a shared service. `nice_to_have` is hardening,
-defense in depth, exposure to internal logs or telemetry, or a bug only a
-privileged actor or an unlikely precondition can reach. A unit test fails when
-a bug has no tier.
+Every corpus bug also sets `metadata.tier`, and records why in
+`notes.tier_reason` (`tierReason` in the benchmark corpus). `must_have` is a
+higher-severity concern: cross-user, cross-project, or cross-tenant access,
+credential disclosure, privilege escalation, code execution, or a cheap DoS of
+a shared service. `nice_to_have` is hardening, defense in depth, exposure to
+internal logs or telemetry, or a bug only a privileged actor or an unlikely
+precondition can reach. A unit test fails when a bug has no tier.
 
 ## Expected Misses
 

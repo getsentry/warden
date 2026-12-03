@@ -12,7 +12,11 @@
       "finding": "Vercel expand never enforces max_expanded_log_count: Unlike OTEL, Vercel process/expand only takes max_ops and never caps how many OurLogs are retained; a single drain payload can expand into far more than the configured 1000 logs before create_intermediates re-materializes them."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6652#discussion_r4486657864"
+    "source": "https://github.com/getsentry/relay/pull/6652#discussion_r4486657864",
+    "tier_reason": "Exceeds the 1000-log cap, but max_ops and the 12 MiB input still bound expansion linearly."
   }
 }

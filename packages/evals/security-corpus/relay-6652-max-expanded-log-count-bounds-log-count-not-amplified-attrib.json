@@ -12,7 +12,11 @@
       "finding": "max_expanded_log_count bounds log count, not amplified attribute bytes: Each expanded log deep-clones shared OTEL resource/scope attributes, so a large shared attribute set times max_logs can materialize multi-GB heap before any per-log byte-size check runs."
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6652#discussion_r4486657854"
+    "source": "https://github.com/getsentry/relay/pull/6652#discussion_r4486657854",
+    "tier_reason": "Shared OTEL attributes cloned into 1000 logs materialize multi-GB heap from one unauthenticated request."
   }
 }

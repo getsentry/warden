@@ -12,7 +12,11 @@
       "finding": "PUT replaces the workflow's project selection with the caller-supplied IDs after checking access only to those IDs, which deletes existing links to projects the caller cannot access and lets a member without global access convert an all_projects workflow to a narrower selection"
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/129734"
+    "source": "https://github.com/getsentry/sentry/pull/129734",
+    "tier_reason": "Member with project:read can drop Seer workflow links to projects they cannot access."
   }
 }

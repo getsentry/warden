@@ -12,7 +12,11 @@
       "finding": "SQL parsing and AST normalization have no effective nesting-depth bound: Attacker-controlled span SQL is passed to `sqlparser` and then traversed by `NormalizeVisitor` before the expression-depth visitor runs."
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6729#discussion_r4640991857"
+    "source": "https://github.com/getsentry/relay/pull/6729#discussion_r4640991857",
+    "tier_reason": "A DSN holder's deeply nested span SQL overflows the stack and aborts the shared Relay process."
   }
 }

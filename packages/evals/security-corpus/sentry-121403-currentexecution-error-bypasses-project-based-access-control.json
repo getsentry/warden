@@ -12,7 +12,11 @@
       "finding": "currentExecution.error bypasses project-based access control: `execution.error` is returned inside `currentExecution` without checking the execution's `data_projects`, so error details can leak even when the cell output is restricted."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/121403#discussion_r3727010678"
+    "source": "https://github.com/getsentry/sentry/pull/121403#discussion_r3727010678",
+    "tier_reason": "An org member without project access sees execution {code,message} error text only."
   }
 }

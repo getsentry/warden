@@ -12,7 +12,11 @@
       "finding": "collect_rules has a path-only cycle guard and no traversal bound: An attacker-controlled PII rule graph can define nested Multiple nodes that repeatedly reference the same non-leaf child."
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6344#discussion_r3914741457"
+    "source": "https://github.com/getsentry/relay/pull/6344#discussion_r3914741457",
+    "tier_reason": "Any user's own-org PII config compiles exponentially or exhausts the stack on Relay's shared processor pool."
   }
 }

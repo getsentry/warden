@@ -227,6 +227,7 @@ export function resolveEvalMetas(evalFile: EvalFile, yamlPath: string): EvalMeta
       runtime: scenario.runtime ?? evalFile.runtime,
       should_find: scenario.should_find,
       should_not_find: scenario.should_not_find,
+      metadata: scenario.metadata,
     };
   });
 }
@@ -276,6 +277,7 @@ export function resolveEvalScenarioMeta(
     runtime: scenario.runtime ?? options.runtime ?? DEFAULT_EVAL_RUNTIME,
     should_find: scenario.should_find,
     should_not_find: scenario.should_not_find,
+    metadata: scenario.metadata,
   };
 }
 

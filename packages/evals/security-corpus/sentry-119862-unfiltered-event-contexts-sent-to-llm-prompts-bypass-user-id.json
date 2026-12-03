@@ -12,7 +12,11 @@
       "finding": "Unfiltered event contexts sent to LLM prompts bypass user-identifier privacy boundary: `contexts_section` renders every key-value pair from `model.contexts` to the LLM-bound formatter without redacting device names, unique identifiers, or custom context values."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/119862#discussion_r3716259183"
+    "source": "https://github.com/getsentry/sentry/pull/119862#discussion_r3716259183",
+    "tier_reason": "Device and context identifiers go to internal LLM prompts; no attacker gains new access."
   }
 }

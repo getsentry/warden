@@ -3,29 +3,27 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-// Every security-corpus bug is tiered: must_have for higher-severity concerns,
-// nice_to_have for hardening, defense in depth, or privileged-only reach.
+// Every security-corpus bug carries `metadata.tier`, so reports can slice the
+// catch rate by severity. See "Security corpus" in the evals README.
 
 const EVALS_DIR = join(import.meta.dirname, '..');
 const CORPUS_PATH = join(EVALS_DIR, '..', 'docs', 'src', 'data', 'benchmarking', 'sentry-vulnerability-corpus.json');
+const CASES_DIR = join(EVALS_DIR, 'security-corpus');
 
-const TiersSchema = z.record(z.string(), z.object({
-  tier: z.enum(['must_have', 'nice_to_have']),
-  reason: z.string().min(1),
-}).strict());
-
-function corpusIds(): string[] {
-  const corpus = z.object({ findings: z.array(z.object({ id: z.string() })) })
-    .parse(JSON.parse(readFileSync(CORPUS_PATH, 'utf8')));
-  const caseFiles = readdirSync(join(EVALS_DIR, 'security-corpus'))
-    .filter((entry) => entry.endsWith('.json'))
-    .map((entry) => entry.slice(0, -'.json'.length));
-  return [...corpus.findings.map((finding) => finding.id), ...caseFiles];
-}
+const TieredSchema = z.object({ metadata: z.object({ tier: z.enum(['must_have', 'nice_to_have']) }) });
 
 describe('security corpus tiers', () => {
-  it('tiers exactly the bugs in the corpus', () => {
-    const tiers = TiersSchema.parse(JSON.parse(readFileSync(join(EVALS_DIR, 'security-corpus-tiers.json'), 'utf8')));
-    expect(Object.keys(tiers).sort()).toEqual(corpusIds().sort());
+  it('tiers every benchmark finding', () => {
+    const corpus = z.object({ findings: z.array(z.unknown()) }).parse(JSON.parse(readFileSync(CORPUS_PATH, 'utf8')));
+    for (const finding of corpus.findings) TieredSchema.parse(finding);
+    expect(corpus.findings.length).toBeGreaterThan(0);
+  });
+
+  it('tiers every case file', () => {
+    const files = readdirSync(CASES_DIR).filter((entry) => entry.endsWith('.json'));
+    for (const file of files) {
+      expect(TieredSchema.safeParse(JSON.parse(readFileSync(join(CASES_DIR, file), 'utf8'))).success, file).toBe(true);
+    }
+    expect(files.length).toBeGreaterThan(0);
   });
 });

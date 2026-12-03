@@ -12,7 +12,11 @@
       "finding": "Customer repository names written to durable log on multi-repo rejection: The new `log_multi_repo_rejection` call logs the list of repository names (owner/repo slugs) from `agent_state.repo_pr_states` to the application logger, exposing customer organization and repository identifiers in durable operational logs."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/121746#discussion_r3760508100"
+    "source": "https://github.com/getsentry/sentry/pull/121746#discussion_r3760508100",
+    "tier_reason": "Customer repo slugs end up in internal logs."
   }
 }

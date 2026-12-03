@@ -12,7 +12,11 @@
       "finding": "Unbounded JSON parsing in gen_ai attribute transformation: `transform_gen_ai` parses attacker-controlled attribute strings as JSON with no caller-side limit on array length, object depth, or total bytes, allocating vectors and serialized output proportional to parsed content before downstream trimming runs."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6201#discussion_r3711366136"
+    "source": "https://github.com/getsentry/relay/pull/6201#discussion_r3711366136",
+    "tier_reason": "A DSN holder only gets allocation proportional to input capped by event size; no real amplification."
   }
 }

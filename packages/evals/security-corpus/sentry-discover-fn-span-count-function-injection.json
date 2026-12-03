@@ -12,7 +12,11 @@
       "finding": "DiscoverDatasetConfig's fn_span_count declares its fn argument as an SnQLStringArg with no allowed_strings, so the caller's value passes through unchanged and becomes the name of the generated ClickHouse function, letting an events API caller call arbitrary ClickHouse functions in the query Sentry sends to Snuba"
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/commit/be425544501ac37ccc6730d78d39b830bf69021e"
+    "source": "https://github.com/getsentry/sentry/commit/be425544501ac37ccc6730d78d39b830bf69021e",
+    "tier_reason": "Any events API caller injects arbitrary ClickHouse function names into Snuba queries."
   }
 }

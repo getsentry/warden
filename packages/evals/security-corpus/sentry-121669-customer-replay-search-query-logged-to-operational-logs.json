@@ -12,7 +12,11 @@
       "finding": "Customer replay search query logged to operational logs: `logging_context` includes `job.query`, a user-submitted replay search string that can contain emails, IPs, or other identifiers."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/121669#discussion_r3753939490"
+    "source": "https://github.com/getsentry/sentry/pull/121669#discussion_r3753939490",
+    "tier_reason": "PII in a customer's replay search query ends up in internal logs."
   }
 }

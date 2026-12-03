@@ -12,7 +12,11 @@
       "finding": "Customer project slug sent to product analytics: `project_slug` is passed to `trackAnalytics` without hashing or redaction, exposing a customer-specific project identifier to durable analytics telemetry."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/119187#discussion_r3705635101"
+    "source": "https://github.com/getsentry/sentry/pull/119187#discussion_r3705635101",
+    "tier_reason": "A low-sensitivity project slug goes to internal analytics; no attacker gains access."
   }
 }

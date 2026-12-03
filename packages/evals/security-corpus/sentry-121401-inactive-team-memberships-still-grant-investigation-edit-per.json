@@ -12,7 +12,11 @@
       "finding": "Inactive team memberships still grant investigation edit permissions: `has_edit_permissions` checks team membership via `organizationmemberteam` but does not filter for `is_active=True`, so users removed from a team retain edit access."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/121401#discussion_r3726978782"
+    "source": "https://github.com/getsentry/sentry/pull/121401#discussion_r3726978782",
+    "tier_reason": "An inactive team row keeps edit access, but the member can rejoin the team freely; minimal escalation."
   }
 }

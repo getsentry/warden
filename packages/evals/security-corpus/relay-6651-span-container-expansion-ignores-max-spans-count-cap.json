@@ -12,7 +12,11 @@
       "finding": "Span container expansion ignores max_spans count cap: `expand` takes `max_spans` but only forwards it to the integration path; container expansion is limited by `max_ops` alone, so one 12MiB container of tiny spans can still materialize far more than `max_expanded_span_count` (default 1000) and run full normalize/scrub/filter before quotas."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6651#discussion_r4485625294"
+    "source": "https://github.com/getsentry/relay/pull/6651#discussion_r4485625294",
+    "tier_reason": "Count-cap bypass, but max_ops and the 12 MiB input still bound it; growth is roughly linear."
   }
 }

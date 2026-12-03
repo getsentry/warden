@@ -12,7 +12,11 @@
       "finding": "Organization creation ignores signup visibility restrictions: An authenticated user permitted to create organizations can submit a locality with signup_visible=false directly to the organization API and provision an organization there, bypassing the signup locality allowlist; enforce signup_visible for non-staff callers."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/123250#discussion_r3898944202"
+    "source": "https://github.com/getsentry/sentry/pull/123250#discussion_r3898944202",
+    "tier_reason": "Authenticated user can place their own new org in a hidden locality; self-only policy bypass."
   }
 }

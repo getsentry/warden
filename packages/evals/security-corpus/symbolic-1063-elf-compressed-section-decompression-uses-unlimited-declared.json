@@ -12,7 +12,11 @@
       "finding": "ELF compressed-section decompression uses unlimited declared output size by default: An attacker-controlled compressed ELF section declares its uncompressed size in the compression header."
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/symbolic/pull/1063#discussion_r3894133804"
+    "source": "https://github.com/getsentry/symbolic/pull/1063#discussion_r3894133804",
+    "tier_reason": "Anyone getting an ELF debug file processed can trigger a decompression bomb in shared symbol processing."
   }
 }

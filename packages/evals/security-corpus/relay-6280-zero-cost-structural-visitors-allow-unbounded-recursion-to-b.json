@@ -12,7 +12,11 @@
       "finding": "Zero-cost structural visitors allow unbounded recursion to bypass the operation budget: `deserialize_option` and `deserialize_newtype_struct` in the forward macro delegate to `visit_some` and `visit_newtype_struct`, which charge zero operations."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6280#discussion_r3713472968"
+    "source": "https://github.com/getsentry/relay/pull/6280#discussion_r3713472968",
+    "tier_reason": "Free Option wrappers in an unwired crate; the target type bounds nesting, so there's no realistic stack overflow."
   }
 }

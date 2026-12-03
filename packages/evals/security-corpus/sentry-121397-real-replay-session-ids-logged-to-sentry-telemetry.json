@@ -12,7 +12,11 @@
       "finding": "Real replay session IDs logged to Sentry telemetry: Raw replay IDs fetched from the database are attached to Sentry scope and emitted through the SDK logger, exposing session-like identifiers to durable vendor telemetry."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/121397#discussion_r3730242680"
+    "source": "https://github.com/getsentry/sentry/pull/121397#discussion_r3730242680",
+    "tier_reason": "Low-sensitivity replay IDs go to Sentry's own telemetry."
   }
 }

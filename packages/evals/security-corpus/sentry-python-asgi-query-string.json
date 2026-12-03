@@ -12,7 +12,11 @@
       "finding": "_asgi_common._get_request_attributes records http.query and a url.full that carries the query string on every ASGI request span without checking should_send_default_pii, so apps that never opted into PII still ship query strings, which routinely hold emails, tokens, and user IDs, to Sentry"
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry-python/commit/f17dad95f33f59aa65bf023a4435e059c4145d37"
+    "source": "https://github.com/getsentry/sentry-python/commit/f17dad95f33f59aa65bf023a4435e059c4145d37",
+    "tier_reason": "No attacker; SDK sends query strings to the app's own Sentry project without the PII opt-in."
   }
 }

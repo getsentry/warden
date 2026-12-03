@@ -12,7 +12,11 @@
       "finding": "User PII rendered into LLM-bound formatted output by default: `user_section` outputs raw user email, IP address, username, and ID into the formatted text, and it is included in the default `EVENT_SECTIONS` list."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/119250#discussion_r3714794309"
+    "source": "https://github.com/getsentry/sentry/pull/119250#discussion_r3714794309",
+    "tier_reason": "End-user PII goes to Sentry's own LLM pipeline; no attacker can reach it."
   }
 }

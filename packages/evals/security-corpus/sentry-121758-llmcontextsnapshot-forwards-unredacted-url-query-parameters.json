@@ -12,7 +12,11 @@
       "finding": "LLMContextSnapshot forwards unredacted URL query parameters to Seer LLM API: `readLocation()` in `llmContext.tsx` copies every key and value from `window.location.search` into `LLMContextLocation.query` with no filtering or redaction."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/121758#discussion_r3760706944"
+    "source": "https://github.com/getsentry/sentry/pull/121758#discussion_r3760706944",
+    "tier_reason": "The user's own URL query params go to the internal Seer LLM service."
   }
 }

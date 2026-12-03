@@ -12,7 +12,11 @@
       "finding": "Client IP logged on device verification rate limit: Remove or hash `client_ip` in the rate-limit warning; keep IP only in the rate-limit key, not durable logs."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/127820#discussion_r4297962796"
+    "source": "https://github.com/getsentry/sentry/pull/127820#discussion_r4297962796",
+    "tier_reason": "No attacker; client IPs written to internal logs on rate-limit hits."
   }
 }
