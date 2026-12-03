@@ -1,0 +1,710 @@
+{
+  "dotagents-git-argument-injection": {
+    "tier": "must_have",
+    "reason": "A malicious agents.toml injects git options like --upload-pack, running commands on whoever installs skills."
+  },
+  "dotagents-skill-name-path-traversal": {
+    "tier": "must_have",
+    "reason": "A repo's agents.toml gets arbitrary directory delete and overwrite as the user who installs its skills."
+  },
+  "relay-6201-unbounded-json-parsing-in-gen-ai-attribute-transformation": {
+    "tier": "nice_to_have",
+    "reason": "A DSN holder only gets allocation proportional to input capped by event size; no real amplification."
+  },
+  "relay-6230-security-report-json-parsed-without-depth-limit-via-unbounde": {
+    "tier": "must_have",
+    "reason": "An unauthenticated deeply nested CSP report overflows the stack, aborting shared Relay with one request."
+  },
+  "relay-6280-meteredvisitor-charges-one-unit-for-arbitrarily-large-string": {
+    "tier": "nice_to_have",
+    "reason": "Op-budget undercount in an unwired crate; strings stay bounded by body size, so there's no amplification."
+  },
+  "relay-6280-zero-cost-structural-visitors-allow-unbounded-recursion-to-b": {
+    "tier": "nice_to_have",
+    "reason": "Free Option wrappers in an unwired crate; the target type bounds nesting, so there's no realistic stack overflow."
+  },
+  "relay-6302-meteredvisitor-charges-fixed-cost-for-arbitrarily-large-stri": {
+    "tier": "nice_to_have",
+    "reason": "Fixed-cost string accounting; prost and JSON buffers are bounded by input, and Relay doesn't use bincode."
+  },
+  "relay-6344-collect-rules-has-a-path-only-cycle-guard-and-no-traversal-b": {
+    "tier": "must_have",
+    "reason": "Any user's own-org PII config compiles exponentially or exhausts the stack on Relay's shared processor pool."
+  },
+  "relay-6387-max-dimensions-cardinality-allows-unlimited-redis-hash-growt": {
+    "tier": "nice_to_have",
+    "reason": "Needs a None-cardinality quota config plus a sustained flood of unique slugs, not one cheap request."
+  },
+  "relay-6473-relative-addr-mode-debug-image-match-is-o-frames-images": {
+    "tier": "must_have",
+    "reason": "A DSN holder burns tens of seconds of shared worker CPU with a single 10 MiB profile."
+  },
+  "relay-6597-otel-span-integration-expansion-bypasses-the-configured-oper": {
+    "tier": "must_have",
+    "reason": "One unauthenticated 12 MiB OTLP request decodes without bounds, amplifying memory and CPU on shared Relay."
+  },
+  "relay-6597-rejected-transactions-can-force-a-large-decompressed-json-sc": {
+    "tier": "nice_to_have",
+    "reason": "One extra scan of a body already capped at 200 MiB; costs about the same as decompression."
+  },
+  "relay-6651-otel-span-expand-clones-shared-resource-attrs-under-count-on": {
+    "tier": "must_have",
+    "reason": "A 10 MB shared resource cloned into 1000 spans materializes multi-GB heap and can OOM shared Relay."
+  },
+  "relay-6651-span-container-expansion-ignores-max-spans-count-cap": {
+    "tier": "nice_to_have",
+    "reason": "Count-cap bypass, but max_ops and the 12 MiB input still bound it; growth is roughly linear."
+  },
+  "relay-6652-max-expanded-log-count-bounds-log-count-not-amplified-attrib": {
+    "tier": "must_have",
+    "reason": "Shared OTEL attributes cloned into 1000 logs materialize multi-GB heap from one unauthenticated request."
+  },
+  "relay-6652-nel-deserialization-retains-a-large-report-vec-outside-the-e": {
+    "tier": "must_have",
+    "reason": "A compact NEL payload holds millions of empty report structs outside the byte cap, pressuring shared Relay memory."
+  },
+  "relay-6652-vercel-expand-never-enforces-max-expanded-log-count": {
+    "tier": "nice_to_have",
+    "reason": "Exceeds the 1000-log cap, but max_ops and the 12 MiB input still bound expansion linearly."
+  },
+  "relay-6713-otlp-expanded-size-cap-ignores-per-log-heap-overhead": {
+    "tier": "must_have",
+    "reason": "A sub-12 MiB OTLP payload expands to millions of OurLogs whose overhead goes uncounted, risking OOM."
+  },
+  "relay-6729-sql-parsing-and-ast-normalization-have-no-effective-nesting": {
+    "tier": "must_have",
+    "reason": "A DSN holder's deeply nested span SQL overflows the stack and aborts the shared Relay process."
+  },
+  "relay-6758-browser-report-release-is-cloned-into-every-log-before-size": {
+    "tier": "must_have",
+    "reason": "A long sentry_release value times many tiny reports multiplies memory on shared Relay from one request."
+  },
+  "sentry-118679-app-issue-link-uri-host-redirect": {
+    "tier": "nice_to_have",
+    "reason": "Member who can already link issues only redirects a signed payload to a host they choose; outbound URL safety still blocks internal SSRF."
+  },
+  "sentry-118877-slack-autofix-skips-org-membership": {
+    "tier": "nice_to_have",
+    "reason": "Actor must already be in the alert channel; impact is Seer quota and org-configured Autofix runs, not data access."
+  },
+  "sentry-119187-customer-project-slug-sent-to-product-analytics": {
+    "tier": "nice_to_have",
+    "reason": "A low-sensitivity project slug goes to internal analytics; no attacker gains access."
+  },
+  "sentry-119250-user-pii-rendered-into-llm-bound-formatted-output-by-default": {
+    "tier": "nice_to_have",
+    "reason": "End-user PII goes to Sentry's own LLM pipeline; no attacker can reach it."
+  },
+  "sentry-119862-feedback-pii-leaks-to-llm-prompts-through-occurrence-evidenc": {
+    "tier": "nice_to_have",
+    "reason": "Feedback contact details go to internal LLM prompts; no attacker gains new access."
+  },
+  "sentry-119862-unfiltered-event-contexts-sent-to-llm-prompts-bypass-user-id": {
+    "tier": "nice_to_have",
+    "reason": "Device and context identifiers go to internal LLM prompts; no attacker gains new access."
+  },
+  "sentry-121115-raw-trace-query-with-potential-pii-logged-in-validation-erro": {
+    "tier": "nice_to_have",
+    "reason": "PII in a user's query ends up in internal operational logs."
+  },
+  "sentry-121310-raw-github-sender-login-surfaced-in-durable-analytics-payloa": {
+    "tier": "nice_to_have",
+    "reason": "GitHub usernames go to internal BigQuery analytics."
+  },
+  "sentry-121397-real-replay-session-ids-logged-to-sentry-telemetry": {
+    "tier": "nice_to_have",
+    "reason": "Low-sensitivity replay IDs go to Sentry's own telemetry."
+  },
+  "sentry-121401-inactive-team-memberships-still-grant-investigation-edit-per": {
+    "tier": "nice_to_have",
+    "reason": "An inactive team row keeps edit access, but the member can rejoin the team freely; minimal escalation."
+  },
+  "sentry-121403-currentexecution-error-bypasses-project-based-access-control": {
+    "tier": "nice_to_have",
+    "reason": "An org member without project access sees execution {code,message} error text only."
+  },
+  "sentry-121404-breached-metric-snapshot-cached-in-investigation-filters-wit": {
+    "tier": "must_have",
+    "reason": "An org member without project access reads that project's issue title, monitor query and slug."
+  },
+  "sentry-121409-mark-cell-execution-dispatch-failed-stores-raw-external-erro": {
+    "tier": "nice_to_have",
+    "reason": "Raw dispatch exception text shown to investigation viewers; error-text leak."
+  },
+  "sentry-121410-execution-get-endpoint-returns-raw-exception-strings-from-sy": {
+    "tier": "nice_to_have",
+    "reason": "Raw DB or system exception strings returned to an authenticated caller; error-text leak."
+  },
+  "sentry-121669-customer-replay-search-query-logged-to-operational-logs": {
+    "tier": "nice_to_have",
+    "reason": "PII in a customer's replay search query ends up in internal logs."
+  },
+  "sentry-121696-execution-patch-and-delete-endpoints-lack-archived-investiga": {
+    "tier": "nice_to_have",
+    "reason": "A user with edit rights mutates executions on archived investigations; stays within their own scope."
+  },
+  "sentry-121746-customer-repository-names-written-to-durable-log-on-multi-re": {
+    "tier": "nice_to_have",
+    "reason": "Customer repo slugs end up in internal logs."
+  },
+  "sentry-121757-page-location-forwards-raw-url-and-query-params-with-potenti": {
+    "tier": "nice_to_have",
+    "reason": "The user's own URL query params go to the internal Seer service."
+  },
+  "sentry-121758-llmcontextsnapshot-forwards-unredacted-url-query-parameters": {
+    "tier": "nice_to_have",
+    "reason": "The user's own URL query params go to the internal Seer LLM service."
+  },
+  "sentry-121808-user-email-exposed-in-verification-url-path-via-signed-but-u": {
+    "tier": "nice_to_have",
+    "reason": "The user's own verification link decodes to their own email; low-sensitivity, mostly self-only."
+  },
+  "sentry-121845-forged-bot-reviews-on-legacy-github-enterprise-can-bypass-wr": {
+    "tier": "must_have",
+    "reason": "An unauthenticated forged Bot review on an allowlisted legacy GHE host skips the write gate and drives Autofix PR pushes."
+  },
+  "sentry-121914-event-notes-from-onboarding-agent-may-contain-pii-in-api-res": {
+    "tier": "nice_to_have",
+    "reason": "Agent notes about the org's own onboarding go only to org:read members of that org."
+  },
+  "sentry-122073-auto-run-scheduler-bypasses-project-access-control-by-derivi": {
+    "tier": "nice_to_have",
+    "reason": "Auto-runs cover projects an authorized member added; adding projects is access-checked and reads are likely gated on data_projects."
+  },
+  "sentry-122129-command-palette-analytics-exposes-raw-trace-attribute-values": {
+    "tier": "nice_to_have",
+    "reason": "Trace attribute values the user selected, possibly PII, go to internal analytics."
+  },
+  "sentry-122129-customer-search-query-and-org-context-exposed-in-analytics-a": {
+    "tier": "nice_to_have",
+    "reason": "The org object and the user's own search query go to analytics and URL history."
+  },
+  "sentry-122137-raw-ai-prompt-text-may-leak-into-sentry-exception-locals": {
+    "tier": "nice_to_have",
+    "reason": "No attacker; customer LLM prompt text can land in internal Sentry exception locals."
+  },
+  "sentry-123250-organization-creation-ignores-signup-visibility-restrictions": {
+    "tier": "nice_to_have",
+    "reason": "Authenticated user can place their own new org in a hidden locality; self-only policy bypass."
+  },
+  "sentry-123385-team-admin-can-detach-a-project-scoped-workflow-via-empty-de": {
+    "tier": "nice_to_have",
+    "reason": "Team admin already editing the workflow only leaves it inert and detached; no other-team impact."
+  },
+  "sentry-123966-empty-project-ids-bypasses-monitor-cleanup-project-access-fi": {
+    "tier": "nice_to_have",
+    "reason": "Org member sees status, error metadata and seerRunId of other-project runs; low-sensitivity leak."
+  },
+  "sentry-124147-cross-group-rca-continuation-via-unvalidated-existing-run-id": {
+    "tier": "must_have",
+    "reason": "Member authorized on one issue can continue or modify another group's RCA run across projects."
+  },
+  "sentry-124861-detector-attach-workflow-permission": {
+    "tier": "must_have",
+    "reason": "Team-scoped admin escalates to editing and deleting org-level alerts and attaches to other teams' workflows."
+  },
+  "sentry-125560-discord-shadow-mismatch-logs-retain-unredacted-changed-event": {
+    "tier": "nice_to_have",
+    "reason": "No attacker; event tag values such as emails written to internal logs."
+  },
+  "sentry-126224-explore-query-and-org-slug-sent-to-sentry-metrics-attributes": {
+    "tier": "nice_to_have",
+    "reason": "No attacker; Explore queries and org slug sent to internal metrics telemetry."
+  },
+  "sentry-126363-customer-linked-llm-usage-and-savings-are-sent-to-logs-and-m": {
+    "tier": "nice_to_have",
+    "reason": "No attacker; per-org LLM usage and savings stats written to internal logs and metrics."
+  },
+  "sentry-126753-night-shift-history-cross-project": {
+    "tier": "must_have",
+    "reason": "Any org member without global access reads issue titles and triage details from projects they cannot access."
+  },
+  "sentry-127511-user-email-sent-to-analytics-via-avatarbutton-aria-label": {
+    "tier": "nice_to_have",
+    "reason": "No attacker; user's own email sent to internal analytics."
+  },
+  "sentry-127820-client-ip-logged-on-device-verification-rate-limit": {
+    "tier": "nice_to_have",
+    "reason": "No attacker; client IPs written to internal logs on rate-limit hits."
+  },
+  "sentry-128437-slack-action-payload-logged": {
+    "tier": "nice_to_have",
+    "reason": "No external attacker; Slack payloads with short-lived response_url and user details reach internal logs."
+  },
+  "sentry-130841-project-list-symbol-source-secrets": {
+    "tier": "must_have",
+    "reason": "Any ordinary org member reads third-party storage credentials for projects they cannot manage."
+  },
+  "sentry-activity-email-ignores-enhanced-privacy": {
+    "tier": "nice_to_have",
+    "reason": "No attacker; event titles reach the org's own members' inboxes despite enhanced_privacy."
+  },
+  "sentry-ai-suggested-fix-ignores-org-opt-out": {
+    "tier": "nice_to_have",
+    "reason": "Org member can send own org's event data to OpenAI despite opt-out; vendor, not attacker."
+  },
+  "sentry-discover-fn-span-count-function-injection": {
+    "tier": "must_have",
+    "reason": "Any events API caller injects arbitrary ClickHouse function names into Snuba queries."
+  },
+  "sentry-eap-item-encode-unbounded-recursion": {
+    "tier": "nice_to_have",
+    "reason": "Deeply nested event only fails serialization of the sender's own event."
+  },
+  "sentry-eap-search-boolean-nesting-recursion": {
+    "tier": "nice_to_have",
+    "reason": "Deeply nested search query only fails the attacker's own request."
+  },
+  "sentry-group-events-full-page-size": {
+    "tier": "must_have",
+    "reason": "Any member's single full=true request builds hundreds of MB of JSON, pinning a shared web worker."
+  },
+  "sentry-grouping-url-regex-backtracking": {
+    "tier": "nice_to_have",
+    "reason": "Input capped at 8192 chars, about 0.1s per message; DoS needs sustained event volume."
+  },
+  "sentry-internal-feature-flags-config-injection": {
+    "tier": "nice_to_have",
+    "reason": "Code injection requires a superuser on self-hosted; privileged actor."
+  },
+  "sentry-logs-regex-filter-compile-cost": {
+    "tier": "must_have",
+    "reason": "Any logs searcher packs many costly RE2 filters into one request, exhausting shared worker CPU and memory."
+  },
+  "sentry-missing-members-domain-sqli": {
+    "tier": "nice_to_have",
+    "reason": "SQLi needs an owner email domain carrying SQL via import or relocation; unlikely precondition."
+  },
+  "sentry-python-asgi-query-string": {
+    "tier": "nice_to_have",
+    "reason": "No attacker; SDK sends query strings to the app's own Sentry project without the PII opt-in."
+  },
+  "sentry-python-langchain-tool-call-output": {
+    "tier": "nice_to_have",
+    "reason": "No attacker; SDK sends tool-call arguments to the app's own Sentry project despite prompts off."
+  },
+  "sentry-python-logs-metrics-user-attributes": {
+    "tier": "nice_to_have",
+    "reason": "No attacker; SDK attaches user identity to logs and metrics without the PII opt-in."
+  },
+  "sentry-release-set-commits-unbounded": {
+    "tier": "must_have",
+    "reason": "Release-write token's single huge commits request ties up a worker, the DB and the lock for minutes."
+  },
+  "sentry-scim-restriction-revert": {
+    "tier": "nice_to_have",
+    "reason": "Only managers or owners, already controlling membership, can edit IdP-provisioned members."
+  },
+  "sentry-scim-token-plaintext-settings-page": {
+    "tier": "nice_to_have",
+    "reason": "Only manager-level viewers, already controlling membership, can read the SCIM token."
+  },
+  "sentry-seer-workflow-put-drops-inaccessible-projects": {
+    "tier": "must_have",
+    "reason": "Member with project:read can drop Seer workflow links to projects they cannot access."
+  },
+  "sentry-service-account-all-projects-team-write": {
+    "tier": "must_have",
+    "reason": "Read-only org:read service account can add any member to any team, escalating project access."
+  },
+  "sentry-service-account-org-projects-listing": {
+    "tier": "nice_to_have",
+    "reason": "Service account without global access lists all project names and IDs; low sensitivity."
+  },
+  "sentry-system-options-logs-secret-values": {
+    "tier": "nice_to_have",
+    "reason": "No external attacker; secret option values written to internal logs by admin actions."
+  },
+  "sentry-team-role-downgrade-fail-open": {
+    "tier": "nice_to_have",
+    "reason": "Contributor's write stores role None; org-derived minimum team role (admin) still applies, little real demotion."
+  },
+  "sentry-uptime-robots-txt-ssrf": {
+    "tier": "must_have",
+    "reason": "Event sender controls URLs that Sentry fetches via raw urllib, enabling SSRF to internal or metadata addresses."
+  },
+  "sentry-user-serializer-secondary-emails": {
+    "tier": "must_have",
+    "reason": "Any org member reads other members' private secondary emails; cross-user PII disclosure."
+  },
+  "sentry-vuln-001": {
+    "tier": "must_have",
+    "reason": "Any authenticated user deletes arbitrary org members via POST /accept-invite without a valid token."
+  },
+  "sentry-vuln-002": {
+    "tier": "nice_to_have",
+    "reason": "DSN holder learns only that project's slug, name and key label; low-sensitivity oracle."
+  },
+  "sentry-vuln-003": {
+    "tier": "nice_to_have",
+    "reason": "Any authenticated user lists early-adopter feature flag names; static low-sensitivity metadata."
+  },
+  "sentry-vuln-004": {
+    "tier": "nice_to_have",
+    "reason": "Tokens of inactive users or apps still read the same profile they granted; revocation hygiene."
+  },
+  "sentry-vuln-005": {
+    "tier": "nice_to_have",
+    "reason": "Plaintext token lookup is hardening; a valid token is still required."
+  },
+  "sentry-vuln-006": {
+    "tier": "nice_to_have",
+    "reason": "Org member gets URLs with slugs and IDs for inaccessible projects; IDs only."
+  },
+  "sentry-vuln-007": {
+    "tier": "must_have",
+    "reason": "Empty project list returns ReleaseThreshold rows with serialized projects from every org; cross-tenant leak."
+  },
+  "sentry-vuln-008": {
+    "tier": "nice_to_have",
+    "reason": "Superuser-only endpoint; substring allowlist only helps an already privileged actor."
+  },
+  "sentry-vuln-009": {
+    "tier": "nice_to_have",
+    "reason": "Injected search filters stay within the caller's own project scope."
+  },
+  "sentry-vuln-010": {
+    "tier": "nice_to_have",
+    "reason": "Option values including credentials written to internal logs on a superuser PUT."
+  },
+  "sentry-vuln-011": {
+    "tier": "nice_to_have",
+    "reason": "Replay needs an Atlassian-signed install JWT for Sentry's audience; residual replay risk."
+  },
+  "sentry-vuln-012": {
+    "tier": "must_have",
+    "reason": "Teams user changes the state of another org's issue via an unscoped groupId."
+  },
+  "sentry-vuln-013": {
+    "tier": "must_have",
+    "reason": "Any org:read member reads the stored Perforce password."
+  },
+  "sentry-vuln-014": {
+    "tier": "must_have",
+    "reason": "From any Slack workspace, arbitrary group_id returns team member names and emails of any org."
+  },
+  "sentry-vuln-015": {
+    "tier": "must_have",
+    "reason": "Any authenticated user makes Sentry's GCP account re-run arbitrary Storage Transfer jobs."
+  },
+  "sentry-vuln-016": {
+    "tier": "must_have",
+    "reason": "Read-only project members permanently delete replays."
+  },
+  "sentry-vuln-017": {
+    "tier": "must_have",
+    "reason": "Org members without project access read and delete its preprod snapshots."
+  },
+  "sentry-vuln-018": {
+    "tier": "nice_to_have",
+    "reason": "Member overwrites a shared view's query and sort; low-impact in-org tampering."
+  },
+  "sentry-vuln-019": {
+    "tier": "nice_to_have",
+    "reason": "Org owner only, and only on a coincidental ID collision; theoretical SSO bypass."
+  },
+  "sentry-vuln-020": {
+    "tier": "nice_to_have",
+    "reason": "Merge codes lack expiry and single use, but the secret code is still required."
+  },
+  "sentry-vuln-021": {
+    "tier": "must_have",
+    "reason": "Any org:read member rotates a repo's Codecov upload token, breaking CI uploads."
+  },
+  "sentry-vuln-022": {
+    "tier": "nice_to_have",
+    "reason": "Member only bumps visit counters on another saved query."
+  },
+  "sentry-vuln-023": {
+    "tier": "nice_to_have",
+    "reason": "Member sets the first flag-provider secret to forge webhooks into their own org's audit log."
+  },
+  "sentry-vuln-024": {
+    "tier": "nice_to_have",
+    "reason": "Triggering another org's Sentry App install needs its random installation UUID."
+  },
+  "sentry-vuln-025": {
+    "tier": "must_have",
+    "reason": "Team writer changes or deletes another team's external-team mappings, hijacking notification routing."
+  },
+  "sentry-vuln-026": {
+    "tier": "nice_to_have",
+    "reason": "Unlink needs a signed link for the victim's external_id; recoverable unlink."
+  },
+  "sentry-vuln-027": {
+    "tier": "nice_to_have",
+    "reason": "Unscoped Rule fetch only enables rule-ID enumeration."
+  },
+  "sentry-vuln-028": {
+    "tier": "nice_to_have",
+    "reason": "Needs an existing share_id; leaks only issue title and message in og tags."
+  },
+  "sentry-vuln-029": {
+    "tier": "nice_to_have",
+    "reason": "Unscoped team filter only matters if another validator admits a cross-org ID; defense in depth."
+  },
+  "sentry-vuln-030": {
+    "tier": "must_have",
+    "reason": "Release-scope member approves comparisons in inaccessible projects, bypassing their review gate."
+  },
+  "sentry-vuln-031": {
+    "tier": "nice_to_have",
+    "reason": "Members read size-analysis metrics of inaccessible projects; low-sensitivity build metadata."
+  },
+  "sentry-vuln-032": {
+    "tier": "nice_to_have",
+    "reason": "Leaks another org's public DSN, semi-public by design, via a crafted integration config."
+  },
+  "sentry-vuln-033": {
+    "tier": "nice_to_have",
+    "reason": "Members get replay counts for inaccessible projects' issues; counts only."
+  },
+  "sentry-vuln-034": {
+    "tier": "must_have",
+    "reason": "Member pulls another project's autofix root cause and patches by guessable run_id."
+  },
+  "sentry-vuln-035": {
+    "tier": "nice_to_have",
+    "reason": "Members read autofix settings of inaccessible projects; low-sensitivity config."
+  },
+  "sentry-vuln-036": {
+    "tier": "nice_to_have",
+    "reason": "Members get supergroup summaries and IDs for inaccessible projects; limited metadata."
+  },
+  "sentry-vuln-037": {
+    "tier": "nice_to_have",
+    "reason": "Only forwards an org-scoped project slug to the installed app's select URI."
+  },
+  "sentry-vuln-038": {
+    "tier": "must_have",
+    "reason": "Any event:read member fetches full event JSON for any group, including closed-team projects."
+  },
+  "sentry-vuln-039": {
+    "tier": "nice_to_have",
+    "reason": "Members read open-period timestamps for inaccessible projects; low-sensitivity metadata."
+  },
+  "sentry-vuln-040": {
+    "tier": "must_have",
+    "reason": "alerts:write member disconnects other projects' detectors from workflows, silencing alerting."
+  },
+  "sentry-vuln-041": {
+    "tier": "nice_to_have",
+    "reason": "Member only bumps visit counters on another Discover saved query."
+  },
+  "sentry-vuln-042": {
+    "tier": "nice_to_have",
+    "reason": "Self-only starred-segment rows with an unvalidated project_id; at most an existence oracle."
+  },
+  "sentry-vuln-043": {
+    "tier": "nice_to_have",
+    "reason": "Any authenticated user sees notification templates rendered with static example data."
+  },
+  "sentry-vuln-044": {
+    "tier": "nice_to_have",
+    "reason": "Only with SUPERUSER_ORG_ID=None misconfig, and only a superuser skips re-auth."
+  },
+  "sentry-vuln-045": {
+    "tier": "must_have",
+    "reason": "Org member reads preprod artifact metadata and install URLs of inaccessible projects via org-level Seer RPC."
+  },
+  "sentry-vuln-046": {
+    "tier": "must_have",
+    "reason": "Org member without project access downloads another project's size-analysis JSON."
+  },
+  "sentry-vuln-047": {
+    "tier": "must_have",
+    "reason": "Project A user reads, edits or deletes workflow-backed rules of project B."
+  },
+  "sentry-vuln-048": {
+    "tier": "must_have",
+    "reason": "Project-scoped user downloads other projects' size-comparison data by metric ID."
+  },
+  "sentry-vuln-049": {
+    "tier": "nice_to_have",
+    "reason": "Linking another org's GitHub installation needs a very narrow webhook race."
+  },
+  "sentry-vuln-050": {
+    "tier": "must_have",
+    "reason": "Org member without project access fetches raw CODEOWNERS from a private repo."
+  },
+  "sentry-vuln-051": {
+    "tier": "must_have",
+    "reason": "Unauthenticated forged Bitbucket Server webhooks rename repos and trigger fetches with tenant credentials."
+  },
+  "sentry-vuln-052": {
+    "tier": "must_have",
+    "reason": "project:write member gets decrypted data-forwarder secrets in the PUT response."
+  },
+  "sentry-vuln-053": {
+    "tier": "nice_to_have",
+    "reason": "org:integrations holder skips the event scope when creating issue links in their own org."
+  },
+  "sentry-vuln-054": {
+    "tier": "nice_to_have",
+    "reason": "Authenticated user learns whether a relocation exists; state oracle only."
+  },
+  "sentry-vuln-055": {
+    "tier": "must_have",
+    "reason": "Org members query project-backed telemetry of inaccessible projects via org-level Seer RPC."
+  },
+  "sentry-vuln-056": {
+    "tier": "nice_to_have",
+    "reason": "Grantee sees clientSecret only within 5 minutes of app creation; unlikely precondition."
+  },
+  "sentry-vuln-057": {
+    "tier": "must_have",
+    "reason": "Public DSN sender points robots.txt fetches at internal hosts; blind SSRF."
+  },
+  "sentry-vuln-058": {
+    "tier": "must_have",
+    "reason": "Org member gets Seer anomaly data for detectors on inaccessible projects."
+  },
+  "sentry-vuln-059": {
+    "tier": "nice_to_have",
+    "reason": "Org members see detector and rule ID mappings for inaccessible projects; ID leak."
+  },
+  "sentry-vuln-060": {
+    "tier": "nice_to_have",
+    "reason": "Needs write access or maintainer label; injection only changes test selection."
+  },
+  "sentry-vuln-061": {
+    "tier": "nice_to_have",
+    "reason": "Local developer script; branch-name shell injection affects only the developer's own checkout."
+  },
+  "sentry-vuln-062": {
+    "tier": "nice_to_have",
+    "reason": "Replay or freshness hardening; forging still needs the client secret."
+  },
+  "sentry-vuln-063": {
+    "tier": "nice_to_have",
+    "reason": "Statsig webhook replay of captured requests; HMAC secret still required."
+  },
+  "sentry-vuln-064": {
+    "tier": "nice_to_have",
+    "reason": "Computed HMAC for bad Bitbucket signatures written to internal logs."
+  },
+  "sentry-vuln-065": {
+    "tier": "nice_to_have",
+    "reason": "Discord interaction bodies written to internal logs on signature failure."
+  },
+  "sentry-vuln-066": {
+    "tier": "nice_to_have",
+    "reason": "Discord replay of captured signed interactions; signature still required."
+  },
+  "sentry-vuln-067": {
+    "tier": "must_have",
+    "reason": "Unauthenticated attacker skips GHE webhook signatures via allowlisted legacy host and forges tenant events."
+  },
+  "sentry-vuln-068": {
+    "tier": "nice_to_have",
+    "reason": "Different 400/401 responses enumerate GHE installation IDs; existence oracle."
+  },
+  "sentry-vuln-069": {
+    "tier": "nice_to_have",
+    "reason": "Header-chosen JWT algorithm is not practically exploitable given pyjwt key-type checks."
+  },
+  "sentry-vuln-070": {
+    "tier": "nice_to_have",
+    "reason": "Non-expiring Jira Server webhook JWT in internal logs; needs log access."
+  },
+  "sentry-vuln-071": {
+    "tier": "nice_to_have",
+    "reason": "Same JWT helper as vuln-069; defense in depth."
+  },
+  "sentry-vuln-072": {
+    "tier": "nice_to_have",
+    "reason": "Prefix redirect match on legacy apps needs an open redirect on the client's own host."
+  },
+  "sentry-vuln-073": {
+    "tier": "nice_to_have",
+    "reason": "uuid1 tokens are weaker but remote guessing is theoretical."
+  },
+  "sentry-vuln-074": {
+    "tier": "nice_to_have",
+    "reason": "Seer RPC HMAC not binding the path needs a captured internal signed request."
+  },
+  "sentry-vuln-075": {
+    "tier": "nice_to_have",
+    "reason": "Mailgun replay of captured requests; signing key still required."
+  },
+  "sentry-vuln-076": {
+    "tier": "nice_to_have",
+    "reason": "Long-lived capability URL; abuse needs the URL to leak first."
+  },
+  "sentry-vuln-077": {
+    "tier": "nice_to_have",
+    "reason": "Authenticated Heroku webhook sender misattributes a release; low impact."
+  },
+  "sentry-vuln-078": {
+    "tier": "nice_to_have",
+    "reason": "Legacy Jira plugin credentials exposed only to a network attacker on that path."
+  },
+  "sentry-vuln-079": {
+    "tier": "nice_to_have",
+    "reason": "JQL breakout by a member reads other Jira projects through own org's credentials."
+  },
+  "sentry-vuln-080": {
+    "tier": "nice_to_have",
+    "reason": "javascript: URL needs prompt-injected Seer output plus a user click."
+  },
+  "sentry-vuln-081": {
+    "tier": "must_have",
+    "reason": "Public DSN sender's header name runs a command when a teammate copies and runs the cURL."
+  },
+  "sentry-vuln-082": {
+    "tier": "must_have",
+    "reason": "Flag-provider writer stores HTML in a flag name that runs in other users' sessions."
+  },
+  "sentry-vuln-083": {
+    "tier": "nice_to_have",
+    "reason": "CSV formula injection needs a victim to open the export and accept warnings."
+  },
+  "sentry-vuln-084": {
+    "tier": "must_have",
+    "reason": "Build uploader's app_id HTML runs in the tooltip in other members' sessions."
+  },
+  "sentry-vuln-085": {
+    "tier": "must_have",
+    "reason": "Attacker-controlled artifact paths render as HTML in the treemap for every viewer."
+  },
+  "sentry-vuln-086": {
+    "tier": "nice_to_have",
+    "reason": "Only an org integrations admin sets domainName; misleading link in own org."
+  },
+  "sentry-wizard-formatter-filename-injection": {
+    "tier": "must_have",
+    "reason": "Attacker-named untracked or modified file gives command execution on a developer's machine running the wizard."
+  },
+  "snuba-8249-manual-job-params-with-customer-identifiers-posted-to-slack": {
+    "tier": "nice_to_have",
+    "reason": "No external attacker; customer org and project IDs posted to an internal Slack channel."
+  },
+  "snuba-8363-delete-endpoint-still-trusts-client-controlled-cross-org-que": {
+    "tier": "nice_to_have",
+    "reason": "Only internal Snuba callers can set cross_org_query to skip delete quotas."
+  },
+  "symbolic-1063-elf-compressed-section-decompression-uses-unlimited-declared": {
+    "tier": "must_have",
+    "reason": "Anyone getting an ELF debug file processed can trigger a decompression bomb in shared symbol processing."
+  },
+  "symbolic-1065-peembeddedportablepdb-decompress-to-lacks-an-output-size-lim": {
+    "tier": "must_have",
+    "reason": "Crafted PE embedded PDB inflates with no output cap, exhausting shared symbol-processing memory."
+  },
+  "symbolic-1072-load-data-bag-inserts-enginedata-gamedata-children-with-no-c": {
+    "tier": "nice_to_have",
+    "reason": "Crash-report entries grow memory only linearly; a size-capped parse path exists and likely bounds it."
+  },
+  "symbolic-1173-push-variable-origin-dedup-does-an-o-n-scan-per-die-with-no": {
+    "tier": "must_have",
+    "reason": "Crafted DWARF forces uncapped O(n^2) CPU per function, pinning a shared symbolication worker."
+  },
+  "symbolicator-2004-download-index-segment-transparently-decompresses-index-segm": {
+    "tier": "must_have",
+    "reason": "Self-signup org owner's symbol source serves a small compressed segment that exhausts shared symbolicator CPU."
+  },
+  "symbolicator-2224-type-formatter-depth-cap-does-not-bound-structure-width-or-d": {
+    "tier": "must_have",
+    "reason": "Small crafted symcache type graph expands exponentially, burning shared symbolicator CPU and memory."
+  }
+}

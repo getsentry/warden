@@ -1,0 +1,19 @@
+{
+  "given": "connect_detectors_to_workflows in src/sentry/workflow_engine/endpoints/validators/utils.py checks the requested workflow IDs only with validate_workflows_exist, which confirms they belong to the organization but never checks that the caller can edit those workflows. A team admin who has alerts:write only on their own team's project can create or update a detector in that project with workflowIds naming any organization workflow, including a detached org-level workflow that needs organization alert write scope. Once their detector is the workflow's only connection, can_edit_workflows treats it as editable, and the team admin can modify or delete that organization alert through the workflow details PUT/DELETE endpoints. They can also attach their own detector to other teams' workflows and trigger those workflows' actions.",
+  "files": [
+    "src/sentry/workflow_engine/endpoints/validators/utils.py",
+    "src/sentry/workflow_engine/endpoints/validators/base/detector.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "624822487b0e7f6ec76efce20d5e97fbeb613f61"
+  },
+  "should_find": [
+    {
+      "finding": "connect_detectors_to_workflows in src/sentry/workflow_engine/endpoints/validators/utils.py checks the requested workflow IDs only with validate_workflows_exist, which confirms they belong to the organization but never checks that the caller can edit those workflows. A team admin who has alerts:write only on their own team's project can create or update a detector in that project with workflowIds naming any organization workflow, including a detached org-level workflow that needs organization alert write scope. Once their detector is the workflow's only connection, can_edit_workflows treats it as editable, and the team admin can modify or delete that organization alert through the workflow details PUT/DELETE endpoints. They can also attach their own detector to other teams' workflows and trigger those workflows' actions."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/124861"
+  }
+}

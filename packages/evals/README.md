@@ -294,6 +294,14 @@ To add a bug, write `security-corpus/<repo>-<pr>-<slug>.json` with `given`,
 `files`, `checkout` (the commit before the fix), and `should_find`. A good
 case is a real, fixed bug that can be explained from the repository alone.
 
+Every corpus bug also has a tier in `security-corpus-tiers.json`, with a short
+reason. `must_have` is a higher-severity concern: cross-user, cross-project, or
+cross-tenant access, credential disclosure, privilege escalation, code
+execution, or a cheap DoS of a shared service. `nice_to_have` is hardening,
+defense in depth, exposure to internal logs or telemetry, or a bug only a
+privileged actor or an unlikely precondition can reach. A unit test fails when
+a bug has no tier.
+
 ## Expected Misses
 
 Eval fixtures are benchmark targets, not proof that the current harness already

@@ -1,0 +1,19 @@
+{
+  "given": "SentryAppInstallationExternalIssueActionsEndpoint.post in src/sentry/sentry_apps/api/endpoints/installation_external_issue_actions.py takes the request's uri as an unconstrained CharField and passes it to sentry_app_cell_service.create_issue_link. IssueLinkRequester._build_url in src/sentry/sentry_apps/external_requests/issue_link_requester.py builds the outbound URL by concatenating '{scheme}://{netloc}' from the app's webhook_url with that raw uri, instead of setting only the path as SelectRequester does. Any org member with event:write who can link issues for an installed Sentry App can send a uri such as '@attacker.example/x', which turns the webhook host into userinfo and makes attacker.example the real host. Sentry then POSTs the issue-link payload, with a Sentry-App-Signature HMAC of that body, to the attacker's host and accepts its response as the integrator's reply, so the attacker controls the stored external issue link.",
+  "files": [
+    "src/sentry/sentry_apps/api/endpoints/installation_external_issue_actions.py",
+    "src/sentry/sentry_apps/external_requests/issue_link_requester.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "9fc06de579fbbee810565304efcc982e5dea1d1a"
+  },
+  "should_find": [
+    {
+      "finding": "SentryAppInstallationExternalIssueActionsEndpoint.post in src/sentry/sentry_apps/api/endpoints/installation_external_issue_actions.py takes the request's uri as an unconstrained CharField and passes it to sentry_app_cell_service.create_issue_link. IssueLinkRequester._build_url in src/sentry/sentry_apps/external_requests/issue_link_requester.py builds the outbound URL by concatenating '{scheme}://{netloc}' from the app's webhook_url with that raw uri, instead of setting only the path as SelectRequester does. Any org member with event:write who can link issues for an installed Sentry App can send a uri such as '@attacker.example/x', which turns the webhook host into userinfo and makes attacker.example the real host. Sentry then POSTs the issue-link payload, with a Sentry-App-Signature HMAC of that body, to the attacker's host and accepts its response as the integrator's reply, so the attacker controls the stored external issue link."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/118679"
+  }
+}

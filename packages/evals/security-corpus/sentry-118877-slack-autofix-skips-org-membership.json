@@ -1,0 +1,19 @@
+{
+  "given": "In src/sentry/integrations/slack/webhooks/action.py, SlackActionEndpoint._handle_group_actions dispatches the SEER_AUTOFIX_START button to handle_seer_autofix_start after only checking that the Slack user has a linked Sentry identity. handle_seer_autofix_start then calls SeerAutofixOperator.trigger_autofix (root cause, next step, or OPEN_PR push changes) for the group without the group.organization.has_access(identity_user) check that update_group applies to the status and assign actions. A Slack workspace user who is not a member of the issue's organization can click the button on an alert in a shared channel. Examples are a former member who was removed but kept their linked identity, or a member of a different Sentry org connected to the same Slack workspace. That user can start or continue Seer Autofix runs on that organization's issues, use its Seer quota, and push Autofix changes as PRs.",
+  "files": [
+    "src/sentry/integrations/slack/webhooks/action.py",
+    "src/sentry/seer/entrypoints/operator.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "9fc06de579fbbee810565304efcc982e5dea1d1a"
+  },
+  "should_find": [
+    {
+      "finding": "In src/sentry/integrations/slack/webhooks/action.py, SlackActionEndpoint._handle_group_actions dispatches the SEER_AUTOFIX_START button to handle_seer_autofix_start after only checking that the Slack user has a linked Sentry identity. handle_seer_autofix_start then calls SeerAutofixOperator.trigger_autofix (root cause, next step, or OPEN_PR push changes) for the group without the group.organization.has_access(identity_user) check that update_group applies to the status and assign actions. A Slack workspace user who is not a member of the issue's organization can click the button on an alert in a shared channel. Examples are a former member who was removed but kept their linked identity, or a member of a different Sentry org connected to the same Slack workspace. That user can start or continue Seer Autofix runs on that organization's issues, use its Seer quota, and push Autofix changes as PRs."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/118877"
+  }
+}

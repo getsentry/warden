@@ -1,0 +1,19 @@
+{
+  "given": "OrganizationSeerWorkflowsEndpoint.get in seer/endpoints/organization_seer_workflows.py, when organizations:seer-night-shift is enabled, ORs in every agentic-triage (or config-less) SeerWorkflowRun in the organization without calling get_projects or filtering by the caller's accessible projects, and SeerNightShiftRunSerializer then loads each result's Group by id and returns its title, qualified short id, triage reason, skip reason and linked pull requests. Any org member with org:read in a closed-membership org can GET /organizations/{org}/seer/workflows/ and read issue titles and triage details for projects whose teams they do not belong to.",
+  "files": [
+    "src/sentry/seer/endpoints/organization_seer_workflows.py",
+    "src/sentry/api/serializers/models/seer_night_shift_run.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "2d8185cd84be107530f93098d73ab79a729f85bf"
+  },
+  "should_find": [
+    {
+      "finding": "OrganizationSeerWorkflowsEndpoint.get in seer/endpoints/organization_seer_workflows.py, when organizations:seer-night-shift is enabled, ORs in every agentic-triage (or config-less) SeerWorkflowRun in the organization without calling get_projects or filtering by the caller's accessible projects, and SeerNightShiftRunSerializer then loads each result's Group by id and returns its title, qualified short id, triage reason, skip reason and linked pull requests. Any org member with org:read in a closed-membership org can GET /organizations/{org}/seer/workflows/ and read issue titles and triage details for projects whose teams they do not belong to."
+    }
+  ],
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/126753"
+  }
+}
