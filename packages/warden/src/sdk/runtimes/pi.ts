@@ -699,6 +699,10 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
     activeToolSpans.clear();
   }
 
+  // Unix seconds, the unit Sentry span start and end times take.
+  let turnStartedAt: number | undefined;
+  let assistantEndedAt: number | undefined;
+
   function recordTurnSpan(
     message: AssistantMessage,
     toolResults: ToolResultMessage[] | undefined,
@@ -713,26 +717,26 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
 
     try {
       const usageAttrs = genAiUsageAttributes(piUsageToStats(message.usage));
-      startTracedSpan(
-        {
-          op: 'gen_ai.chat',
-          name: genAiSpanName('chat', requestModel),
-          ...(options.parentSpan ? { parentSpan: options.parentSpan } : {}),
-          attributes: {
-            'gen_ai.operation.name': 'chat',
-            'gen_ai.provider.name': message.provider ?? genAiProviderName('pi', options.model),
-            ...(options.agentName ? { 'gen_ai.agent.name': options.agentName } : {}),
-            ...(requestModel ? { 'gen_ai.request.model': requestModel } : {}),
-            'gen_ai.response.model': message.responseModel ?? message.model,
-            ...usageAttrs,
-          },
+      // turn_end fires after the turn's tools run, so time the span from
+      // turn_start to the assistant message_end instead of from now.
+      const span = startInactiveTracedSpan({
+        op: 'gen_ai.chat',
+        name: genAiSpanName('chat', requestModel),
+        ...(options.parentSpan ? { parentSpan: options.parentSpan } : {}),
+        ...(turnStartedAt !== undefined ? { startTime: turnStartedAt } : {}),
+        attributes: {
+          'gen_ai.operation.name': 'chat',
+          'gen_ai.provider.name': message.provider ?? genAiProviderName('pi', options.model),
+          ...(options.agentName ? { 'gen_ai.agent.name': options.agentName } : {}),
+          ...(requestModel ? { 'gen_ai.request.model': requestModel } : {}),
+          'gen_ai.response.model': message.responseModel ?? message.model,
+          ...usageAttrs,
         },
-        (span) => {
-          setGenAiInputMessageHashesAttr(span, conversationMessages);
-          setGenAiOutputMessagesAttrFromMessages(span, [outputMessage]);
-        },
-        options.traceRecorder,
-      );
+      });
+      setGenAiInputMessageHashesAttr(span, conversationMessages);
+      setGenAiOutputMessagesAttrFromMessages(span, [outputMessage]);
+      span.end(assistantEndedAt);
+      recordTracedSpan(span, options.traceRecorder);
     } catch {
       // Telemetry should never break the workflow.
     }
@@ -769,7 +773,11 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
     }
 
     const unsubscribe = session.subscribe((event: AgentSessionEvent) => {
-      if (event.type === 'message_end' && isAssistantMessage(event.message)) {
+      if (event.type === 'turn_start') {
+        turnStartedAt = Date.now() / 1000;
+        assistantEndedAt = undefined;
+      } else if (event.type === 'message_end' && isAssistantMessage(event.message)) {
+        assistantEndedAt = Date.now() / 1000;
         if (
           hitMaxTurns
           && lastAssistant?.stopReason === 'toolUse'

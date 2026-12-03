@@ -422,6 +422,35 @@ describe('piRuntime.runSkill', () => {
     ]));
   });
 
+  it('times Pi chat spans from turn start to the assistant message, not turn end', async () => {
+    const message = assistantMessage();
+    const now = vi.spyOn(Date, 'now');
+    piMocks.session.prompt.mockImplementation(async () => {
+      const listener = piMocks.listeners[0];
+      if (!listener) {
+        throw new Error('Pi session listener was not registered');
+      }
+      now.mockReturnValue(1_000_000);
+      listener({ type: 'turn_start' });
+      now.mockReturnValue(1_002_500);
+      listener({ type: 'message_end', message });
+      now.mockReturnValue(1_009_000);
+      listener({ type: 'turn_end', message, toolResults: [] });
+      listener({ type: 'agent_end', messages: [message] });
+    });
+
+    let spans: TraceSpan[] | undefined;
+    await Sentry.startSpan({ op: 'test', name: 'parent' }, async (span) => {
+      const recorder = startTraceRecorder(span);
+      await withTraceRecorder(recorder, () => piRuntime.runSkill(baseSkillRequest()));
+      spans = recorder?.snapshot();
+    });
+    now.mockRestore();
+
+    const chat = spans?.find((span) => span.op === 'gen_ai.chat');
+    expect(chat?.durationMs).toBe(2500);
+  });
+
   it('does not treat a final answer on the max turn as a turn-limit failure', async () => {
     const result = await piRuntime.runSkill({
       ...baseSkillRequest(),
