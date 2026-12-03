@@ -19,7 +19,7 @@ Load only matching references:
 
 ## Finding Requirements
 
-- Report a finding only when you can show attacker-controlled input, the vulnerable sink or missing guard, the security boundary, and concrete impact.
+- For exploit categories, report a finding when you can show attacker-controlled input, the vulnerable sink or missing guard, the security boundary, and concrete impact. For data exposure and privacy, show the data, where it goes, and who can see it there; no attacker input is needed.
 - Identify attacker-controlled input: request bodies, query strings, path params, cookies, headers, uploads, webhooks, OAuth callbacks, third-party callbacks, user-written database values, and caller-controlled service inputs.
 - Identify the security boundary: login state, session, tenant, org, team, account, project, role, webhook signature, internal network, filesystem root, cache namespace, or paid quota.
 - Follow imports, wrappers, middleware, validators, serializers, auth helpers, route definitions, shared utilities, sibling handlers, and framework conventions before reporting.
