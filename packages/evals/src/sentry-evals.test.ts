@@ -90,6 +90,16 @@ const passed = {
           },
         },
         errors: [],
+        traces: [
+          {
+            spans: [
+              { kind: 'agent', durationMs: 4000 },
+              { kind: 'model', durationMs: 1500 },
+              { kind: 'tool', durationMs: 20 },
+              { kind: 'model', durationMs: 1000 },
+            ],
+          },
+        ],
       },
     },
   },
@@ -237,6 +247,9 @@ describe('reportEvals', () => {
         total_tokens: 15,
         cost_usd: 0.02,
         cache_read_tokens: 3,
+        llm_calls: 2,
+        llm_duration_seconds: 2.5,
+        tool_calls: 1,
       },
     });
     expect(wrong).toMatchObject({
