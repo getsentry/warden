@@ -170,6 +170,11 @@ export function createWardenEvalHarness(options: RunEvalOptions): Harness<EvalMe
       // With Sentry on, every model and tool span of the case, across all of its
       // hunks, shares one conversation that Sentry Evals links from the case.
       const conversationId = isSentryEnabled() ? randomUUID() : undefined;
+      // Case labels ride along so reporters can slice results by them.
+      const caseArtifacts: Record<string, JsonValue> = {
+        ...(conversationId ? { conversationId } : {}),
+        ...(meta.metadata && Object.keys(meta.metadata).length > 0 ? { metadata: meta.metadata } : {}),
+      };
       let result: Awaited<ReturnType<typeof runEvalSkill>>;
       try {
         result = await Sentry.withScope((scope) => {
@@ -185,9 +190,10 @@ export function createWardenEvalHarness(options: RunEvalOptions): Harness<EvalMe
         });
       } catch (error) {
         const traces = error instanceof SkillRunnerError ? toNormalizedTraces(error.traces) : undefined;
-        if (!traces && !conversationId) throw error;
+        const hasArtifacts = Object.keys(caseArtifacts).length > 0;
+        if (!traces && !hasArtifacts) throw error;
         throw attachHarnessRunToError(error, {
-          ...createFailedHarnessRun(meta, error, conversationId ? { artifacts: { conversationId } } : undefined),
+          ...createFailedHarnessRun(meta, error, hasArtifacts ? { artifacts: caseArtifacts } : undefined),
           ...(traces ? { traces } : {}),
         });
       }
@@ -229,7 +235,7 @@ export function createWardenEvalHarness(options: RunEvalOptions): Harness<EvalMe
         ...(traces ? { traces } : {}),
         artifacts: {
           logs: toJsonValue(result.logs) ?? [],
-          ...(conversationId ? { conversationId } : {}),
+          ...caseArtifacts,
         },
         errors: result.report.error
           ? [{

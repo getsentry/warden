@@ -159,7 +159,7 @@ The Vitest entrypoints are intentionally split by eval layer:
 | `should_find[].severity` | No | Expected severity. When provided, the matched finding must use this exact normalized severity. |
 | `should_find[].required` | No | If true (default), eval fails when not found |
 | `should_not_find` | No | Things the pipeline should NOT report (precision) |
-| `metadata` | No | Labels for slicing results, e.g. `{ "tier": "must_have" }`. String, number, or boolean values. They never change how a case runs or is judged. |
+| `metadata` | No | Labels for slicing results, e.g. `{ "tier": "must_have" }`. String, number, or boolean values. They never change how a case runs or is judged. Uploads to Sentry Evals send them as case attributes, so a run can be grouped by them. |
 | `notes` | No | Maintainer-only provenance, ignored by eval execution |
 | `notes.repository` | No | Source repository for GitHub-captured fixtures, e.g. `getsentry/sentry` |
 | `notes.source_ref` | No | Exact source commit SHA to checkout for reproducing GitHub-captured fixture state |
