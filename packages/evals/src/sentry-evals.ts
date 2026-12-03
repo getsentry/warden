@@ -15,6 +15,10 @@ interface Message {
   content: unknown;
 }
 
+interface Trace {
+  spans?: { kind?: string; durationMs?: number }[];
+}
+
 interface Assertion {
   fullName?: string;
   status: string;
@@ -39,6 +43,7 @@ interface Assertion {
         };
         errors?: { message?: string }[];
         artifacts?: { conversationId?: string };
+        traces?: Trace[];
       };
     };
   };
@@ -72,6 +77,18 @@ function scenarioFile(filename: string): string {
 
 function optionalString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
+}
+
+/** Count model and tool spans in a case's recorded traces. Omit them when nothing was traced. */
+function traceMetrics(traces: Trace[] | undefined): Record<string, number> {
+  const spans = (traces ?? []).flatMap((trace) => trace.spans ?? []);
+  const models = spans.filter((span) => span.kind === 'model');
+  if (models.length === 0) return {};
+  return {
+    llm_calls: models.length,
+    llm_duration_seconds: models.reduce((total, span) => total + (span.durationMs ?? 0), 0) / 1000,
+    tool_calls: spans.filter((span) => span.kind === 'tool').length,
+  };
 }
 
 /** Map one Vitest assertion and its vitest-evals metadata to a Sentry Evals case. */
@@ -125,6 +142,7 @@ function scenarioResult(file: string, assertion: Assertion): Scenario {
           cache_read_tokens: usage.metadata?.['cacheReadInputTokens'],
           cache_write_tokens: usage.metadata?.['cacheCreationInputTokens'],
           cost_usd: usage.metadata?.['costUsd'],
+          ...traceMetrics(run?.traces),
         }
       : null,
     conversation_id: run?.artifacts?.conversationId ?? null,

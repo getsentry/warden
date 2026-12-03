@@ -1842,6 +1842,9 @@ async function runPiPrompt(options) {
         }
         activeToolSpans.clear();
     }
+    // Unix seconds, the unit Sentry span start and end times take.
+    let turnStartedAt;
+    let assistantEndedAt;
     function recordTurnSpan(message, toolResults) {
         const outputMessage = {
             role: message.role,
@@ -1852,10 +1855,13 @@ async function runPiPrompt(options) {
         const requestModel = options.model ?? message.model ?? message.responseModel;
         try {
             const usageAttrs = (0,otel/* genAiUsageAttributes */.bO)(piUsageToStats(message.usage));
-            (0,sentry_trace/* startTracedSpan */.wZ)({
+            // turn_end fires after the turn's tools run, so time the span from
+            // turn_start to the assistant message_end instead of from now.
+            const span = (0,sentry_trace/* startInactiveTracedSpan */.By)({
                 op: 'gen_ai.chat',
                 name: (0,otel/* genAiSpanName */.kj)('chat', requestModel),
                 ...(options.parentSpan ? { parentSpan: options.parentSpan } : {}),
+                ...(turnStartedAt !== undefined ? { startTime: turnStartedAt } : {}),
                 attributes: {
                     'gen_ai.operation.name': 'chat',
                     'gen_ai.provider.name': message.provider ?? (0,otel/* genAiProviderName */.Jo)('pi', options.model),
@@ -1864,10 +1870,11 @@ async function runPiPrompt(options) {
                     'gen_ai.response.model': message.responseModel ?? message.model,
                     ...usageAttrs,
                 },
-            }, (span) => {
-                (0,otel/* setGenAiInputMessageHashesAttr */.vL)(span, conversationMessages);
-                (0,otel/* setGenAiOutputMessagesAttrFromMessages */.L6)(span, [outputMessage]);
-            }, options.traceRecorder);
+            });
+            (0,otel/* setGenAiInputMessageHashesAttr */.vL)(span, conversationMessages);
+            (0,otel/* setGenAiOutputMessagesAttrFromMessages */.L6)(span, [outputMessage]);
+            span.end(assistantEndedAt);
+            (0,sentry_trace/* recordTracedSpan */.hb)(span, options.traceRecorder);
         }
         catch {
             // Telemetry should never break the workflow.
@@ -1902,7 +1909,12 @@ async function runPiPrompt(options) {
             warnings.push(result.modelFallbackMessage);
         }
         const unsubscribe = session.subscribe((event) => {
-            if (event.type === 'message_end' && isAssistantMessage(event.message)) {
+            if (event.type === 'turn_start') {
+                turnStartedAt = Date.now() / 1000;
+                assistantEndedAt = undefined;
+            }
+            else if (event.type === 'message_end' && isAssistantMessage(event.message)) {
+                assistantEndedAt = Date.now() / 1000;
                 if (hitMaxTurns
                     && lastAssistant?.stopReason === 'toolUse'
                     && event.message.stopReason === 'aborted') {
