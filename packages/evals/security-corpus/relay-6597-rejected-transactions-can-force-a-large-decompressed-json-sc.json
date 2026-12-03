@@ -12,7 +12,11 @@
       "finding": "Rejected transactions can force a large decompressed JSON scan: A compressed envelope can expand to the configured envelope limit (200 MiB by default); if it contains a transaction without `span_count` that is rejected by a cached rate limit or zero quota, rejection accounting synchronously scans the payload before the event-size check."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6597#discussion_r4550735861"
+    "source": "https://github.com/getsentry/relay/pull/6597#discussion_r4550735861",
+    "tier_reason": "One extra scan of a body already capped at 200 MiB; costs about the same as decompression."
   }
 }

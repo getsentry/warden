@@ -12,7 +12,11 @@
       "finding": "OrganizationMemberTeamDetailsEndpoint.put treats a member with no explicit team role as freely changeable (can_set_old_role defaults to True), so a team contributor can rewrite the team role of an org admin or manager who inherits team admin from their org role, demoting them on that team"
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/commit/d714026543ec355782969c8e702ca7e9d56251fd"
+    "source": "https://github.com/getsentry/sentry/commit/d714026543ec355782969c8e702ca7e9d56251fd",
+    "tier_reason": "Contributor's write stores role None; org-derived minimum team role (admin) still applies, little real demotion."
   }
 }

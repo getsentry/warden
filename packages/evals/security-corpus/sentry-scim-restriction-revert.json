@@ -12,7 +12,11 @@
       "finding": "OrganizationSCIMPermission authorizes any caller with member:/team: scopes once scim_enabled is set, instead of restricting SCIM endpoints to the SCIM provider's sentry-app proxy user, so managers or owners can mutate IdP-provisioned members and teams"
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/130141"
+    "source": "https://github.com/getsentry/sentry/pull/130141",
+    "tier_reason": "Only managers or owners, already controlling membership, can edit IdP-provisioned members."
   }
 }

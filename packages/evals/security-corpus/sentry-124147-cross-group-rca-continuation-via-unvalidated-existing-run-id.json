@@ -12,7 +12,11 @@
       "finding": "Cross-group RCA continuation via unvalidated existing_run_id: With the RCA-in-Seer feature enabled, a caller authorized for one issue can submit another same-organization autofix run ID without `insert_index`; the endpoint's organization-scoped resolver accepts it, and the RCA feature dispatch forwards it as `existing_run_id` without verifying that the run belongs to the target group, allowing the other group's run to be continued or modified."
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/124147#discussion_r3985912944"
+    "source": "https://github.com/getsentry/sentry/pull/124147#discussion_r3985912944",
+    "tier_reason": "Member authorized on one issue can continue or modify another group's RCA run across projects."
   }
 }

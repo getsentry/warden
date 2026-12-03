@@ -12,7 +12,11 @@
       "finding": "OTEL span integration expansion bypasses the configured operation limit: The OTLP trace path applies a payload-size limit but does not pass `max_expanded_span_operations` to the integration parser."
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6597#discussion_r4550735867"
+    "source": "https://github.com/getsentry/relay/pull/6597#discussion_r4550735867",
+    "tier_reason": "One unauthenticated 12 MiB OTLP request decodes without bounds, amplifying memory and CPU on shared Relay."
   }
 }

@@ -12,7 +12,11 @@
       "finding": "Auto-run scheduler bypasses project access control by deriving accessible_project_ids from mutable investigation projects: `schedule_eligible_auto_run_blocks` passes `accessible_project_ids=set(project_ids)` where `project_ids` come from the investigation's mutable project list, trivially satisfying the subset check in `create_block_execution` and bypassing intended project access validation."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/122073#discussion_r3787334308"
+    "source": "https://github.com/getsentry/sentry/pull/122073#discussion_r3787334308",
+    "tier_reason": "Auto-runs cover projects an authorized member added; adding projects is access-checked and reads are likely gated on data_projects."
   }
 }

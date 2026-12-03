@@ -12,7 +12,11 @@
       "finding": "MeteredVisitor charges fixed cost for arbitrarily large strings and byte buffers: `visit_string` and `visit_byte_buf` each spend a single `UNIT` for any-size `String` or `Vec<u8>`."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6302#discussion_r3763490429"
+    "source": "https://github.com/getsentry/relay/pull/6302#discussion_r3763490429",
+    "tier_reason": "Fixed-cost string accounting; prost and JSON buffers are bounded by input, and Relay doesn't use bincode."
   }
 }

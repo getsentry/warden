@@ -12,7 +12,11 @@
       "finding": "Raw AI prompt text may leak into Sentry exception locals: Calling _diagnose_prompts fetches raw LLM prompt text into a local variable; if an exception is raised during retrieval or divergence analysis, the traceback will capture the prompts list in Sentry's exception locals, leaking customer AI content into internal error traces."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/122137#discussion_r3821643599"
+    "source": "https://github.com/getsentry/sentry/pull/122137#discussion_r3821643599",
+    "tier_reason": "No attacker; customer LLM prompt text can land in internal Sentry exception locals."
   }
 }

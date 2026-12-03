@@ -12,7 +12,11 @@
       "finding": "Breached metric snapshot cached in investigation filters without viewer access control: Template-created investigations store a full breached-metric snapshot in `filters`; the detail serializer returns this JSON to viewers without checking whether they have access to the source project."
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/121404#discussion_r3727273794"
+    "source": "https://github.com/getsentry/sentry/pull/121404#discussion_r3727273794",
+    "tier_reason": "An org member without project access reads that project's issue title, monitor query and slug."
   }
 }

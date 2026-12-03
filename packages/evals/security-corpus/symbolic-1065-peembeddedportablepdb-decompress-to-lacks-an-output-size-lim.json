@@ -12,7 +12,11 @@
       "finding": "PeEmbeddedPortablePDB::decompress_to lacks an output-size limit: Attacker-controlled PE debug-directory data reaches deflate inflation without enforcing the declared uncompressed size or any caller-side maximum."
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/symbolic/pull/1065#discussion_r3912768255"
+    "source": "https://github.com/getsentry/symbolic/pull/1065#discussion_r3912768255",
+    "tier_reason": "Crafted PE embedded PDB inflates with no output cap, exhausting shared symbol-processing memory."
   }
 }

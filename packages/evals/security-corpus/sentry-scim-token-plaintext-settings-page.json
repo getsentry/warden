@@ -14,7 +14,11 @@
       "finding": "organization_auth_settings.handle_existing_provider puts auth_provider.get_scim_token() into the SSO settings page context, and the template renders the full SCIM bearer token in plaintext to every manager-level viewer for as long as SCIM stays enabled, so anyone who can open the page can copy a long-lived credential that provisions and deprovisions org members"
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/commit/d84bf17e962269389a9f0fe6521e2f87c785f31d"
+    "source": "https://github.com/getsentry/sentry/commit/d84bf17e962269389a9f0fe6521e2f87c785f31d",
+    "tier_reason": "Only manager-level viewers, already controlling membership, can read the SCIM token."
   }
 }

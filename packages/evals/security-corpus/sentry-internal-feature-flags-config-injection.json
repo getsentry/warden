@@ -12,7 +12,11 @@
       "finding": "PUT interpolates request.data values verbatim into SENTRY_FEATURES[\"flag\"]=<value> lines in sentry.conf.py and then calls configure(), which executes the file, so a crafted value injects arbitrary Python that runs on the server"
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/commit/2b2dd08cfd33eb13079bfa15b7e27863f157b866"
+    "source": "https://github.com/getsentry/sentry/commit/2b2dd08cfd33eb13079bfa15b7e27863f157b866",
+    "tier_reason": "Code injection requires a superuser on self-hosted; privileged actor."
   }
 }

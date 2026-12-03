@@ -12,7 +12,11 @@
       "finding": "User email sent to analytics via AvatarButton aria-label: Switching to AvatarButton analytics props causes useButtonTracking to send aria-label (user.email) as the event `text` field; use a non-PII label like \"Account\" or avoid relying on this tracking path for the email-labeled control."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/127511#discussion_r4280709759"
+    "source": "https://github.com/getsentry/sentry/pull/127511#discussion_r4280709759",
+    "tier_reason": "No attacker; user's own email sent to internal analytics."
   }
 }

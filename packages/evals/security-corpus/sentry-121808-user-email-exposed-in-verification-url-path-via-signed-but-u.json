@@ -12,7 +12,11 @@
       "finding": "User email exposed in verification URL path via signed but unencrypted payload: The `signed_data` URL path segment is only signed, not encrypted, so anyone with the URL can base64-decode it to recover the user's email."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/121808#discussion_r3762599409"
+    "source": "https://github.com/getsentry/sentry/pull/121808#discussion_r3762599409",
+    "tier_reason": "The user's own verification link decodes to their own email; low-sensitivity, mostly self-only."
   }
 }

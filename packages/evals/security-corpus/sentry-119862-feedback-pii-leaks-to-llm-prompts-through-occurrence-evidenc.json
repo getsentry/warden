@@ -12,7 +12,11 @@
       "finding": "Feedback PII leaks to LLM prompts through occurrence evidenceDisplay: _evidence() extracts unfiltered occurrence.evidenceDisplay values."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/119862#discussion_r3716559089"
+    "source": "https://github.com/getsentry/sentry/pull/119862#discussion_r3716559089",
+    "tier_reason": "Feedback contact details go to internal LLM prompts; no attacker gains new access."
   }
 }

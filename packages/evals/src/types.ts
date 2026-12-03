@@ -59,6 +59,13 @@ export const EvalCheckoutSchema = z.object({
 export type EvalCheckout = z.infer<typeof EvalCheckoutSchema>;
 
 /**
+ * Case labels for slicing results, such as `{ tier: "must_have" }`. Reports
+ * group by them; they never change how a case runs or is judged.
+ */
+export const EvalScenarioMetadataSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
+export type EvalScenarioMetadata = z.infer<typeof EvalScenarioMetadataSchema>;
+
+/**
  * A single eval scenario within a YAML eval file or standalone JSON file.
  */
 export const EvalScenarioSchema = z.object({
@@ -80,6 +87,8 @@ export const EvalScenarioSchema = z.object({
   should_find: z.array(ShouldFindSchema).min(1),
   /** What Warden should NOT report (precision assertions) */
   should_not_find: z.array(z.string()).default([]),
+  /** Labels for slicing results */
+  metadata: EvalScenarioMetadataSchema.default({}),
   /** Optional maintainer-only provenance, ignored by eval execution */
   notes: EvalScenarioNotesSchema.optional(),
 });
@@ -149,6 +158,8 @@ export interface EvalMeta {
   should_find: ShouldFind[];
   /** What Warden should NOT report */
   should_not_find: string[];
+  /** Labels for slicing results */
+  metadata?: EvalScenarioMetadata;
 }
 
 /**

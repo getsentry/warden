@@ -12,7 +12,11 @@
       "finding": "Discord shadow mismatch logs retain unredacted changed event values: When Discord issue shadow sampling is enabled, the legacy render captures the message built from the live event, including configured tag values that may contain user identifiers such as email addresses."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/125560#discussion_r4099556881"
+    "source": "https://github.com/getsentry/sentry/pull/125560#discussion_r4099556881",
+    "tier_reason": "No attacker; event tag values such as emails written to internal logs."
   }
 }

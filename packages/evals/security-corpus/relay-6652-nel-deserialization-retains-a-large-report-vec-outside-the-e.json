@@ -12,7 +12,11 @@
       "finding": "NEL deserialization retains a large report Vec outside the expanded-log byte cap: A compact NEL payload containing empty report objects can deserialize into a large `Vec<NetworkReportRaw>` before the log-size limit is checked."
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6652#discussion_r4697629563"
+    "source": "https://github.com/getsentry/relay/pull/6652#discussion_r4697629563",
+    "tier_reason": "A compact NEL payload holds millions of empty report structs outside the byte cap, pressuring shared Relay memory."
   }
 }

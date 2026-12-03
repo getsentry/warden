@@ -12,7 +12,11 @@
       "finding": "mark_cell_execution_dispatch_failed stores raw external errors in user-visible execution state: The `error` parameter in `mark_cell_execution_dispatch_failed` is stored verbatim (truncated to 1000 characters) in `InvestigationCellExecution.error`, which `serialize_cell` returns to API clients without scrubbing."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/121409#discussion_r3726964943"
+    "source": "https://github.com/getsentry/sentry/pull/121409#discussion_r3726964943",
+    "tier_reason": "Raw dispatch exception text shown to investigation viewers; error-text leak."
   }
 }

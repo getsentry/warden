@@ -13,7 +13,11 @@
       "finding": "set_commits processes every commit in the release create/update commits list with no size limit, issuing several queries per commit inside the web request while holding the release lock for up to 10 minutes, so one request with a huge commits array ties up a worker, the database, and the lock"
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/commit/b61768dc5582d1018ee2ad8a582591ddae110a53"
+    "source": "https://github.com/getsentry/sentry/commit/b61768dc5582d1018ee2ad8a582591ddae110a53",
+    "tier_reason": "Release-write token's single huge commits request ties up a worker, the DB and the lock for minutes."
   }
 }

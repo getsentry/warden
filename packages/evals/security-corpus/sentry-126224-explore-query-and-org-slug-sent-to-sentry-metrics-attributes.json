@@ -12,7 +12,11 @@
       "finding": "Explore query and org slug sent to Sentry metrics attributes: Drop free-form `search.formatString()` and customer `organization_slug` from Sentry metrics attributes; Explore queries often filter on emails, user IDs, or IPs and will persist unredacted in telemetry."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/126224#discussion_r4159911749"
+    "source": "https://github.com/getsentry/sentry/pull/126224#discussion_r4159911749",
+    "tier_reason": "No attacker; Explore queries and org slug sent to internal metrics telemetry."
   }
 }

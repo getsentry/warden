@@ -12,7 +12,11 @@
       "finding": "load_data_bag inserts EngineData/GameData children with no count cap: EngineData and GameData still populate BTreeMaps from every child with no equivalent of MAX_CUSTOM_NODES, so crafted context XML can retain unbounded entries the same way RuntimeProperties.custom could before this fix."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/symbolic/pull/1072#discussion_r4063236264"
+    "source": "https://github.com/getsentry/symbolic/pull/1072#discussion_r4063236264",
+    "tier_reason": "Crash-report entries grow memory only linearly; a size-capped parse path exists and likely bounds it."
   }
 }

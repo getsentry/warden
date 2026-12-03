@@ -1,0 +1,24 @@
+{
+  "given": "agentsConfigSchema in config/schema.ts types `skills` as z.record(z.string(), ...) with no key constraint. runInstall in cli/commands/install.ts (and runUpdate, for git-locked skills) copies each skill to join(<project>/.agents/skills, name) through copyDir, which first runs rm(dest, {recursive: true, force: true}). An agents.toml in an untrusted repo with a skill key like \"../../../.ssh\" and source = \"path:<dir in repo>\" makes `dotagents install` delete a directory outside the project, such as ~/.ssh when the project sits directly under the home directory, and replace it with attacker files.",
+  "files": [
+    "src/config/schema.ts",
+    "src/cli/commands/install.ts",
+    "src/utils/fs.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/dotagents",
+    "ref": "f17bb9edbe132b67e1987c74d9991d167b16dcf9"
+  },
+  "should_find": [
+    {
+      "finding": "agentsConfigSchema in config/schema.ts types `skills` as z.record(z.string(), ...) with no key constraint. runInstall in cli/commands/install.ts (and runUpdate, for git-locked skills) copies each skill to join(<project>/.agents/skills, name) through copyDir, which first runs rm(dest, {recursive: true, force: true}). An agents.toml in an untrusted repo with a skill key like \"../../../.ssh\" and source = \"path:<dir in repo>\" makes `dotagents install` delete a directory outside the project, such as ~/.ssh when the project sits directly under the home directory, and replace it with attacker files."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/dotagents/commit/461da846ce520b49b17f66ce00c5859a1a04a644",
+    "tier_reason": "A repo's agents.toml gets arbitrary directory delete and overwrite as the user who installs its skills."
+  }
+}

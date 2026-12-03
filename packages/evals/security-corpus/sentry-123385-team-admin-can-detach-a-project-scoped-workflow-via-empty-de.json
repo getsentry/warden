@@ -12,7 +12,11 @@
       "finding": "Team admin can detach a project-scoped workflow via empty detectorIds: The detail PUT authorizes the workflow using only its existing detector connections, then permits a team admin to submit detectorIds: [] and remove every connection, converting the workflow into an organization-level workflow despite the POST path rejecting detached workflows without an organization-level write scope."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/123385#discussion_r3909544496"
+    "source": "https://github.com/getsentry/sentry/pull/123385#discussion_r3909544496",
+    "tier_reason": "Team admin already editing the workflow only leaves it inert and detached; no other-team impact."
   }
 }

@@ -12,7 +12,11 @@
       "finding": "Manual job params with customer identifiers posted to Slack: The Slack message embeds the full `params` JSON blob, which can contain customer `organization_ids`, `project_ids`, and other account-specific identifiers from manual job runs."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/snuba/pull/8249#discussion_r3817339404"
+    "source": "https://github.com/getsentry/snuba/pull/8249#discussion_r3817339404",
+    "tier_reason": "No external attacker; customer org and project IDs posted to an internal Slack channel."
   }
 }

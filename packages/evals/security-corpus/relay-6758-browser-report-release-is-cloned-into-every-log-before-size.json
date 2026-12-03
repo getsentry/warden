@@ -12,7 +12,11 @@
       "finding": "Browser-report release is cloned into every log before size validation: An attacker supplies `sentry_release` separately from the capped JSON body, and `expand` makes an owned copy for every parsed report before serializing the full log container."
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6758#discussion_r4693900746"
+    "source": "https://github.com/getsentry/relay/pull/6758#discussion_r4693900746",
+    "tier_reason": "A long sentry_release value times many tiny reports multiplies memory on shared Relay from one request."
   }
 }

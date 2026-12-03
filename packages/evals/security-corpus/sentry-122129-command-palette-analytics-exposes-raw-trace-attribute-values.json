@@ -12,7 +12,11 @@
       "finding": "Command palette analytics exposes raw trace attribute values: The new `FilterActions` in `spansCommandPaletteActions.tsx` creates leaf command-palette actions by fetching raw trace attribute values from `/trace-items/attributes/$key/values/` and assigning each result to `display.label` (e.g., actual `user.email` or `client.ip` values)."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/122129#discussion_r3795930822"
+    "source": "https://github.com/getsentry/sentry/pull/122129#discussion_r3795930822",
+    "tier_reason": "Trace attribute values the user selected, possibly PII, go to internal analytics."
   }
 }

@@ -12,7 +12,11 @@
       "finding": "Customer-linked LLM usage and savings are sent to logs and metrics: For each flagged call site, the candidate log includes organization/project IDs and detailed usage statistics derived from that project's EAP spans; when pricing is available, it also includes estimated savings."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/126363#discussion_r4169125495"
+    "source": "https://github.com/getsentry/sentry/pull/126363#discussion_r4169125495",
+    "tier_reason": "No attacker; per-org LLM usage and savings stats written to internal logs and metrics."
   }
 }

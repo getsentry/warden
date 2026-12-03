@@ -4,6 +4,7 @@ import { describeEval } from 'vitest-evals';
 import { z } from 'zod';
 import { createWardenEvalHarness, createWardenEvalJudge, WardenEvalOutputSchema } from './harness.js';
 import { discoverEvalScenarios, resolveEvalScenarioMeta, type EvalScenarioSetOptions } from './index.js';
+import { EvalScenarioMetadataSchema } from './types.js';
 import { formatEvalTestName } from './names.js';
 import { resolveEvalProvider } from './provider.js';
 
@@ -23,6 +24,7 @@ const CorpusSchema = z.object({
     sha: z.string(),
     summary: z.string(),
     code: z.object({ path: z.string() }),
+    metadata: EvalScenarioMetadataSchema.default({}),
   })),
 });
 
@@ -36,6 +38,7 @@ function loadScenarios(options: EvalScenarioSetOptions) {
     checkout: { repository: finding.repository, ref: finding.sha },
     should_find: [{ finding: finding.summary, required: true }],
     should_not_find: [],
+    metadata: finding.metadata,
   }, CORPUS_PATH, options));
   return [...fromCorpus, ...discoverEvalScenarios(options)];
 }

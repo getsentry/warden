@@ -12,7 +12,11 @@
       "finding": "Type formatter depth cap does not bound structure width or DAG expansion: `remaining_depth` only limits recursion depth; `format_structure` still walks every member with no width/visit cap or memoization, so a small symcache type DAG (shared nested structs with high fan-out) can expand into an exponential `VariableValue` tree and burn CPU/memory on variable extraction."
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/symbolicator/pull/2224#discussion_r4701060580"
+    "source": "https://github.com/getsentry/symbolicator/pull/2224#discussion_r4701060580",
+    "tier_reason": "Small crafted symcache type graph expands exponentially, burning shared symbolicator CPU and memory."
   }
 }

@@ -12,7 +12,11 @@
       "finding": "OTLP expanded-size cap ignores per-log heap overhead: A sub-12 MiB OTLP payload can expand into millions of retained `OurLog` objects: the default operation limit is 3 million, while the expanded-size check counts canonical field bytes rather than object and container overhead."
     }
   ],
+  "metadata": {
+    "tier": "must_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/relay/pull/6713#discussion_r4615924776"
+    "source": "https://github.com/getsentry/relay/pull/6713#discussion_r4615924776",
+    "tier_reason": "A sub-12 MiB OTLP payload expands to millions of OurLogs whose overhead goes uncounted, risking OOM."
   }
 }

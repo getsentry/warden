@@ -12,7 +12,11 @@
       "finding": "DELETE endpoint still trusts client-controlled cross_org_query to bypass quotas: The `cross_org_query` strip added for SNQL requests is not mirrored on the `DELETE` endpoint, so an authenticated caller can still skip delete allocation quotas by sending the flag in `tenant_ids`."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/snuba/pull/8363#discussion_r3818203857"
+    "source": "https://github.com/getsentry/snuba/pull/8363#discussion_r3818203857",
+    "tier_reason": "Only internal Snuba callers can set cross_org_query to skip delete quotas."
   }
 }

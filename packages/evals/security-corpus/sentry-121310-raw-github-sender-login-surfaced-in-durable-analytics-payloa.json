@@ -12,7 +12,11 @@
       "finding": "Raw GitHub sender_login surfaced in durable analytics payload: `_fold_open_head` and `_fold_sync_chain` now store raw `sender_login` in the activity document so it can be included in the `ci_head_results` JSON sent to BigQuery via `PrCloseMetricsEvent`."
     }
   ],
+  "metadata": {
+    "tier": "nice_to_have"
+  },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/121310#discussion_r3751946483"
+    "source": "https://github.com/getsentry/sentry/pull/121310#discussion_r3751946483",
+    "tier_reason": "GitHub usernames go to internal BigQuery analytics."
   }
 }
