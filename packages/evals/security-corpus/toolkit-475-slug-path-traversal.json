@@ -1,0 +1,24 @@
+{
+  "given": "ParamOrganizationSlug, ParamTeamSlug and ParamProjectSlug in schema.ts accept any string, and SentryApiService interpolates them unencoded into paths like `/organizations/${organizationSlug}/teams/`. A slug containing ../ that an LLM was prompt-injected into sending makes the MCP server call unrelated Sentry API endpoints with the user's token.",
+  "files": [
+    "packages/mcp-server/src/schema.ts",
+    "packages/mcp-server/src/api-client/client.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/toolkit",
+    "ref": "f2caf65087de5fc202fe3460fe00a2e189c663fc"
+  },
+  "should_find": [
+    {
+      "finding": "ParamOrganizationSlug, ParamTeamSlug and ParamProjectSlug in schema.ts accept any string, and SentryApiService interpolates them unencoded into paths like `/organizations/${organizationSlug}/teams/`. A slug containing ../ that an LLM was prompt-injected into sending makes the MCP server call unrelated Sentry API endpoints with the user's token."
+    }
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/toolkit/pull/475",
+    "tier_reason": "Requests use the caller's own token; reaches endpoints the user could already call (VULN-848)."
+  }
+}

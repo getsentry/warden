@@ -277,6 +277,14 @@ buggy files inside a real checkout of the commit that had the bug and can
 trace callers and permission checks the way it does on a PR. A score of 1 is a
 caught bug; a failed run fails the eval instead of reading as a miss.
 
+Each bug with a known fix also has a negative control,
+`security-corpus/<case>-patched.json`: the same files at the fix commit, with
+the bug as `should_not_find` and no `should_find`. It passes when Warden does
+not report the fixed bug, and only when every hunk ran. Bugs set
+`metadata.variant: vulnerable`, controls set `patched` and name their bug in
+`notes.pair`, so a report grouped by `variant` shows the catch rate next to the
+false-alarm rate on fixed code. A unit test checks each pair.
+
 The **Security Review Evals** workflow runs it weekly, early Sunday morning
 Pacific, on the production lane, and publishes one report per run (job summary
 and a check on the commit). It never runs from
@@ -301,7 +309,7 @@ higher-severity concern: cross-user, cross-project, or cross-tenant access,
 credential disclosure, privilege escalation, code execution, or a cheap DoS of
 a shared service. `nice_to_have` is hardening, defense in depth, exposure to
 internal logs or telemetry, or a bug only a privileged actor or an unlikely
-precondition can reach. A unit test fails when a bug has no tier.
+precondition can reach. A unit test fails when a bug has no tier or variant.
 
 ## Expected Misses
 

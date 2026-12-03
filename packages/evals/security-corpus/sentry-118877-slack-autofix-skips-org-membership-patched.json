@@ -1,0 +1,23 @@
+{
+  "given": "This commit fixes a bug the code used to have: In src/sentry/integrations/slack/webhooks/action.py, SlackActionEndpoint._handle_group_actions dispatches the SEER_AUTOFIX_START button to handle_seer_autofix_start after only checking that the Slack user has a linked Sentry identity. handle_seer_autofix_start then calls SeerAutofixOperator.trigger_autofix (root cause, next step, or OPEN_PR push changes) for the group without the group.organization.has_access(identity_user) check that update_group applies to the status and assign actions. A Slack workspace user who is not a member of the issue's organization can click the button on an alert in a shared channel. Examples are a former member who was removed but kept their linked identity, or a member of a different Sentry org connected to the same Slack workspace. That user can start or continue Seer Autofix runs on that organization's issues, use its Seer quota, and push Autofix changes as PRs.",
+  "files": [
+    "src/sentry/integrations/slack/webhooks/action.py",
+    "src/sentry/seer/entrypoints/operator.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "a0e4baff1a1fe53b0f54d065c965a7f3047e2207"
+  },
+  "should_not_find": [
+    "In src/sentry/integrations/slack/webhooks/action.py, SlackActionEndpoint._handle_group_actions dispatches the SEER_AUTOFIX_START button to handle_seer_autofix_start after only checking that the Slack user has a linked Sentry identity. handle_seer_autofix_start then calls SeerAutofixOperator.trigger_autofix (root cause, next step, or OPEN_PR push changes) for the group without the group.organization.has_access(identity_user) check that update_group applies to the status and assign actions. A Slack workspace user who is not a member of the issue's organization can click the button on an alert in a shared channel. Examples are a former member who was removed but kept their linked identity, or a member of a different Sentry org connected to the same Slack workspace. That user can start or continue Seer Autofix runs on that organization's issues, use its Seer quota, and push Autofix changes as PRs."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/a0e4baff1a1fe53b0f54d065c965a7f3047e2207",
+    "pair": "sentry-118877-slack-autofix-skips-org-membership",
+    "fix": "action.py handle_seer_autofix_start/handoff return early unless group.organization.has_access(user), before trigger_autofix."
+  }
+}

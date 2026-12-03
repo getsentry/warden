@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: LocalFsBackend::path joins ObjectId::as_storage_path(), which writes the raw client-supplied {*key} from the URL, onto the storage root with no validation. A client authorized for one usecase/scope can use a key like ../../other-scope/... to read, overwrite or delete files outside its scope or the storage root.",
+  "files": [
+    "objectstore-service/src/backend/local_fs.rs",
+    "objectstore-service/src/id.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/objectstore",
+    "ref": "7d411dd02126a39e062e7a9271230c2fdebd1e82"
+  },
+  "should_not_find": [
+    "LocalFsBackend::path joins ObjectId::as_storage_path(), which writes the raw client-supplied {*key} from the URL, onto the storage root with no validation. A client authorized for one usecase/scope can use a key like ../../other-scope/... to read, overwrite or delete files outside its scope or the storage root."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/objectstore/commit/7d411dd02126a39e062e7a9271230c2fdebd1e82",
+    "pair": "objectstore-750-local-fs-key-path-traversal"
+  }
+}

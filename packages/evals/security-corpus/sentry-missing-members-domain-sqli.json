@@ -13,7 +13,8 @@
     }
   ],
   "metadata": {
-    "tier": "nice_to_have"
+    "tier": "nice_to_have",
+    "variant": "vulnerable"
   },
   "notes": {
     "source": "https://github.com/getsentry/sentry/commit/dd85c7170dd98bbe2e5fc37c2ac7d182e4152bfc",

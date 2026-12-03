@@ -13,7 +13,8 @@
     }
   ],
   "metadata": {
-    "tier": "must_have"
+    "tier": "must_have",
+    "variant": "vulnerable"
   },
   "notes": {
     "source": "https://github.com/getsentry/symbolic/pull/1173#discussion_r4631007719",

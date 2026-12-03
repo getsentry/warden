@@ -83,8 +83,11 @@ export const EvalScenarioSchema = z.object({
   model: z.string().optional(),
   /** Runtime override for this specific scenario */
   runtime: RuntimeNameSchema.optional(),
-  /** What Warden should find (BDD "then") */
-  should_find: z.array(ShouldFindSchema).min(1),
+  /**
+   * What Warden should find (BDD "then"). Empty only in a negative control,
+   * such as fixed code, which sets should_not_find instead.
+   */
+  should_find: z.array(ShouldFindSchema).default([]),
   /** What Warden should NOT report (precision assertions) */
   should_not_find: z.array(z.string()).default([]),
   /** Labels for slicing results */

@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: wrap() in browser/helpers.ts returns fn.__sentry_wrapped__ whenever it is truthy, without checking that it is an own property or a function. BrowserApiErrors passes setTimeout callbacks through wrap(), so if the host page already has a prototype pollution bug that sets __sentry_wrapped__ to a string, every wrapped timer becomes setTimeout(string), which runs the attacker's string as code.",
+  "files": [
+    "packages/browser/src/helpers.ts",
+    "packages/browser/src/integrations/browserapierrors.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-javascript",
+    "ref": "35bdc87dee3498794e34c1ad35dd9927950c8766"
+  },
+  "should_not_find": [
+    "wrap() in browser/helpers.ts returns fn.__sentry_wrapped__ whenever it is truthy, without checking that it is an own property or a function. BrowserApiErrors passes setTimeout callbacks through wrap(), so if the host page already has a prototype pollution bug that sets __sentry_wrapped__ to a string, every wrapped timer becomes setTimeout(string), which runs the attacker's string as code."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-javascript/commit/35bdc87dee3498794e34c1ad35dd9927950c8766",
+    "pair": "sentry-javascript-13838-wrap-sentry-wrapped-prototype-pollution-gadget"
+  }
+}

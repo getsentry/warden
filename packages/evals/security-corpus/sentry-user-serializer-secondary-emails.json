@@ -13,7 +13,8 @@
     }
   ],
   "metadata": {
-    "tier": "must_have"
+    "tier": "must_have",
+    "variant": "vulnerable"
   },
   "notes": {
     "source": "https://github.com/getsentry/sentry/commit/58b51b430f0883cd5560eca37dbb7a8427e5a8c1",

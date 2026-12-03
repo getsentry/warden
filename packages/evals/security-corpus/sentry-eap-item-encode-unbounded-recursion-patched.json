@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: _encode_value recurses into lists, tuples, and dicts from event data without a depth limit, so a deeply nested attribute in an ingested event exceeds protobuf nesting limits or Python recursion limits and fails serialization for that event",
+  "files": [
+    "src/sentry/eventstream/item_helpers.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "57f0df6e319f9de3718e0e9804eb65ffc07aca3e"
+  },
+  "should_not_find": [
+    "_encode_value recurses into lists, tuples, and dicts from event data without a depth limit, so a deeply nested attribute in an ingested event exceeds protobuf nesting limits or Python recursion limits and fails serialization for that event"
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/57f0df6e319f9de3718e0e9804eb65ffc07aca3e",
+    "pair": "sentry-eap-item-encode-unbounded-recursion",
+    "fix": "item_helpers.py:20 _ENCODE_MAX_DEPTH=6; deeper values json-stringified"
+  }
+}

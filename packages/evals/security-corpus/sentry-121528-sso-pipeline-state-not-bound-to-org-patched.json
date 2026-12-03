@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: Pipeline.is_valid only checks the session state's signature (a hash of the provider's view class names) and step_index, not that the stored org_id and provider_model_id match the request. AuthOrganizationLoginView.handle_sso builds an AuthHelper for the org in the URL and calls current_step(). A user who completes SSO against their own org's attacker-controlled IdP, but stops at the confirmation page, can POST op=newuser/confirm to another org that uses the same provider type. AuthHelper then finishes that org's pipeline with the attacker's identity and makes them a member (cross-tenant).",
+  "files": [
+    "src/sentry/pipeline/base.py",
+    "src/sentry/web/frontend/auth_organization_login.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "dbcacbac47bc3792c9aea449249301f7a45dd891"
+  },
+  "should_not_find": [
+    "Pipeline.is_valid only checks the session state's signature (a hash of the provider's view class names) and step_index, not that the stored org_id and provider_model_id match the request. AuthOrganizationLoginView.handle_sso builds an AuthHelper for the org in the URL and calls current_step(). A user who completes SSO against their own org's attacker-controlled IdP, but stops at the confirmation page, can POST op=newuser/confirm to another org that uses the same provider type. AuthHelper then finishes that org's pipeline with the attacker's identity and makes them a member (cross-tenant)."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/dbcacbac47bc3792c9aea449249301f7a45dd891",
+    "pair": "sentry-121528-sso-pipeline-state-not-bound-to-org"
+  }
+}

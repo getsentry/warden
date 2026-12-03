@@ -1,0 +1,21 @@
+{
+  "given": "This commit fixes a bug the code used to have: parseCookieHeader in core/utils/request.ts splits a Cookie header only on '; ' and turns a segment without '=' into a name with an empty value. For a header like a=1;session=TOKEN (no space), the whole rest becomes the value of cookie a, and a bare nameless token becomes a cookie name. Neither reaches the sensitive-cookie-name filter in httpHeadersToSpanAttributes, so the session token is recorded verbatim in the http.request.header.cookie span attribute.",
+  "files": [
+    "packages/core/src/utils/request.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-javascript",
+    "ref": "566e06a4a2bddd4b60ed7ae231c9e02fafd13094"
+  },
+  "should_not_find": [
+    "parseCookieHeader in core/utils/request.ts splits a Cookie header only on '; ' and turns a segment without '=' into a name with an empty value. For a header like a=1;session=TOKEN (no space), the whole rest becomes the value of cookie a, and a bare nameless token becomes a cookie name. Neither reaches the sensitive-cookie-name filter in httpHeadersToSpanAttributes, so the session token is recorded verbatim in the http.request.header.cookie span attribute."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-javascript/commit/566e06a4a2bddd4b60ed7ae231c9e02fafd13094",
+    "pair": "sentry-javascript-24090-cookie-header-split-leaks-session-token"
+  }
+}

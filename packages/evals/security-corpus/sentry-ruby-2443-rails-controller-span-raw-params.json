@@ -1,0 +1,23 @@
+{
+  "given": "ControllerTransaction#sentry_around_action always sets the controller span's params data to request.params. Every traced request sends raw form and query params, including login passwords and tokens, to Sentry, ignoring both send_default_pii=false and Rails filter_parameters.",
+  "files": [
+    "sentry-rails/lib/sentry/rails/controller_transaction.rb"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-ruby",
+    "ref": "1c431f07f489be355e081cd2f78b6f5cbf98a9ea"
+  },
+  "should_find": [
+    {
+      "finding": "ControllerTransaction#sentry_around_action always sets the controller span's params data to request.params. Every traced request sends raw form and query params, including login passwords and tokens, to Sentry, ignoring both send_default_pii=false and Rails filter_parameters."
+    }
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-ruby/pull/2443",
+    "tier_reason": "No attacker; secrets go to the app's own Sentry project by default."
+  }
+}

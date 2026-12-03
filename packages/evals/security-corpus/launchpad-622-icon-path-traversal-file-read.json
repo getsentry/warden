@@ -1,0 +1,25 @@
+{
+  "given": "APK.get_app_icon and AAB.get_app_icon join the manifest's android:icon value (resolved from the uploaded app's own resource table) onto the extract dir with no containment check and read non-XML targets raw. _process_app_icon then uploads those bytes as the app icon. A user who uploads a crafted build for size analysis can point the icon at ../../ or an absolute path and read files from the shared launchpad worker, such as /proc/self/environ.",
+  "files": [
+    "src/launchpad/artifacts/android/apk.py",
+    "src/launchpad/artifacts/android/aab.py",
+    "src/launchpad/artifact_processor.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/launchpad",
+    "ref": "46fbdf6f43daec79e045345e4fe9de7a75f7fc75"
+  },
+  "should_find": [
+    {
+      "finding": "APK.get_app_icon and AAB.get_app_icon join the manifest's android:icon value (resolved from the uploaded app's own resource table) onto the extract dir with no containment check and read non-XML targets raw. _process_app_icon then uploads those bytes as the app icon. A user who uploads a crafted build for size analysis can point the icon at ../../ or an absolute path and read files from the shared launchpad worker, such as /proc/self/environ."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/launchpad/pull/622",
+    "tier_reason": "Arbitrary server file read returned to the uploader; can disclose service credentials."
+  }
+}

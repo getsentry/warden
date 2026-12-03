@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: maybe_decompress_file in download/compression.rs fully decompresses every downloaded file that starts with zstd, gzip, zlib, zip or cab magic into a temp file with no output limit. fetch_file calls it on every symbol-source download. A user-configured custom symbol server or a scraped source can serve a tiny compression bomb and fill the shared Symbolicator's disk.",
+  "files": [
+    "crates/symbolicator-service/src/download/compression.rs",
+    "crates/symbolicator-service/src/download/fetch_file.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/symbolicator",
+    "ref": "9e652f3be352c4fe193d478d624a8e37e4f950e0"
+  },
+  "should_not_find": [
+    "maybe_decompress_file in download/compression.rs fully decompresses every downloaded file that starts with zstd, gzip, zlib, zip or cab magic into a temp file with no output limit. fetch_file calls it on every symbol-source download. A user-configured custom symbol server or a scraped source can serve a tiny compression bomb and fill the shared Symbolicator's disk."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/symbolicator/commit/9e652f3be352c4fe193d478d624a8e37e4f950e0",
+    "pair": "symbolicator-1993-download-decompression-unbounded"
+  }
+}

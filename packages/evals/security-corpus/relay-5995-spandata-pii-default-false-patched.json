@@ -1,0 +1,21 @@
+{
+  "given": "This commit fixes a bug the code used to have: SpanData in protocol/span.rs is declared #[metastructure(trim = false)] with no pii default, so every field without an explicit pii attribute, including url.full, url.query and http.query, is treated as pii=false. Project and org data-scrubbing rules never reach them, so query strings with secrets or PII are stored even when the customer configured scrubbing.",
+  "files": [
+    "relay-event-schema/src/protocol/span.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/relay",
+    "ref": "51c8cf8cb4a1632ce8e396fe98fe1aa779db1245"
+  },
+  "should_not_find": [
+    "SpanData in protocol/span.rs is declared #[metastructure(trim = false)] with no pii default, so every field without an explicit pii attribute, including url.full, url.query and http.query, is treated as pii=false. Project and org data-scrubbing rules never reach them, so query strings with secrets or PII are stored even when the customer configured scrubbing."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/relay/commit/51c8cf8cb4a1632ce8e396fe98fe1aa779db1245",
+    "pair": "relay-5995-spandata-pii-default-false"
+  }
+}

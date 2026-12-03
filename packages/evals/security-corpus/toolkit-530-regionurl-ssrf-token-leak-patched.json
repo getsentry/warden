@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: apiServiceFromContext in tool-helpers/api.ts takes host from the tool's regionUrl argument and checks only that it parses with an http(s) scheme. SentryApiService then sends Authorization: Bearer <user's Sentry token> to https://<host>/api/0. A regionUrl injected through prompt injection makes the MCP server send the user's Sentry access token to any host it names.",
+  "files": [
+    "packages/mcp-server/src/internal/tool-helpers/api.ts",
+    "packages/mcp-server/src/api-client/client.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/toolkit",
+    "ref": "a4cc835bd2a2292c49b06822b4b51bfa83632622"
+  },
+  "should_not_find": [
+    "apiServiceFromContext in tool-helpers/api.ts takes host from the tool's regionUrl argument and checks only that it parses with an http(s) scheme. SentryApiService then sends Authorization: Bearer <user's Sentry token> to https://<host>/api/0. A regionUrl injected through prompt injection makes the MCP server send the user's Sentry access token to any host it names."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/toolkit/commit/a4cc835bd2a2292c49b06822b4b51bfa83632622",
+    "pair": "toolkit-530-regionurl-ssrf-token-leak"
+  }
+}

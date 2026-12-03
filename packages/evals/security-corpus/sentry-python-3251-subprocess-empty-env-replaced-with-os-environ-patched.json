@@ -1,0 +1,21 @@
+{
+  "given": "This commit fixes a bug the code used to have: sentry_patched_popen_init adds trace propagation env vars by rebuilding env with dict(x or os.environ) whenever propagation headers exist. When the app passes env={} to isolate a child process, the empty dict is falsy, so the child gets the parent's entire environment, secrets included.",
+  "files": [
+    "sentry_sdk/integrations/stdlib.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-python",
+    "ref": "763e40aa4cb57ecced467f48f78f335c87e9bdff"
+  },
+  "should_not_find": [
+    "sentry_patched_popen_init adds trace propagation env vars by rebuilding env with dict(x or os.environ) whenever propagation headers exist. When the app passes env={} to isolate a child process, the empty dict is falsy, so the child gets the parent's entire environment, secrets included."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-python/commit/763e40aa4cb57ecced467f48f78f335c87e9bdff",
+    "pair": "sentry-python-3251-subprocess-empty-env-replaced-with-os-environ"
+  }
+}

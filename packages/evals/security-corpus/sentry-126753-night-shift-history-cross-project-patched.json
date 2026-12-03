@@ -1,0 +1,23 @@
+{
+  "given": "This commit fixes a bug the code used to have: OrganizationSeerWorkflowsEndpoint.get in seer/endpoints/organization_seer_workflows.py, when organizations:seer-night-shift is enabled, ORs in every agentic-triage (or config-less) SeerWorkflowRun in the organization without calling get_projects or filtering by the caller's accessible projects, and SeerNightShiftRunSerializer then loads each result's Group by id and returns its title, qualified short id, triage reason, skip reason and linked pull requests. Any org member with org:read in a closed-membership org can GET /organizations/{org}/seer/workflows/ and read issue titles and triage details for projects whose teams they do not belong to.",
+  "files": [
+    "src/sentry/seer/endpoints/organization_seer_workflows.py",
+    "src/sentry/api/serializers/models/seer_agentic_triage_run.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "06812f5419a7b678dda5629a17b357a7e5e3330e"
+  },
+  "should_not_find": [
+    "OrganizationSeerWorkflowsEndpoint.get in seer/endpoints/organization_seer_workflows.py, when organizations:seer-night-shift is enabled, ORs in every agentic-triage (or config-less) SeerWorkflowRun in the organization without calling get_projects or filtering by the caller's accessible projects, and SeerNightShiftRunSerializer then loads each result's Group by id and returns its title, qualified short id, triage reason, skip reason and linked pull requests. Any org member with org:read in a closed-membership org can GET /organizations/{org}/seer/workflows/ and read issue titles and triage details for projects whose teams they do not belong to."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/06812f5419a7b678dda5629a17b357a7e5e3330e",
+    "pair": "sentry-126753-night-shift-history-cross-project",
+    "fix": "get() filters runs to accessible projects; serializer renamed from seer_night_shift_run.py"
+  }
+}

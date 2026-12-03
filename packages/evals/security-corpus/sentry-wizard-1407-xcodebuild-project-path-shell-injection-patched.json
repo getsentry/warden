@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: MacOSSystemHelpers.readXcodeBuildSettings runs execSync with a shell string that wraps the .xcodeproj path in double quotes and escapes only backslash and double quote, so $(...) and backticks still expand. XcodeProject.getBuildProductsDirectoryPath calls it when resolving a BUILT_PRODUCTS_DIR-relative file or group (for example from getSourceFilesForTarget). A checkout whose project directory is named like $(touch pwned).xcodeproj, with such a reference in its pbxproj, runs arbitrary commands when the developer runs the wizard on it.",
+  "files": [
+    "src/apple/macos-system-helper.ts",
+    "src/apple/xcode-manager.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-wizard",
+    "ref": "39d3b093c067f9d4a88dd41e0f15e00b5908d413"
+  },
+  "should_not_find": [
+    "MacOSSystemHelpers.readXcodeBuildSettings runs execSync with a shell string that wraps the .xcodeproj path in double quotes and escapes only backslash and double quote, so $(...) and backticks still expand. XcodeProject.getBuildProductsDirectoryPath calls it when resolving a BUILT_PRODUCTS_DIR-relative file or group (for example from getSourceFilesForTarget). A checkout whose project directory is named like $(touch pwned).xcodeproj, with such a reference in its pbxproj, runs arbitrary commands when the developer runs the wizard on it."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-wizard/commit/39d3b093c067f9d4a88dd41e0f15e00b5908d413",
+    "pair": "sentry-wizard-1407-xcodebuild-project-path-shell-injection"
+  }
+}

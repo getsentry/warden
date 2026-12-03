@@ -1,0 +1,23 @@
+{
+  "given": "In AuthIdentityHandler.handle_unknown_identity the gate `op == \"confirm\" and self.user.is_authenticated` checks the user resolved from the IdP-asserted email (any real User is 'authenticated'), not the requester's session. Anyone completing SSO through an attacker-controlled IdP that asserts a victim's email can post op=confirm. handle_attach_identity then links the identity to the victim and logs them in as the victim (unless the victim has 2FA).",
+  "files": [
+    "src/sentry/auth/helper.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "03b6f6bc2c16e2ef75b087f9849006c5ae29de8f"
+  },
+  "should_find": [
+    {
+      "finding": "In AuthIdentityHandler.handle_unknown_identity the gate `op == \"confirm\" and self.user.is_authenticated` checks the user resolved from the IdP-asserted email (any real User is 'authenticated'), not the requester's session. Anyone completing SSO through an attacker-controlled IdP that asserts a victim's email can post op=confirm. handle_attach_identity then links the identity to the victim and logs them in as the victim (unless the victim has 2FA)."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/83407",
+    "tier_reason": "Account takeover of any user by email via attacker-controlled SAML IdP (GHSA-7pq6-v88g-wf3w)."
+  }
+}

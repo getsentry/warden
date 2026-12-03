@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: AuthHelper._finish_setup_pipeline calls auth_handler(identity).handle_attach_identity(om) with the IdP-asserted identity, and AuthIdentityHandler.user resolves the user from the IdP email before falling back to the session user. An org owner setting up SAML with a malicious IdP that asserts a victim's email creates an AuthIdentity for the victim's account with an attacker-controlled ident, then signs in as the victim.",
+  "files": [
+    "src/sentry/auth/helper.py",
+    "src/sentry/auth/email.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "0c67558ae7fe08738912d4c5233b53ead048da3b"
+  },
+  "should_not_find": [
+    "AuthHelper._finish_setup_pipeline calls auth_handler(identity).handle_attach_identity(om) with the IdP-asserted identity, and AuthIdentityHandler.user resolves the user from the IdP email before falling back to the session user. An org owner setting up SAML with a malicious IdP that asserts a victim's email creates an AuthIdentity for the victim's account with an attacker-controlled ident, then signs in as the victim."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/0c67558ae7fe08738912d4c5233b53ead048da3b",
+    "pair": "sentry-113720-sso-setup-links-idp-asserted-email-user"
+  }
+}

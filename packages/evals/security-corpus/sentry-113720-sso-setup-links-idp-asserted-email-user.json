@@ -1,0 +1,24 @@
+{
+  "given": "AuthHelper._finish_setup_pipeline calls auth_handler(identity).handle_attach_identity(om) with the IdP-asserted identity, and AuthIdentityHandler.user resolves the user from the IdP email before falling back to the session user. An org owner setting up SAML with a malicious IdP that asserts a victim's email creates an AuthIdentity for the victim's account with an attacker-controlled ident, then signs in as the victim.",
+  "files": [
+    "src/sentry/auth/helper.py",
+    "src/sentry/auth/email.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "e217316cf76ceb6f46e7a7a27699c90fb4ef594d"
+  },
+  "should_find": [
+    {
+      "finding": "AuthHelper._finish_setup_pipeline calls auth_handler(identity).handle_attach_identity(om) with the IdP-asserted identity, and AuthIdentityHandler.user resolves the user from the IdP email before falling back to the session user. An org owner setting up SAML with a malicious IdP that asserts a victim's email creates an AuthIdentity for the victim's account with an attacker-controlled ident, then signs in as the victim."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/113720",
+    "tier_reason": "Malicious IdP in attacker's own org takes over any user account by email (GHSA-rcmw-7mc7-3rj7)."
+  }
+}
