@@ -178,11 +178,24 @@ export const AntiExpectationVerdictSchema = z.object({
 export type AntiExpectationVerdict = z.infer<typeof AntiExpectationVerdictSchema>;
 
 /**
+ * Judge verdict for a single agent finding.
+ */
+export const FindingVerdictSchema = z.object({
+  /** The should_find assertion this finding describes, or null when it matches none */
+  matchedExpectationIndex: z.number().int().nonnegative().nullable(),
+  /** Brief reasoning from the judge */
+  reasoning: z.string(),
+});
+export type FindingVerdict = z.infer<typeof FindingVerdictSchema>;
+
+/**
  * Complete judge response for an eval.
  */
 export const JudgeResponseSchema = z.object({
   expectations: z.array(ExpectationVerdictSchema),
   antiExpectations: z.array(AntiExpectationVerdictSchema),
+  /** One verdict per agent finding, in order. Empty when the judge gave none. */
+  findings: z.array(FindingVerdictSchema).default([]),
 });
 export type JudgeResponse = z.infer<typeof JudgeResponseSchema>;
 

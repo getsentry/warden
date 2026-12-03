@@ -23,6 +23,11 @@ with `src/sentry-evals.ts`: `pnpm evals` as the `warden` dataset, and the
 weekly security corpus as `warden-security-corpus`. The upload needs the
 `SENTRY_EVALS_API_KEY` secret and is skipped without it.
 
+The judge also matches each finding to an expected bug. Findings that match
+none are counted as `unmatchedFindings` in the judge's metadata, with their
+titles, and uploaded as the `unmatched_findings` attribute. They are
+unverified: a false positive, or a real bug the scenario doesn't list.
+
 ## Recordings
 
 Evals send model traffic through [Roach](https://github.com/getsentry/roach).

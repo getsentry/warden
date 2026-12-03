@@ -78,6 +78,17 @@ function optionalString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
+/**
+ * Findings that matched no expected bug across the case's judges, or null when
+ * no judge counted them.
+ */
+function unmatchedFindingCount(scores: { metadata?: Json }[] | undefined): number | null {
+  const counts = (scores ?? [])
+    .map((score) => score.metadata?.['unmatchedFindings'])
+    .filter((count): count is number => typeof count === 'number');
+  return counts.length > 0 ? counts.reduce((sum, count) => sum + count, 0) : null;
+}
+
 /** Count model and tool spans in a case's recorded traces. Omit them when nothing was traced. */
 function traceMetrics(traces: Trace[] | undefined): Record<string, number> {
   const spans = (traces ?? []).flatMap((trace) => trace.spans ?? []);
@@ -131,6 +142,7 @@ function scenarioResult(file: string, assertion: Assertion): Scenario {
       test: assertion.fullName,
       model: usage?.model,
       provider: usage?.provider,
+      unmatched_findings: unmatchedFindingCount(evaluation?.scores),
     },
     duration_seconds: (assertion.duration ?? 0) / 1000,
     otel_metrics: usage?.model
