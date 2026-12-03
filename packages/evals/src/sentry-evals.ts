@@ -79,6 +79,17 @@ function optionalString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
+/**
+ * Findings that matched no expected bug across the case's judges, or null when
+ * no judge counted them.
+ */
+function unmatchedFindingCount(scores: { metadata?: Json }[] | undefined): number | null {
+  const counts = (scores ?? [])
+    .map((score) => score.metadata?.['unmatchedFindings'])
+    .filter((count): count is number => typeof count === 'number');
+  return counts.length > 0 ? counts.reduce((sum, count) => sum + count, 0) : null;
+}
+
 /** Count model and tool spans in a case's recorded traces. Omit them when nothing was traced. */
 function traceMetrics(traces: Trace[] | undefined): Record<string, number> {
   const spans = (traces ?? []).flatMap((trace) => trace.spans ?? []);
@@ -121,17 +132,27 @@ function scenarioResult(file: string, assertion: Assertion): Scenario {
       ]
         .filter(Boolean)
         .join('\n') || null,
-    scores: (evaluation?.scores ?? []).map((score, index) => ({
-      name: score.name ?? `judge-${index + 1}`,
-      score: score.score ?? null,
-      label: optionalString(score.metadata?.['label']),
-      explanation: optionalString(score.metadata?.['rationale']),
-    })),
+    scores: (evaluation?.scores ?? []).flatMap((score, index) => {
+      const name = score.name ?? `judge-${index + 1}`;
+      const precision = score.metadata?.['precision'];
+      return [
+        {
+          name,
+          score: score.score ?? null,
+          label: optionalString(score.metadata?.['label']),
+          explanation: optionalString(score.metadata?.['rationale']),
+        },
+        // A separate score, so Sentry Evals averages and compares it per run.
+        // It is not a pass rule: status above reads only the judge scores.
+        ...(typeof precision === 'number' ? [{ name: `${name}.precision`, score: precision }] : []),
+      ];
+    }),
     attributes: {
       file,
       test: assertion.fullName,
       model: usage?.model,
       provider: usage?.provider,
+      unmatched_findings: unmatchedFindingCount(evaluation?.scores),
     },
     duration_seconds: (assertion.duration ?? 0) / 1000,
     otel_metrics: usage?.model

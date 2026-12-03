@@ -64,7 +64,7 @@ const passed = {
         {
           name: 'WardenEvalJudge',
           score: 1,
-          metadata: { rationale: 'All eval assertions passed.' },
+          metadata: { rationale: 'All eval assertions passed.', unmatchedFindings: 2, precision: 1 / 3 },
         },
       ],
     },
@@ -240,7 +240,9 @@ describe('reportEvals', () => {
           label: null,
           explanation: 'All eval assertions passed.',
         },
+        { name: 'WardenEvalJudge.precision', score: 1 / 3 },
       ],
+      attributes: { unmatched_findings: 2 },
       duration_seconds: 1.5,
       conversation_id: 'conv-1',
       otel_metrics: {
@@ -256,6 +258,7 @@ describe('reportEvals', () => {
     });
     expect(wrong).toMatchObject({
       status: 'failed',
+      attributes: { unmatched_findings: null },
       conversation_id: null,
       error: 'Score: 0.00 below threshold: 1.00',
     });

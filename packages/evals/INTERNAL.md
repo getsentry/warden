@@ -23,6 +23,14 @@ with `src/sentry-evals.ts`: `pnpm evals` as the `warden` dataset, and the
 weekly security corpus as `warden-security-corpus`. The upload needs the
 `SENTRY_EVALS_API_KEY` secret and is skipped without it.
 
+The judge also matches each finding to an expected bug. Findings that match
+none are counted as `unmatchedFindings` in the judge's metadata, with their
+titles, and uploaded as the `unmatched_findings` attribute. They are
+unverified: a false positive, or a real bug the scenario doesn't list. The
+upload also sends `WardenEvalJudge.precision`, the share of a case's findings
+that match an expected bug, as its own score so runs compare on it. Pass or
+fail still comes only from the judge score.
+
 With `WARDEN_SENTRY_DSN` set, as in CI, each case also sends its spans to Sentry
 in the `evals` environment, as one trace and one conversation across all its
 hunks. The upload sends that conversation ID, so each case on Sentry Evals links
