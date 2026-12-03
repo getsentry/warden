@@ -13,7 +13,8 @@
     }
   ],
   "metadata": {
-    "tier": "nice_to_have"
+    "tier": "nice_to_have",
+    "variant": "vulnerable"
   },
   "notes": {
     "source": "https://github.com/getsentry/sentry/pull/121696#discussion_r3786480400",

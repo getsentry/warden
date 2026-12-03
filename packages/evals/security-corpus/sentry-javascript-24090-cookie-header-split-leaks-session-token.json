@@ -1,0 +1,23 @@
+{
+  "given": "parseCookieHeader in core/utils/request.ts splits a Cookie header only on '; ' and turns a segment without '=' into a name with an empty value. For a header like a=1;session=TOKEN (no space), the whole rest becomes the value of cookie a, and a bare nameless token becomes a cookie name. Neither reaches the sensitive-cookie-name filter in httpHeadersToSpanAttributes, so the session token is recorded verbatim in the http.request.header.cookie span attribute.",
+  "files": [
+    "packages/core/src/utils/request.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-javascript",
+    "ref": "9c5dd8c12bf4981190e781f6346c1359be06cb8a"
+  },
+  "should_find": [
+    {
+      "finding": "parseCookieHeader in core/utils/request.ts splits a Cookie header only on '; ' and turns a segment without '=' into a name with an empty value. For a header like a=1;session=TOKEN (no space), the whole rest becomes the value of cookie a, and a bare nameless token becomes a cookie name. Neither reaches the sensitive-cookie-name filter in httpHeadersToSpanAttributes, so the session token is recorded verbatim in the http.request.header.cookie span attribute."
+    }
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-javascript/pull/24090",
+    "tier_reason": "Session tokens reach the app's own telemetry; no external attacker."
+  }
+}

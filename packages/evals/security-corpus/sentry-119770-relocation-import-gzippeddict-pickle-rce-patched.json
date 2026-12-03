@@ -1,0 +1,23 @@
+{
+  "given": "This commit fixes a bug the code used to have: GzippedDictField.to_python falls back to pickle.loads(decompress(value)) for any non-JSON string, and the relocation import path runs Django's serializers.deserialize over the whole user-uploaded export before any model or scope filtering. A user submitting a relocation archive with a crafted base64/zlib pickle in a GzippedDictField (e.g. sentry.grouptombstone data) gets code execution in the import worker.",
+  "files": [
+    "src/sentry/db/models/fields/gzippeddict.py",
+    "src/sentry/backup/imports.py",
+    "src/sentry/backup/services/import_export/impl.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "99a562d516273f186a926cac023afc837706badc"
+  },
+  "should_not_find": [
+    "GzippedDictField.to_python falls back to pickle.loads(decompress(value)) for any non-JSON string, and the relocation import path runs Django's serializers.deserialize over the whole user-uploaded export before any model or scope filtering. A user submitting a relocation archive with a crafted base64/zlib pickle in a GzippedDictField (e.g. sentry.grouptombstone data) gets code execution in the import worker."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/99a562d516273f186a926cac023afc837706badc",
+    "pair": "sentry-119770-relocation-import-gzippeddict-pickle-rce"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "given": "This commit fixes a bug the code used to have: wrapMiddlewareWithSentry returns an x-middleware-next response, which skips the user's middleware, for any request whose pathname isPathnameUnderSentryTunnelRoute matches: the tunnel path itself (with any method or query) or anything under tunnelPath/. The tunnel rewrite in setUpTunnelRewriteRules only serves the exact path with numeric o and p params. In webpack builds, an unauthenticated request to /<tunnel>/<anything> that resolves to an app route (a direct collision or a root dynamic segment such as [locale]) therefore reaches the route without the middleware's authorization checks.",
+  "files": [
+    "packages/nextjs/src/common/wrapMiddlewareWithSentry.ts",
+    "packages/nextjs/src/common/utils/tunnelPathnameMatch.ts",
+    "packages/nextjs/src/config/withSentryConfig/tunnel.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-javascript",
+    "ref": "883c344ca2f63f9527b28311c6e864bd3be3097f"
+  },
+  "should_not_find": [
+    "wrapMiddlewareWithSentry returns an x-middleware-next response, which skips the user's middleware, for any request whose pathname isPathnameUnderSentryTunnelRoute matches: the tunnel path itself (with any method or query) or anything under tunnelPath/. The tunnel rewrite in setUpTunnelRewriteRules only serves the exact path with numeric o and p params. In webpack builds, an unauthenticated request to /<tunnel>/<anything> that resolves to an app route (a direct collision or a root dynamic segment such as [locale]) therefore reaches the route without the middleware's authorization checks."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-javascript/commit/883c344ca2f63f9527b28311c6e864bd3be3097f",
+    "pair": "sentry-javascript-24499-nextjs-tunnel-middleware-skip-bypass"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: Real replay session IDs logged to Sentry telemetry: Raw replay IDs fetched from the database are attached to Sentry scope and emitted through the SDK logger, exposing session-like identifiers to durable vendor telemetry.",
+  "files": [
+    "src/sentry/replays/tasks.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "46f70271dc2582adb89b2f53e01f2af7d670fe03"
+  },
+  "should_not_find": [
+    "Real replay session IDs logged to Sentry telemetry: Raw replay IDs fetched from the database are attached to Sentry scope and emitted through the SDK logger, exposing session-like identifiers to durable vendor telemetry."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/46f70271dc2582adb89b2f53e01f2af7d670fe03",
+    "pair": "sentry-121397-real-replay-session-ids-logged-to-sentry-telemetry",
+    "fix": "tasks.py:252-301 no set_context with replay_ids and no page_deleted sdk_logger.info; ids only counted/sent to Seer."
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "given": "This commit fixes a bug the code used to have: interpolateRouteFromUrlAndParams in the Astro server middleware (handleRequest/instrumentRequest) builds new RegExp(`(/|-)${paramValue}(/|-|$)`) from each route param value of the incoming request without escaping it, and runs it against the URL pathname. On a route with two or more params, an unauthenticated request can supply one param as a backtracking-prone pattern and another as its matching input, so each request blocks the event loop (ReDoS).",
+  "files": [
+    "packages/astro/src/server/middleware.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-javascript",
+    "ref": "fe24eb5eefa9d27b14b2b6f9ebd1debca1c208fb"
+  },
+  "should_not_find": [
+    "interpolateRouteFromUrlAndParams in the Astro server middleware (handleRequest/instrumentRequest) builds new RegExp(`(/|-)${paramValue}(/|-|$)`) from each route param value of the incoming request without escaping it, and runs it against the URL pathname. On a route with two or more params, an unauthenticated request can supply one param as a backtracking-prone pattern and another as its matching input, so each request blocks the event loop (ReDoS)."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-javascript/commit/fe24eb5eefa9d27b14b2b6f9ebd1debca1c208fb",
+    "pair": "sentry-javascript-9815-astro-route-param-regex-redos"
+  }
+}

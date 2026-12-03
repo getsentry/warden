@@ -1,0 +1,21 @@
+{
+  "given": "This commit fixes a bug the code used to have: VercelWebhookEndpoint has authentication_classes = () and only post() checks X-Vercel-Signature. delete() reads the team/user id and configuration id from the body and calls _delete, which deletes the matching vercel Integration (or that org's OrganizationIntegration). An unauthenticated caller who knows a Vercel team or user id can uninstall another org's Vercel integration. Legacy installs with metadata['configurations'] also need the configuration id.",
+  "files": [
+    "src/sentry/integrations/vercel/webhook.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "1e9293e2c77bdbc51d8ff87fdc75de4479ee4903"
+  },
+  "should_not_find": [
+    "VercelWebhookEndpoint has authentication_classes = () and only post() checks X-Vercel-Signature. delete() reads the team/user id and configuration id from the body and calls _delete, which deletes the matching vercel Integration (or that org's OrganizationIntegration). An unauthenticated caller who knows a Vercel team or user id can uninstall another org's Vercel integration. Legacy installs with metadata['configurations'] also need the configuration id."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/1e9293e2c77bdbc51d8ff87fdc75de4479ee4903",
+    "pair": "sentry-109974-vercel-webhook-delete-unauthenticated"
+  }
+}

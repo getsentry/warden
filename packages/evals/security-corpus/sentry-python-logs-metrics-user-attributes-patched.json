@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: Client._capture_log and Client._capture_metric copy the isolation scope user's id, username, and email onto every log and metric as user.* attributes without checking should_send_default_pii, so apps with send_default_pii off still send user identities with each log line and metric",
+  "files": [
+    "sentry_sdk/client.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-python",
+    "ref": "5606bb3e58e1c27e2c1e48d6dc69e09e30469897"
+  },
+  "should_not_find": [
+    "Client._capture_log and Client._capture_metric copy the isolation scope user's id, username, and email onto every log and metric as user.* attributes without checking should_send_default_pii, so apps with send_default_pii off still send user identities with each log line and metric"
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-python/commit/5606bb3e58e1c27e2c1e48d6dc69e09e30469897",
+    "pair": "sentry-python-logs-metrics-user-attributes",
+    "fix": "client.py ~L937/~L1001 copy user.* only when should_send_default_pii()"
+  }
+}

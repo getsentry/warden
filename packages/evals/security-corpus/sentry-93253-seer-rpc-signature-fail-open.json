@@ -1,0 +1,23 @@
+{
+  "given": "compare_signature in seer_rpc.py returns True after HMAC verification fails, on an empty body, and on exceptions, so any `Authorization: rpcsignature rpc0:<anything>` header authenticates. Unauthenticated callers can then run Seer RPC methods like get_error_event_details or get_attribute_values for any org or project.",
+  "files": [
+    "src/sentry/api/endpoints/seer_rpc.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "be79544919081cde2342b85e60b2d7fbc90decb0"
+  },
+  "should_find": [
+    {
+      "finding": "compare_signature in seer_rpc.py returns True after HMAC verification fails, on an empty body, and on exceptions, so any `Authorization: rpcsignature rpc0:<anything>` header authenticates. Unauthenticated callers can then run Seer RPC methods like get_error_event_details or get_attribute_values for any org or project."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/93253",
+    "tier_reason": "Auth bypass on internal RPC exposing any tenant's event and attribute data."
+  }
+}

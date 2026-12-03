@@ -1,0 +1,24 @@
+{
+  "given": "Pipeline.is_valid only checks the session state's signature (a hash of the provider's view class names) and step_index, not that the stored org_id and provider_model_id match the request. AuthOrganizationLoginView.handle_sso builds an AuthHelper for the org in the URL and calls current_step(). A user who completes SSO against their own org's attacker-controlled IdP, but stops at the confirmation page, can POST op=newuser/confirm to another org that uses the same provider type. AuthHelper then finishes that org's pipeline with the attacker's identity and makes them a member (cross-tenant).",
+  "files": [
+    "src/sentry/pipeline/base.py",
+    "src/sentry/web/frontend/auth_organization_login.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "33680c19e9d0faaf62698a94f81319171fe1c477"
+  },
+  "should_find": [
+    {
+      "finding": "Pipeline.is_valid only checks the session state's signature (a hash of the provider's view class names) and step_index, not that the stored org_id and provider_model_id match the request. AuthOrganizationLoginView.handle_sso builds an AuthHelper for the org in the URL and calls current_step(). A user who completes SSO against their own org's attacker-controlled IdP, but stops at the confirmation page, can POST op=newuser/confirm to another org that uses the same provider type. AuthHelper then finishes that org's pipeline with the attacker's identity and makes them a member (cross-tenant)."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/121528",
+    "tier_reason": "Attacker joins or links identities in another organization via cross-org SSO pipeline state reuse (GHSA-rrcx-889m-5jj5)."
+  }
+}

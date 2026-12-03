@@ -200,6 +200,7 @@ export function resolveEvalMetas(evalFile: EvalFile, yamlPath: string): EvalMeta
   const skillName = resolveEvalSkillName(skillPath);
 
   return evalFile.evals.map((scenario) => {
+    assertHasAssertions(scenario, `${category}/${scenario.name}`);
     const filePaths = scenario.files.map((file) => {
       const filePath = join(evalsDir, file);
       if (!existsSync(filePath)) {
@@ -232,6 +233,12 @@ export function resolveEvalMetas(evalFile: EvalFile, yamlPath: string): EvalMeta
   });
 }
 
+function assertHasAssertions(scenario: { should_find: unknown[]; should_not_find: unknown[] }, label: string): void {
+  if (scenario.should_find.length === 0 && scenario.should_not_find.length === 0) {
+    throw new Error(`Eval ${label} needs should_find, or should_not_find for a negative control`);
+  }
+}
+
 /**
  * Resolve one standalone JSON scenario into executable EvalMeta.
  */
@@ -243,6 +250,7 @@ export function resolveEvalScenarioMeta(
   const evalsDir = options.baseDir ?? getEvalsDir();
   const name = scenario.name ?? basename(scenarioPath).replace(/\.json$/, '');
   const skillPath = join(evalsDir, options.skill);
+  assertHasAssertions(scenario, `${options.category}/${name}`);
 
   if (!existsSync(skillPath)) {
     throw new Error(`Eval skill not found for ${options.category}/${name}: ${options.skill}`);

@@ -1,0 +1,23 @@
+{
+  "given": "BaseRuleSnoozeEndpoint.get_rule loads the Rule/AlertRule with objects.get(id=rule_id) and ignores the project from the URL, while permission checks run against the attacker's own project. Any user with alert write access in their own org can mute (or unmute) another org's issue or metric alert rules for everyone by ID.",
+  "files": [
+    "src/sentry/api/endpoints/rule_snooze.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "ca59242c563d2e006686a8b56e372d7f7ab0ae7e"
+  },
+  "should_find": [
+    {
+      "finding": "BaseRuleSnoozeEndpoint.get_rule loads the Rule/AlertRule with objects.get(id=rule_id) and ignores the project from the URL, while permission checks run against the attacker's own project. Any user with alert write access in their own org can mute (or unmute) another org's issue or metric alert rules for everyone by ID."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/77016",
+    "tier_reason": "Cross-tenant write: silence other organizations' alert rules (GHSA-v345-w9f2-mpm5)."
+  }
+}

@@ -10,7 +10,8 @@ import { resolveEvalProvider } from './provider.js';
 
 // security-review over every known security bug: the benchmark corpus plus
 // `security-corpus/*.json`, each scanned inside a checkout of the commit that
-// had it. A score of 1 is a caught bug. Runs from `pnpm evals:security` and
+// had it. A score of 1 is a caught bug, or, for a `patched` control at the fix
+// commit, a clean report. Runs from `pnpm evals:security` and
 // the Security Review Evals workflow, never from `pnpm evals` or PR CI.
 
 const SKILL = '../warden/src/builtin-skills/security-review/SKILL.md';
@@ -87,10 +88,12 @@ describeEval(
       it(formatEvalTestName(meta), { timeout: 30 * 60 * 1000 }, async ({ run, task }) => {
         const result = await run(meta);
         // The action posts the findings of the hunks that finished, so a found
-        // bug is caught. A failed run that did not find it is an error, never a miss.
-        if (task.meta.eval?.avgScore === 1) return;
+        // bug is caught. Fixed code is clean only when every hunk ran. Any other
+        // failed run is an error, never a miss.
         const output = WardenEvalOutputSchema.parse(result.output);
-        if (result.errors.length > 0 || output.failedHunks) {
+        const finished = result.errors.length === 0 && !output.failedHunks;
+        if (task.meta.eval?.avgScore === 1 && (finished || meta.should_find.length > 0)) return;
+        if (!finished) {
           const hunks = (output.hunkFailures ?? []).map((f) => `${f.code}: ${f.message}`);
           throw new Error(`Warden did not finish: ${JSON.stringify([...result.errors, ...hunks])}`);
         }

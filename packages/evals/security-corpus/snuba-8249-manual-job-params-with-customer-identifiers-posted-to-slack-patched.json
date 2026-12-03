@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: Manual job params with customer identifiers posted to Slack: The Slack message embeds the full `params` JSON blob, which can contain customer `organization_ids`, `project_ids`, and other account-specific identifiers from manual job runs.",
+  "files": [
+    "snuba/admin/notifications/slack/utils.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/snuba",
+    "ref": "d4914f9617c2fdd21293a1128e06acfc450cdbd6"
+  },
+  "should_not_find": [
+    "Manual job params with customer identifiers posted to Slack: The Slack message embeds the full `params` JSON blob, which can contain customer `organization_ids`, `project_ids`, and other account-specific identifiers from manual job runs."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/snuba/commit/d4914f9617c2fdd21293a1128e06acfc450cdbd6",
+    "pair": "snuba-8249-manual-job-params-with-customer-identifiers-posted-to-slack",
+    "fix": "slack/utils.py:49-58 drops job params from Slack message text"
+  }
+}

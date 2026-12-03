@@ -1,0 +1,21 @@
+{
+  "given": "This commit fixes a bug the code used to have: BaseRuleSnoozeEndpoint.get_rule loads the Rule/AlertRule with objects.get(id=rule_id) and ignores the project from the URL, while permission checks run against the attacker's own project. Any user with alert write access in their own org can mute (or unmute) another org's issue or metric alert rules for everyone by ID.",
+  "files": [
+    "src/sentry/api/endpoints/rule_snooze.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "e8e71708758e1f9f56ce815ace73fe60d9e608dc"
+  },
+  "should_not_find": [
+    "BaseRuleSnoozeEndpoint.get_rule loads the Rule/AlertRule with objects.get(id=rule_id) and ignores the project from the URL, while permission checks run against the attacker's own project. Any user with alert write access in their own org can mute (or unmute) another org's issue or metric alert rules for everyone by ID."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/e8e71708758e1f9f56ce815ace73fe60d9e608dc",
+    "pair": "sentry-77016-rule-snooze-cross-org-rule-lookup"
+  }
+}

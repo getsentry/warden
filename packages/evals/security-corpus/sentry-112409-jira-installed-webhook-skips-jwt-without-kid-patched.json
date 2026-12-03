@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: JiraSentryInstalledWebhook.post only calls authenticate_asymmetric_jwt when the JWT header has a `kid`. With no kid it skips verification and passes body-supplied clientKey, sharedSecret and baseUrl to ensure_integration, which get_or_creates by external_id and overwrites an existing integration's metadata. An unauthenticated caller who knows a tenant's Jira clientKey can replace its shared secret and base URL, then forge that integration's Jira webhooks.",
+  "files": [
+    "src/sentry/integrations/jira/webhooks/installed.py",
+    "src/sentry/integrations/pipeline.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "f355d89265fd20427bdcfdf2eb613100f0939c50"
+  },
+  "should_not_find": [
+    "JiraSentryInstalledWebhook.post only calls authenticate_asymmetric_jwt when the JWT header has a `kid`. With no kid it skips verification and passes body-supplied clientKey, sharedSecret and baseUrl to ensure_integration, which get_or_creates by external_id and overwrites an existing integration's metadata. An unauthenticated caller who knows a tenant's Jira clientKey can replace its shared secret and base URL, then forge that integration's Jira webhooks."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/f355d89265fd20427bdcfdf2eb613100f0939c50",
+    "pair": "sentry-112409-jira-installed-webhook-skips-jwt-without-kid"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "given": "This commit fixes a bug the code used to have: renderApprovalDialog in approval-dialog.ts puts a dynamically registered OAuth client's clientUri, policyUri and tosUri into <a href> on the consent page after only HTML-escaping them, with no scheme check. A malicious client can register javascript: URIs that run script when the user clicks the link on the consent page (the links open with target=_blank, and this was reported to work only in Firefox).",
+  "files": [
+    "packages/mcp-cloudflare/src/server/lib/approval-dialog.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/toolkit",
+    "ref": "92c93e793734f24c453b78e7e7fbf8ca66ff5b9d"
+  },
+  "should_not_find": [
+    "renderApprovalDialog in approval-dialog.ts puts a dynamically registered OAuth client's clientUri, policyUri and tosUri into <a href> on the consent page after only HTML-escaping them, with no scheme check. A malicious client can register javascript: URIs that run script when the user clicks the link on the consent page (the links open with target=_blank, and this was reported to work only in Firefox)."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/toolkit/commit/92c93e793734f24c453b78e7e7fbf8ca66ff5b9d",
+    "pair": "toolkit-842-oauth-client-uri-javascript-href"
+  }
+}

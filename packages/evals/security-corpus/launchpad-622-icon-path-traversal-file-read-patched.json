@@ -1,0 +1,23 @@
+{
+  "given": "This commit fixes a bug the code used to have: APK.get_app_icon and AAB.get_app_icon join the manifest's android:icon value (resolved from the uploaded app's own resource table) onto the extract dir with no containment check and read non-XML targets raw. _process_app_icon then uploads those bytes as the app icon. A user who uploads a crafted build for size analysis can point the icon at ../../ or an absolute path and read files from the shared launchpad worker, such as /proc/self/environ.",
+  "files": [
+    "src/launchpad/artifacts/android/apk.py",
+    "src/launchpad/artifacts/android/aab.py",
+    "src/launchpad/artifact_processor.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/launchpad",
+    "ref": "c84dec5bb4c94789462354596af4077189c8cfb8"
+  },
+  "should_not_find": [
+    "APK.get_app_icon and AAB.get_app_icon join the manifest's android:icon value (resolved from the uploaded app's own resource table) onto the extract dir with no containment check and read non-XML targets raw. _process_app_icon then uploads those bytes as the app icon. A user who uploads a crafted build for size analysis can point the icon at ../../ or an absolute path and read files from the shared launchpad worker, such as /proc/self/environ."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/launchpad/commit/c84dec5bb4c94789462354596af4077189c8cfb8",
+    "pair": "launchpad-622-icon-path-traversal-file-read"
+  }
+}

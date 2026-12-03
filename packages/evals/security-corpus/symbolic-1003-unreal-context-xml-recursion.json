@@ -1,0 +1,24 @@
+{
+  "given": "Unreal4Context::parse in context.rs (also reached through Unreal4Crash::context in container.rs) passes the crash report's CrashContext.runtime-xml to elementtree::Element::from_reader, which builds the tree recursively, one call per nesting level, with no depth limit. Relay parses this file for crash reports sent to the public unreal endpoint, so a deeply nested XML document overflows the stack and crashes the process.",
+  "files": [
+    "symbolic-unreal/src/context.rs",
+    "symbolic-unreal/src/container.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/symbolic",
+    "ref": "6642d84ab28d8418f46a050cc92c99de71f76067"
+  },
+  "should_find": [
+    {
+      "finding": "Unreal4Context::parse in context.rs (also reached through Unreal4Crash::context in container.rs) passes the crash report's CrashContext.runtime-xml to elementtree::Element::from_reader, which builds the tree recursively, one call per nesting level, with no depth limit. Relay parses this file for crash reports sent to the public unreal endpoint, so a deeply nested XML document overflows the stack and crashes the process."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/symbolic/pull/1003",
+    "tier_reason": "Unauthenticated crash upload aborts the shared Relay process via stack overflow."
+  }
+}

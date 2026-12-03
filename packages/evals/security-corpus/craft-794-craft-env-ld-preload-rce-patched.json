@@ -1,0 +1,23 @@
+{
+  "given": "This commit fixes a bug the code used to have: readEnvironmentConfig in utils/env.ts, called on every craft startup from main() in index.ts, loads .craft.env from the config file's directory into process.env for any unset key, including LD_PRELOAD and NODE_OPTIONS. checkFileIsPrivate only warns. Every subprocess craft spawns, such as git, inherits that environment. changelog-preview.yml runs craft under pull_request_target on the PR merge ref, so a fork PR that adds .craft.env plus a shared library gets code execution in that job, with its GITHUB_TOKEN (pull-requests and statuses write) and any permissions a calling repo grants.",
+  "files": [
+    "src/utils/env.ts",
+    "src/index.ts",
+    ".github/workflows/changelog-preview.yml"
+  ],
+  "checkout": {
+    "repository": "getsentry/craft",
+    "ref": "dddf6e9e2013c99f83289287f3bef34d0335f8dd"
+  },
+  "should_not_find": [
+    "readEnvironmentConfig in utils/env.ts, called on every craft startup from main() in index.ts, loads .craft.env from the config file's directory into process.env for any unset key, including LD_PRELOAD and NODE_OPTIONS. checkFileIsPrivate only warns. Every subprocess craft spawns, such as git, inherits that environment. changelog-preview.yml runs craft under pull_request_target on the PR merge ref, so a fork PR that adds .craft.env plus a shared library gets code execution in that job, with its GITHUB_TOKEN (pull-requests and statuses write) and any permissions a calling repo grants."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/craft/commit/dddf6e9e2013c99f83289287f3bef34d0335f8dd",
+    "pair": "craft-794-craft-env-ld-preload-rce"
+  }
+}

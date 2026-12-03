@@ -316,6 +316,29 @@ describe('standalone scenario files', () => {
       baseDir: evalsDir,
     })).toThrow('Eval fixture not found for security-review/missing-fixture');
   });
+
+  it('resolves a negative control and rejects a scenario with no assertions', () => {
+    const options = {
+      category: 'security-corpus',
+      skill: '../warden/src/builtin-skills/security-review/SKILL.md',
+      baseDir: evalsDir,
+    };
+    const control = EvalScenarioFileSchema.parse({
+      given: 'fixed code',
+      files: ['src/handler.py'],
+      checkout: { repository: 'getsentry/sentry', ref: 'a'.repeat(40) },
+      should_not_find: ['the bug fixed here'],
+    });
+    const empty = EvalScenarioFileSchema.parse({ ...control, should_not_find: [] });
+
+    expect(resolveEvalScenarioMeta(control, 'case-patched.json', options)).toMatchObject({
+      should_find: [],
+      should_not_find: ['the bug fixed here'],
+    });
+    expect(() => resolveEvalScenarioMeta(empty, 'case-patched.json', options)).toThrow(
+      'Eval security-corpus/case-patched needs should_find, or should_not_find for a negative control'
+    );
+  });
 });
 
 describe('discoverEvals', () => {
@@ -473,17 +496,6 @@ describe('EvalScenarioSchema', () => {
       given: 'test',
       files: [],
       should_find: [{ finding: 'bug' }],
-    };
-    const result = EvalScenarioSchema.safeParse(invalid);
-    expect(result.success).toBe(false);
-  });
-
-  it('rejects empty should_find', () => {
-    const invalid = {
-      name: 'test',
-      given: 'test',
-      files: ['file.ts'],
-      should_find: [],
     };
     const result = EvalScenarioSchema.safeParse(invalid);
     expect(result.success).toBe(false);

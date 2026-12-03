@@ -1,0 +1,24 @@
+{
+  "given": "AbstractDataConditionValidator accepts a client-supplied condition_group_id, and BaseDataConditionGroupValidator.create/update only set it when absent before DataCondition.objects.create(**validated_data). A user creating or updating a workflow/detector in their own org can inject conditions into another org's DataConditionGroup by ID.",
+  "files": [
+    "src/sentry/workflow_engine/endpoints/validators/base/data_condition_group.py",
+    "src/sentry/workflow_engine/endpoints/validators/base/data_condition.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "d26544689bfbbb81b0c2873f98e592920dcc91ec"
+  },
+  "should_find": [
+    {
+      "finding": "AbstractDataConditionValidator accepts a client-supplied condition_group_id, and BaseDataConditionGroupValidator.create/update only set it when absent before DataCondition.objects.create(**validated_data). A user creating or updating a workflow/detector in their own org can inject conditions into another org's DataConditionGroup by ID."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/108156",
+    "tier_reason": "Cross-tenant write into another org's alert condition groups via mass assignment."
+  }
+}

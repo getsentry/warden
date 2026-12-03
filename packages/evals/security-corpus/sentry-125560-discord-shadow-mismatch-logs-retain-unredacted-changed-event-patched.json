@@ -1,0 +1,23 @@
+{
+  "given": "This commit fixes a bug the code used to have: Discord shadow mismatch logs retain unredacted changed event values: When Discord issue shadow sampling is enabled, the legacy render captures the message built from the live event, including configured tag values that may contain user identifiers such as email addresses.",
+  "files": [
+    "src/sentry/integrations/discord/actions/issue_alert/notification.py",
+    "src/sentry/notifications/platform/shadow/compare.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "07318eb977a6d1e672ff2347d2f97325d5cd477d"
+  },
+  "should_not_find": [
+    "Discord shadow mismatch logs retain unredacted changed event values: When Discord issue shadow sampling is enabled, the legacy render captures the message built from the live event, including configured tag values that may contain user identifiers such as email addresses."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/07318eb977a6d1e672ff2347d2f97325d5cd477d",
+    "pair": "sentry-125560-discord-shadow-mismatch-logs-retain-unredacted-changed-event",
+    "fix": "shadow/compare.py:98 logs value type/len only, raw diff gone"
+  }
+}

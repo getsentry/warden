@@ -1,0 +1,21 @@
+{
+  "given": "This commit fixes a bug the code used to have: decode_minidump in endpoints/minidump.rs detects gzip, zstd, bzip2 or xz minidump payloads and run_decoder calls read_to_end with no output cap. Both the multipart upload_file_minidump field and the raw body path decompress fully in memory before any size check. Anyone holding a public DSN can send a small compressed bomb and exhaust Relay's memory.",
+  "files": [
+    "relay-server/src/endpoints/minidump.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/relay",
+    "ref": "dd610578524044952ca0295eba9854d2fb581ffb"
+  },
+  "should_not_find": [
+    "decode_minidump in endpoints/minidump.rs detects gzip, zstd, bzip2 or xz minidump payloads and run_decoder calls read_to_end with no output cap. Both the multipart upload_file_minidump field and the raw body path decompress fully in memory before any size check. Anyone holding a public DSN can send a small compressed bomb and exhaust Relay's memory."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/relay/commit/dd610578524044952ca0295eba9854d2fb581ffb",
+    "pair": "relay-5613-minidump-decompression-bomb"
+  }
+}
