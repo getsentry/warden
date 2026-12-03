@@ -248,6 +248,22 @@ describe('createWardenEvalHarness', () => {
     expect(seen).toEqual([conversationId, conversationId, conversationId, conversationId]);
   });
 
+  it('reports case metadata as an artifact, including when the run fails', async () => {
+    const meta = makeMeta({ metadata: { tier: 'must_have' } });
+    vi.mocked(runEvalSkill).mockImplementationOnce(async (runMeta) => {
+      const report: SkillReport = { skill: 'code-review', summary: '', findings: [], usage: emptyUsage() };
+      return { name: runMeta.name, meta: runMeta, report, logs: [], durationMs: 1 };
+    });
+    vi.mocked(runEvalSkill).mockRejectedValueOnce(new Error('boom'));
+    const harness = createWardenEvalHarness({ apiKey: 'key' });
+
+    const run = await harness.run(meta, { metadata: {} } as never);
+    const thrown = await harness.run(meta, { metadata: {} } as never).catch((caught: unknown) => caught);
+
+    expect(run.artifacts).toMatchObject({ metadata: { tier: 'must_have' } });
+    expect(getHarnessRunFromError(thrown)?.artifacts).toEqual({ metadata: { tier: 'must_have' } });
+  });
+
   it('keeps per-hunk traces when the run fails', async () => {
     const error = new SkillRunnerError('All 1 chunk failed to analyze', {
       code: 'all_hunks_failed',
