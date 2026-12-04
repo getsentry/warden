@@ -1360,6 +1360,12 @@ const UNSUPPORTED_TOOLS = ['WebFetch', 'WebSearch'];
 const DEFAULT_PI_PROVIDER_MAX_RETRIES = 2;
 const PI_SKILL_PROVIDER_MAX_RETRIES = 0;
 const PI_MODEL_REFRESH_TIMEOUT_MS = 15_000;
+/**
+ * Output cap for one skill model call. Normal calls use a small fraction of
+ * it. Without a cap, a runaway generation can stream to the model's full
+ * output limit for close to an hour.
+ */
+const PI_SKILL_MAX_OUTPUT_TOKENS = 64_000;
 const activeProviderCatalogRefreshes = new Map();
 const PI_TOOL_NAMES = {
     Read: ['read'],
@@ -2135,6 +2141,7 @@ const piRuntime = {
                     model,
                     legacyAnthropicApiKey: apiKey,
                     toolNames: skillTools.toolNames,
+                    maxTokens: PI_SKILL_MAX_OUTPUT_TOKENS,
                     maxTurns,
                     effort,
                     maxRetries: PI_SKILL_PROVIDER_MAX_RETRIES,
@@ -2143,7 +2150,7 @@ const piRuntime = {
                     traceRecorder: request.traceRecorder,
                 });
                 run.warnings.unshift(...skillTools.warnings);
-                const result = normalizePiResult(run);
+                const result = normalizePiResult(run, PI_SKILL_MAX_OUTPUT_TOKENS);
                 if (result) {
                     if (run.lastAssistant?.provider) {
                         span.setAttribute('gen_ai.provider.name', run.lastAssistant.provider);
