@@ -15,6 +15,7 @@ Load only matching references:
 |-----------|-----------|
 | `references/javascript-typescript.md` | Reviewing JavaScript, TypeScript, Node, React, Next.js, or browser code |
 | `references/python.md` | Reviewing Python, Django, Flask, FastAPI, Celery, or Python service code |
+| `references/java-kotlin-android.md` | Reviewing Java, Kotlin, Android, JVM library, or Kotlin coroutine code |
 | `references/github-workflows.md` | Reviewing GitHub Actions workflows, local actions, reusable workflows, or scripts and config loaded by workflows |
 
 ## Bugs Only Rule
