@@ -3492,6 +3492,8 @@ const PullRequestContextSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .
     headBranch: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(),
     headSha: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(),
     baseSha: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(),
+    /** PR head before a `synchronize` push. Set even when the push rewrote history. */
+    beforeSha: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP().optional(),
     files: zod__WEBPACK_IMPORTED_MODULE_0__/* .array */ .YOg(FileChangeSchema),
     /** Changes in the push behind a `synchronize` event, when GitHub could compare it. */
     push: zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({

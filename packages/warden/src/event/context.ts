@@ -90,8 +90,9 @@ export async function buildEventContext(
       pr.number
     );
 
-    const push = payload.action === 'synchronize' && payload.before
-      ? await fetchPushChanges(octokit, repository.owner, repository.name, payload.before, pr.head.sha)
+    const beforeSha = payload.action === 'synchronize' ? payload.before : undefined;
+    const push = beforeSha
+      ? await fetchPushChanges(octokit, repository.owner, repository.name, beforeSha, pr.head.sha)
       : undefined;
 
     pullRequest = {
@@ -105,6 +106,7 @@ export async function buildEventContext(
       headBranch: pr.head.ref,
       headSha: pr.head.sha,
       baseSha: pr.base.sha,
+      ...(beforeSha ? { beforeSha } : {}),
       files,
       ...(push ? { push } : {}),
     };

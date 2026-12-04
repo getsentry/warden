@@ -293,6 +293,7 @@ describe('buildEventContext', () => {
       const context = await buildEventContext('pull_request', syncPayload, '/test/repo', mockOctokit);
 
       expect(context.pullRequest?.push).toBeUndefined();
+      expect(context.pullRequest?.beforeSha).toBe('before123');
     });
 
     it('omits push changes when the compare file list is truncated', async () => {

@@ -492,6 +492,8 @@ export const PullRequestContextSchema = z.object({
   headBranch: z.string(),
   headSha: z.string(),
   baseSha: z.string(),
+  /** PR head before a `synchronize` push. Set even when the push rewrote history. */
+  beforeSha: z.string().optional(),
   files: z.array(FileChangeSchema),
   /** Changes in the push behind a `synchronize` event, when GitHub could compare it. */
   push: z.object({

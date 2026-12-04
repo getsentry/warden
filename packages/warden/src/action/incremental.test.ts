@@ -396,6 +396,36 @@ describe('createIncrementalBaselineSource', () => {
     );
   });
 
+  it('finds the baseline on the previous head after a force-push dropped it from the PR commits', async () => {
+    const { octokit, compareCommitsWithBasehead } = mockOctokit({ old: [checkRun()], c1: [checkRun()] });
+    const source = createIncrementalBaselineSource(octokit as never, { ...options, beforeSha: 'old', warn: vi.fn() });
+
+    const baseline = await source.baselineFor(externalId, trustedApp);
+
+    expect(baseline?.sha).toBe('old');
+    expect(compareCommitsWithBasehead).toHaveBeenCalledWith(
+      expect.objectContaining({ basehead: 'base...old' })
+    );
+  });
+
+  it('reviews the full PR when the previous head after a force-push has no baseline', async () => {
+    const { octokit, listForRef, compareCommitsWithBasehead } = mockOctokit({
+      old: [checkRun({ external_id: null })],
+    });
+    const source = createIncrementalBaselineSource(octokit as never, { ...options, beforeSha: 'old', warn: vi.fn() });
+
+    expect(await source.baselineFor(externalId, trustedApp)).toBeUndefined();
+    expect(listForRef).toHaveBeenCalledWith(expect.objectContaining({ ref: 'old' }));
+    expect(compareCommitsWithBasehead).not.toHaveBeenCalled();
+  });
+
+  it('keeps commit order when the previous head is still a PR commit', async () => {
+    const { octokit } = mockOctokit({ c3: [checkRun()], c2: [checkRun()] });
+    const source = createIncrementalBaselineSource(octokit as never, { ...options, beforeSha: 'c2', warn: vi.fn() });
+
+    expect((await source.baselineFor(externalId, trustedApp))?.sha).toBe('c3');
+  });
+
   it('ignores checks that Warden did not create', async () => {
     const { octokit } = mockOctokit({ c3: [checkRun({ name: 'lint' })] });
     const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
