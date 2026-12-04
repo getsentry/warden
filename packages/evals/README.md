@@ -311,6 +311,35 @@ a shared service. `nice_to_have` is hardening, defense in depth, exposure to
 internal logs or telemetry, or a bug only a privileged actor or an unlikely
 precondition can reach. A unit test fails when a bug has no tier or variant.
 
+## Code Review Corpus
+
+`pnpm evals:code-review` runs `code-review` over `code-review-corpus/*.json`
+the same way: each case scans files inside a checkout of a real commit, and a
+failed run fails the eval instead of reading as a miss. Each case sets
+`metadata.variant` and links where it came from in `notes.source`:
+
+- `buggy`: a real bug at the commit that had it, as `should_find`.
+- `fixed`: the same files at the fix commit, with the bug as
+  `should_not_find`. Name the bug in `notes.pair` and the file
+  `<pair>-fixed.json`.
+- `false_positive`: a finding Warden reported on a real PR that was wrong,
+  as `should_not_find` at the commit Warden reviewed. Say why it was wrong in
+  `notes.reason`.
+
+A unit test checks the labels and pairs. The **Code Review Corpus Evals**
+workflow runs it weekly, early Saturday morning Pacific, and uploads to Sentry
+Evals as `warden-code-review-corpus`. It never runs from `pnpm evals` or PR CI.
+
+```bash
+pnpm evals:code-review
+pnpm evals:code-review -t sentry-
+```
+
+To add a false positive from a Warden PR comment, take the comment's
+`original_commit_id` and `path` from
+`gh api repos/<owner>/<repo>/pulls/comments/<id>` for `checkout.ref` and
+`files`, and describe the wrong claim in `should_not_find`.
+
 ## Expected Misses
 
 Eval fixtures are benchmark targets, not proof that the current harness already

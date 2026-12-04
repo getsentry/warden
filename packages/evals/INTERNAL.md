@@ -19,8 +19,9 @@ force a run when runtime or prompt changes need benchmark coverage. Fork PRs do
 not get eval secrets.
 
 Each CI run also uploads its results to [Sentry Evals](https://evals.sentry.dev)
-with `src/sentry-evals.ts`: `pnpm evals` as the `warden` dataset, and the
-weekly security corpus as `warden-security-corpus`. The upload needs the
+with `src/sentry-evals.ts`: `pnpm evals` as the `warden` dataset, the weekly
+security corpus as `warden-security-corpus`, and the weekly code-review corpus
+as `warden-code-review-corpus`. The upload needs the
 `SENTRY_EVALS_API_KEY` secret and is skipped without it.
 
 The judge also matches each finding to an expected bug. Findings that match

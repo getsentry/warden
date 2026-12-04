@@ -3,9 +3,10 @@ import { fileURLToPath } from 'node:url';
 
 const jsonOutputFile = process.env['VITEST_EVALS_JSON'];
 
-// `pnpm evals:security` runs only the security corpus; `pnpm evals` never does.
-const securityCorpus = process.env['WARDEN_EVALS_SECURITY_CORPUS'] === '1';
-const SECURITY_CORPUS_EVAL = 'src/security-corpus.eval.ts';
+// `pnpm evals:security` and `pnpm evals:code-review` each run one corpus,
+// named by WARDEN_EVALS_CORPUS; `pnpm evals` runs none.
+const corpus = process.env['WARDEN_EVALS_CORPUS'];
+const CORPUS_EVALS = 'src/*-corpus.eval.ts';
 
 export default defineConfig({
   resolve: {
@@ -17,8 +18,8 @@ export default defineConfig({
   },
   test: {
     // Only run eval suites.
-    include: securityCorpus ? [SECURITY_CORPUS_EVAL] : ['src/**/*.eval.ts'],
-    exclude: ['**/node_modules/**', '**/dist/**', ...(securityCorpus ? [] : [SECURITY_CORPUS_EVAL])],
+    include: corpus ? [`src/${corpus}.eval.ts`] : ['src/**/*.eval.ts'],
+    exclude: ['**/node_modules/**', '**/dist/**', ...(corpus ? [] : [CORPUS_EVALS])],
     // Roach records model calls and replays them on later runs. See roach.json.
     globalSetup: ['@sentry/roach/vitest'],
     // Load .env, .env.local, .env.test for API keys

@@ -5,7 +5,7 @@ import { appendFile, readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 const API_URL = 'https://evals.sentry.dev';
-const DATASETS = ['warden', 'warden-security-corpus'];
+const DATASETS = ['warden', 'warden-security-corpus', 'warden-code-review-corpus'];
 
 type Env = Record<string, string | undefined>;
 type Json = Record<string, unknown>;
@@ -110,7 +110,7 @@ function scenarioResult(file: string, assertion: Assertion): Scenario {
   const harnessErrors = run?.errors ?? [];
   const unfinished = assertion.status === 'pending';
   const messages = run?.session?.messages ?? [];
-  // Judges score 0 or 1. The security corpus reports misses as passing tests
+  // Judges score 0 or 1. The corpus benches report misses as passing tests
   // (judgeThreshold: null), so a score below 1 is the failure, not the status.
   const judgeFailed = (evaluation?.scores ?? []).some((score) => typeof score.score === 'number' && score.score < 1);
   return {
