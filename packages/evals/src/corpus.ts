@@ -1,5 +1,5 @@
 import { describeEval } from 'vitest-evals';
-import { createWardenEvalHarness, createWardenEvalJudge, WardenEvalOutputSchema } from './harness.js';
+import { createWardenEvalHarness, createWardenEvalJudge, WardenEvalOutputSchema, type WardenEvalOutput } from './harness.js';
 import type { EvalMeta } from './index.js';
 import { formatEvalTestName } from './names.js';
 import { resolveEvalProvider } from './provider.js';
@@ -23,6 +23,14 @@ export function shardScenarios<T>(all: T[]): T[] {
     throw new Error(`WARDEN_EVAL_SHARD must be <index>/<count>, got ${value}`);
   }
   return all.filter((_, i) => i % count === index - 1);
+}
+
+/**
+ * Whether a run reviewed every hunk, as the action's coverage gate requires.
+ * A hunk whose findings failed extraction reported nothing, so it was not reviewed.
+ */
+export function finishedEveryHunk(errors: unknown[], output: WardenEvalOutput): boolean {
+  return errors.length === 0 && !output.failedHunks && !output.failedExtractions;
 }
 
 /** Register one corpus suite that runs each scenario like the action does. */
@@ -56,7 +64,7 @@ export function describeCorpusEval(name: string, scenarios: EvalMeta[]): void {
           // bug is caught. A negative control is clean only when every hunk ran.
           // Any other failed run is an error, never a miss.
           const output = WardenEvalOutputSchema.parse(result.output);
-          const finished = result.errors.length === 0 && !output.failedHunks;
+          const finished = finishedEveryHunk(result.errors, output);
           if (task.meta.eval?.avgScore === 1 && (finished || meta.should_find.length > 0)) return;
           if (!finished) {
             const hunks = (output.hunkFailures ?? []).map((f) => `${f.code}: ${f.message}`);
