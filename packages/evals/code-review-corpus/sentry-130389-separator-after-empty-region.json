@@ -1,0 +1,32 @@
+{
+  "given": "ListBox in static/packages/scraps/src/compactSelect/listBox/index.tsx renders a ListSeparator only when it has items, then always renders a ListScrollArea div that contains the ListWrap ul. CompositeSelect renders its regions as siblings in RegionsWrap. ListSeparator in styles.tsx hides itself with the selector `ul:empty + &`, which no longer matches because the element before the next region's separator is now the empty region's ListScrollArea div, not an empty ul. So when one region has no options, a visible separator border appears before the next region.",
+  "files": [
+    "static/packages/scraps/src/compactSelect/listBox/index.tsx",
+    "static/packages/scraps/src/compactSelect/styles.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "2f49f8f3acabc88653626590be730bfd8b362c62"
+  },
+  "should_find": [
+    {
+      "finding": "ListSeparator's `ul:empty + &` rule no longer hides the separator after an empty CompositeSelect region, because each list is now wrapped in a ListScrollArea div, so the next region shows a stray separator after an empty one."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/130389#discussion_r4677263892",
+    "fix": "https://github.com/getsentry/sentry/commit/d6d351754de4cf6357b7d6c5f411640ca26a14de",
+    "evidence": [
+      "static/packages/scraps/src/compactSelect/styles.tsx@2f49f8f3acab:L58-L68: ListSeparator hides only on `:first-child` and on `ul:empty + &`",
+      "static/packages/scraps/src/compactSelect/listBox/index.tsx@2f49f8f3acab:L260-L273: `{listItems.length !== 0 && <ListSeparator role=\"separator\" />}` then an unconditional `<ListScrollArea ...>` wrapping `<ListWrap>`, so the sibling before the next region's separator is a div",
+      "static/packages/scraps/src/compactSelect/composite.tsx@2f49f8f3acab:L113-L119: regions render as siblings inside RegionsWrap via `Children.map(children, child => <Region .../>)`",
+      "static/packages/scraps/src/useVirtualCollection.tsx@2f49f8f3acab:L394-L397: VirtualSpacer returns null for height 0, so a region with no matching options leaves an empty ul inside its ListScrollArea (trigger: a searchable CompositeSelect where one region has no matches)",
+      "Fix d6d351754de4 styles.tsx:L66-L67: selector changed to `${ListScrollArea}:has(> ${ListWrap}:empty) + &`"
+    ],
+    "tier_reason": "A cosmetic stray separator border that shows only when a CompositeSelect region has no options; nothing breaks functionally."
+  }
+}

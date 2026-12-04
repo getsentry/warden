@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: build_referenced_issues_context in src/sentry/seer/entrypoints/slack/mention.py slices issue_ids to _MAX_REFERENCED_ISSUES (3) before querying Group filtered by the organization, so issue IDs from other organizations or deleted issues can use up all three slots and drop issues that do belong to the connected organization.",
+  "files": [
+    "src/sentry/seer/entrypoints/slack/mention.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "a2ed88b2553491a7f95c5550bcc53a54a3ee7e8d"
+  },
+  "should_not_find": [
+    "build_referenced_issues_context in src/sentry/seer/entrypoints/slack/mention.py slices issue_ids to _MAX_REFERENCED_ISSUES (3) before querying Group filtered by the organization, so issue IDs from other organizations or deleted issues can use up all three slots and drop issues that do belong to the connected organization."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/a2ed88b2553491a7f95c5550bcc53a54a3ee7e8d",
+    "pair": "sentry-132305-referenced-issue-cap-before-org-filter",
+    "fix": "The helper looks up to 50 IDs, filters them to the organization, and stops after 3 matching issues.",
+    "evidence": [
+      "src/sentry/seer/entrypoints/slack/mention.py@a2ed88b25534:L414: `issue_ids = list(issue_ids)[:_MAX_ISSUE_IDS_TO_LOOK_UP]` (50) before the org-scoped query",
+      "src/sentry/seer/entrypoints/slack/mention.py@a2ed88b25534:L426-L430: groups not in the org are skipped, and the loop breaks only after 3 in-org lines (`if len(lines) == _MAX_REFERENCED_ISSUES: break`)"
+    ],
+    "tier_reason": "It needs other-org or deleted alert IDs to fill the first three slots, an edge case that only removes extra context passed to Seer."
+  }
+}

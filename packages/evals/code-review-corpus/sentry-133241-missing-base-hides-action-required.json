@@ -1,0 +1,34 @@
+{
+  "given": "evaluate_size_and_format_messages in src/sentry/preprod/vcs/status_checks/size/tasks.py gets (status, triggered_rules, missing_base) from _compute_overall_status, which sets missing_base whenever any matching diff rule has no completed base metric but still appends other triggered rules and returns ACTION_REQUIRED. get_size_status in src/sentry/preprod/size_analysis/status.py then returns None whenever evaluation.missing_base is set, before returning rule_status. So a build where an absolute rule is over its threshold reports no size status instead of ACTION_REQUIRED when a diff rule also lacks a base.",
+  "files": [
+    "src/sentry/preprod/size_analysis/status.py",
+    "src/sentry/preprod/vcs/status_checks/size/tasks.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "a9913fbe55696fb3c235c3f86cdbac92b88cb431"
+  },
+  "should_find": [
+    {
+      "finding": "get_size_status returns None whenever missing_base is set, even when rule_status is ACTION_REQUIRED from a non-diff rule, so a triggered absolute rule is hidden when a diff rule lacks a completed base. It should only suppress SUCCESS when the base is missing."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133241#discussion_r4774582068",
+    "fix": "https://github.com/getsentry/sentry/commit/cd60597be575a832fafd3f7915a29df027da481e",
+    "tier_reason": "At this sha get_size_status has no production caller (git grep finds only its definition and tests), and the bug needs both an absolute and a diff rule plus a missing base.",
+    "evidence": [
+      "src/sentry/preprod/size_analysis/status.py@a9913fbe5569:L16-L21: evaluation = evaluate_size_and_format_messages(...); `if evaluation.missing_base: return None` runs before `return evaluation.rule_status`",
+      "src/sentry/preprod/vcs/status_checks/size/tasks.py@a9913fbe5569:L706-L711: any matching absolute_diff/relative_diff rule whose base metric is None or not COMPLETED sets missing_base = True, and evaluation of the other rules continues",
+      "src/sentry/preprod/vcs/status_checks/size/tasks.py@a9913fbe5569:L742-L743: `if triggered_rules: return StatusCheckStatus.ACTION_REQUIRED, triggered_rules, missing_base` returns ACTION_REQUIRED and missing_base=True together",
+      "src/sentry/preprod/vcs/status_checks/size/tasks.py@a9913fbe5569:L215-L230: rule_status = status and missing_base are stored on SizeEvaluation",
+      "Trigger: an absolute install_size rule over threshold plus an absolute_diff rule on an artifact with no base build; the fix adds tests/sentry/preprod/size_analysis/test_status.py@cd60597be575:L149 test_missing_diff_base_keeps_action_required for this input",
+      "Reachability: `git grep get_size_status a9913fbe5569 -- src` matches only status.py:L12, so at this sha only tests call it",
+      "Fix: src/sentry/preprod/size_analysis/status.py@cd60597be575:L19: `if evaluation.missing_base and evaluation.rule_status == StatusCheckStatus.SUCCESS:`"
+    ]
+  }
+}

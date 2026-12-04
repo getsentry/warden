@@ -1,0 +1,31 @@
+{
+  "given": "In src/sentry/dashboards/on_completion_hook.py, _build_events_request builds the events-timeseries request used to dry-run generated dashboard widgets. For grouped charts it sends field and groupBy as columns + aggregates and separately sends sort=query.orderby. The frontend's getSeriesQueryFields adds an unselected orderby field to the fields, and the RPC layer raises InvalidSearchQuery when the orderby is not selected, so the dry run returns a 400 for valid widgets and pushes them into the validation retry loop.",
+  "files": [
+    "src/sentry/dashboards/on_completion_hook.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "bfcd76cb180c07c85b5f06d760d8d18f4c81a8f6"
+  },
+  "should_find": [
+    {
+      "finding": "For grouped timeseries widgets, _build_events_request sets field and groupBy to only columns + aggregates while still sending sort from query.orderby, so a chart sorted by a field that is not selected gets a 400 (orderby must also be in the selected columns or groupby) and the dry run wrongly rejects a valid widget."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132684#discussion_r4711095125",
+    "fix": "https://github.com/getsentry/sentry/commit/eafc1a03a7403248a5127c5ac9149b5b4bf3228d",
+    "tier_reason": "Only grouped charts whose orderby is outside their columns and aggregates hit it, and the effect is a wrongly rejected or retried generated widget.",
+    "evidence": [
+      "src/sentry/dashboards/on_completion_hook.py@bfcd76cb180c:L152-L162: `fields = [*query.columns, *query.aggregates]; params[\"field\"] = fields; params[\"groupBy\"] = fields` and separately `params[\"sort\"] = query.orderby`.",
+      "static/app/views/dashboards/datasetConfig/utils/getSeriesRequestData.tsx@bfcd76cb180c:L73-L79: the frontend pushes an orderby that is not already in fields.field, so the page's request includes it.",
+      "src/sentry/snuba/rpc_dataset_common.py@bfcd76cb180c:L419-L423: `elif stripped_orderby not in query.selected_columns: raise InvalidSearchQuery(\"orderby must also be in the selected columns or groupby\")`, which is a 400.",
+      "Trigger: on_completion_hook.py@bfcd76cb180c:L206-L217: each generated widget query is dry-run through _build_widget_request, and an ApiError 400 is reported as a validation error.",
+      "Fix https://github.com/getsentry/sentry/commit/eafc1a03a7403248a5127c5ac9149b5b4bf3228d: on_completion_hook.py L157-L160 appends `query.orderby.lstrip(\"-\")` to fields when it is missing, and adds a test against the real endpoint."
+    ]
+  }
+}

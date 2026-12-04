@@ -1,0 +1,26 @@
+{
+  "given": "In .github/workflows/scripts/heimdall-risk-classifier.ts, unauthorizedApprovers calls github.rest.repos.getCollaboratorPermissionLevel for each approver and marks them unauthorized when data.permission is not in APPROVER_PERMISSIONS, which is ['admin', 'write']. The permission field of GET /repos/{owner}/{repo}/collaborators/{username}/permission only reports the legacy base roles admin, write, read, and none, and GitHub maps the maintain role to write and triage to read; only role_name says maintain. So a maintainer comes back as write and their approval counts.",
+  "files": [
+    ".github/workflows/scripts/heimdall-risk-classifier.ts",
+    ".github/workflows/heimdall-risk-classifier.yml"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "76b76413cba8200645f6c39a745b977342553dd8"
+  },
+  "should_not_find": [
+    "A reviewer with GitHub's maintain role is treated as unauthorized because APPROVER_PERMISSIONS contains only admin and write, so a maintainer's approval does not unblock a high-risk PR."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133517#discussion_r4793073201",
+    "reason": "The code reads data.permission from the collaborator permission endpoint, which GitHub documents as mapping maintain to write, so maintainers already pass the admin/write allowlist.",
+    "evidence": [
+      ".github/workflows/scripts/heimdall-risk-classifier.ts@76b76413cba8:L83-L85: const APPROVER_PERMISSIONS = ['admin', 'write'];",
+      ".github/workflows/scripts/heimdall-risk-classifier.ts@76b76413cba8:L910-L936: unauthorizedApprovers calls github.rest.repos.getCollaboratorPermissionLevel and checks APPROVER_PERMISSIONS.includes(data.permission)",
+      "GitHub REST docs, GET /repos/{owner}/{repo}/collaborators/{username}/permission (https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user): \"The permission attribute provides the legacy base roles of admin, write, read, and none, where the maintain role is mapped to write and the triage role is mapped to read.\""
+    ]
+  }
+}

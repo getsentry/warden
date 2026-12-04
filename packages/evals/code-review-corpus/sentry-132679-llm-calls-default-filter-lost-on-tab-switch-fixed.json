@@ -1,0 +1,28 @@
+{
+  "given": "This commit fixes a bug the code used to have: Switching away from the LLM Calls tab changes the search builder's initialQuery from LLM_CALLS_DEFAULT_SEARCH to '', the builder commits that and calls onSearch, and onSearch writes query= to the URL, so returning to LLM Calls finds an empty (not missing) query param and the has:gen_ai.output.messages default filter is lost.",
+  "files": [
+    "static/app/views/explore/conversations/components/agentsTable.tsx",
+    "static/app/views/explore/conversations/overview.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "9f5bac48c4cf6e13345dc1bb10995bcb297447e2"
+  },
+  "should_not_find": [
+    "Switching away from the LLM Calls tab changes the search builder's initialQuery from LLM_CALLS_DEFAULT_SEARCH to '', the builder commits that and calls onSearch, and onSearch writes query= to the URL, so returning to LLM Calls finds an empty (not missing) query param and the has:gen_ai.output.messages default filter is lost."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/9f5bac48c4cf6e13345dc1bb10995bcb297447e2",
+    "pair": "sentry-132679-llm-calls-default-filter-lost-on-tab-switch",
+    "fix": "onSearch in overview.tsx now ignores a query equal to the current initialQuery, so a tab switch no longer writes query= to the URL.",
+    "tier_reason": "Switching tabs is a normal path, and afterward the LLM Calls table silently drops its default has:gen_ai.output.messages filter and shows different rows.",
+    "evidence": [
+      "Fix https://github.com/getsentry/sentry/commit/9f5bac48c4cf6e13345dc1bb10995bcb297447e2: overview.tsx L196 `if (!queryIsValid || newQuery === initialQuery) return;`, plus an overview.spec.tsx test for LLM Calls → Traces → LLM Calls.",
+      "Pair buggy evidence: see sentry-132679-llm-calls-default-filter-lost-on-tab-switch."
+    ]
+  }
+}

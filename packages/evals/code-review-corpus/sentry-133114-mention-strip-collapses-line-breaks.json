@@ -1,0 +1,31 @@
+{
+  "given": "get_comment_text_blocks in src/sentry/notifications/platform/templates/activity/note.py splits a comment on **bold** mentions and calls segment.strip() on each piece before making PlainTextBlock or BoldTextBlock entries. strip() removes newlines as well as spaces, and the email and Slack renderers join text blocks with a single space. A comment with a mention on its own line between paragraphs, such as 'First paragraph\\n\\n**@Jane**\\n\\nSecond paragraph', loses its line breaks and renders as one line in the plaintext email.",
+  "files": [
+    "src/sentry/notifications/platform/templates/activity/note.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "3a8a24fccf521ff792a7dc4f4753875fb47d7024"
+  },
+  "should_find": [
+    {
+      "finding": "get_comment_text_blocks calls segment.strip(), which removes the newlines around a **mention**, and the renderers join blocks with spaces, so a multiline comment with a mention on its own line collapses into a single line."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133114#discussion_r4762043569",
+    "fix": "https://github.com/getsentry/sentry/commit/bf95f24893e6f57af1a0bcf5593b5249904f666b",
+    "tier_reason": "It only changes formatting, flattening line breaks in comments that put a mention on its own line, and no content is lost.",
+    "evidence": [
+      "src/sentry/notifications/platform/templates/activity/note.py@3a8a24fccf52:L54-L60: get_note_body passes activity_data['text'] (the user's comment) to get_comment_text_blocks",
+      "src/sentry/notifications/platform/templates/activity/note.py@3a8a24fccf52:L42-L51: `for index, segment in enumerate(BOLD_PATTERN.split(text)): segment = segment.strip()` drops the newlines that border a **mention**",
+      "src/sentry/notifications/platform/email/provider.py@3a8a24fccf52:L156-L170: render_text_blocks_to_txt_string returns `\" \".join(texts)`, and L52-L53,L82-L85 make that text the email body",
+      "Trigger (test added in the fix): 'First paragraph\\n\\n**@Jane Doe**\\n\\nSecond paragraph' renders as one line",
+      "Fix src/sentry/notifications/platform/templates/activity/note.py@bf95f24893e6:L47: `segment = segment.strip(\" \")`"
+    ]
+  }
+}

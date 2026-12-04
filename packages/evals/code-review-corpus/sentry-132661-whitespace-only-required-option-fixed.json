@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: required text options were validated with .min(1) without trimming, so whitespace-only values passed and were deleted by the options API.",
+  "files": [
+    "static/app/views/admin/options.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "6fa740a58567f715b0fabb074cd7a31ad7d484b2"
+  },
+  "should_not_find": [
+    "Required text options are validated with .min(1) without trimming, so a whitespace-only value such as '   ' for mail.host passes the install wizard, and the options API strips it to empty and deletes the option instead of saving it."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/6fa740a58567f715b0fabb074cd7a31ad7d484b2",
+    "pair": "sentry-132661-whitespace-only-required-option",
+    "fix": "The required string schema now calls .trim() before .min(1), so whitespace-only values show 'Field is required'.",
+    "tier_reason": "It needs an admin to enter only whitespace in a required install-wizard field, and the result is that the option falls back to its default.",
+    "evidence": [
+      "Fix static/app/views/admin/options.tsx@6fa740a58567:L282: `z.string({error: requiredMessage}).trim().min(1, requiredMessage).pipe(format)`",
+      "Buggy version: see sentry-132661-whitespace-only-required-option.json evidence"
+    ]
+  }
+}

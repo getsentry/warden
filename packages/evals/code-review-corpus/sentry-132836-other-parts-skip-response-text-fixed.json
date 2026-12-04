@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: getAIOutputData returns early from gen_ai.output.messages when extracted.otherParts or extracted.toolResults is set, so an output message that contains only unrecognized parts (such as a compaction part) prevents the fallback to gen_ai.response.text and the Response section is empty.",
+  "files": [
+    "static/app/views/performance/traceDetails/traceDrawer/details/span/eapSections/aiOutput.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "6bafbaae5808b407b04edc8012652255c14e8233"
+  },
+  "should_not_find": [
+    "getAIOutputData returns early from gen_ai.output.messages when extracted.otherParts or extracted.toolResults is set, so an output message that contains only unrecognized parts (such as a compaction part) prevents the fallback to gen_ai.response.text and the Response section is empty."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/6bafbaae5808b407b04edc8012652255c14e8233",
+    "pair": "sentry-132836-other-parts-skip-response-text",
+    "fix": "getAIOutputData returns early only on reasoning, text, response object, or tool calls, and carries otherParts and toolResults forward so the gen_ai.response.text fallback still runs.",
+    "evidence": [
+      "Before: aiOutput.tsx@2fd832a86b7b:L173-179 early return included `extracted.toolResults || extracted.otherParts`",
+      "After: aiOutput.tsx@6bafbaae5808:L176-182: `otherParts ??= extracted.otherParts;` and the early-return condition ends at `extracted.toolCalls`"
+    ],
+    "tier_reason": "It needed output messages with only unrecognized parts alongside gen_ai.response.text, an uncommon edge case."
+  }
+}

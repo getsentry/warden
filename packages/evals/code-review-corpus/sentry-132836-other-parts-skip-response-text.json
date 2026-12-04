@@ -1,0 +1,30 @@
+{
+  "given": "getAIOutputData in aiOutput.tsx reads gen_ai.output.messages, then gen_ai.response.text, and returns the first attribute whose extracted output has any data. It counts otherParts and toolResults as data, and appendOutputFromParts in aiMessageNormalizer.ts puts unknown part types into otherParts. A span whose output messages hold only such a part returns with responseText null, so the assistant answer in gen_ai.response.text is never shown.",
+  "files": [
+    "static/app/views/performance/traceDetails/traceDrawer/details/span/eapSections/aiOutput.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "2fd832a86b7b102b7cd58ed8dabf70a327cdd1cf"
+  },
+  "should_find": [
+    {
+      "finding": "getAIOutputData returns early from gen_ai.output.messages when extracted.otherParts or extracted.toolResults is set, so an output message that contains only unrecognized parts (such as a compaction part) prevents the fallback to gen_ai.response.text and the Response section is empty."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132836#discussion_r4738993692",
+    "fix": "https://github.com/getsentry/sentry/commit/6bafbaae5808b407b04edc8012652255c14e8233",
+    "evidence": [
+      "static/app/views/performance/traceDetails/traceDrawer/details/span/eapSections/aiOutput.tsx@2fd832a86b7b:L33: OUTPUT_ATTRIBUTES is ['gen_ai.output.messages', 'gen_ai.response.text'], read in order",
+      "static/app/views/performance/traceDetails/traceDrawer/details/span/eapSections/aiOutput.tsx@2fd832a86b7b:L173-188: returns early when `extracted.toolResults || extracted.otherParts` is set, with responseText taken from that same extraction",
+      "Trigger: static/app/views/insights/pages/agents/utils/aiMessageNormalizer.ts@2fd832a86b7b:L546-565: any part type that is not text, reasoning, tool call, tool result, object, or file is pushed to otherParts, for example {type: 'compaction'}",
+      "Fix aiOutput.tsx@6bafbaae5808:L176-182: `otherParts ??= extracted.otherParts;` and the early return now checks only reasoningText, responseText, responseObject, or toolCalls"
+    ],
+    "tier_reason": "It needs a span whose output messages hold only unrecognized part types while gen_ai.response.text carries the answer, which is an uncommon edge case."
+  }
+}

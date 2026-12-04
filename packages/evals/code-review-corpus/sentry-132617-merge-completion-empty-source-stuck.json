@@ -1,0 +1,33 @@
+{
+  "given": "In src/sentry/issues/merge_completion.py, complete_if_events_moved marks a merge COMPLETE only when _merge_samples_on_destination returns True. That function returns False unless samples.keys() equals the set of source_group_ids and there is one sample per source. record_merge_samples in src/sentry/issues/merge_tracking.py builds samples only from groups that return a Snuba row, so a source group with no retained events is missing from the map and the merge can never complete.",
+  "files": [
+    "src/sentry/issues/merge_completion.py",
+    "src/sentry/issues/merge_tracking.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "997ca14a72b77fba5dbb089ee1ac5540f867523a"
+  },
+  "should_find": [
+    {
+      "finding": "_merge_samples_on_destination requires sample_event_ids_by_source to have a key for every source group (and one distinct sample per source), but record_merge_samples only stores groups that returned a Snuba row, so a merge that includes a source group with no retained events never passes the check and stays RUNNING in WAIT_FOR_SNUBA forever."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132617#discussion_r4701568505",
+    "fix": "https://github.com/getsentry/sentry/commit/4a3b2d01c71d7b10ee752b66a25b614365b8400d",
+    "tier_reason": "Only merges that include a source group with no retained events get stuck, and completion is tracking-only during this rollout, so users don't see it yet.",
+    "evidence": [
+      "src/sentry/issues/merge_completion.py@997ca14a72b7:L54-L58: `if not sources or samples.keys() != sources or len(expected) != len(sources): return False`.",
+      "src/sentry/issues/merge_completion.py@997ca14a72b7:L35: complete_if_events_moved uses that result. A False keeps the operation RUNNING/WAIT_FOR_SNUBA.",
+      "src/sentry/issues/merge_tracking.py@997ca14a72b7:L147 and L160: the Snuba query groups by group_id over source_ids, and `samples = {str(row[\"group_id\"]): ... for row in rows}`. A group with no events returns no row, so it has no key.",
+      "src/sentry/issues/merge_tracking.py@997ca14a72b7:L161-L172: a missing sample is only logged, and the partial map is saved as sample_event_ids_by_source.",
+      "Trigger: src/sentry/tasks/merge.py@997ca14a72b7:L286 calls record_merge_samples for tracked merges. tests/snuba/tasks/test_merge.py@997ca14a72b7:L31-L32 builds a merge whose sources include an empty group.",
+      "Fix https://github.com/getsentry/sentry/commit/4a3b2d01c71d7b10ee752b66a25b614365b8400d: merge_tracking.py L136-L142 writes None for sources Snuba found no event for, and merge_completion.py L55-L63 drops None samples and returns True when none remain."
+    ]
+  }
+}

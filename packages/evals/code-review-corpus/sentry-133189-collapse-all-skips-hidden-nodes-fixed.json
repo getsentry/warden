@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: CollapseAll skipped hidden nodes, so they stayed expanded and re-expanding an ancestor revealed several levels.",
+  "files": [
+    "static/app/views/performance/traceDetails/traceModels/traceTree.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "32e66d60f8614ef2bdbc3540088c5618fb29fdb6"
+  },
+  "should_not_find": [
+    "CollapseAll skips nodes that are not in tree.list, so hidden spans under collapsed transactions keep expanded = true, and expanding a node after Collapse All reveals multiple nested levels instead of only its direct children."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/32e66d60f8614ef2bdbc3540088c5618fb29fdb6",
+    "pair": "sentry-133189-collapse-all-skips-hidden-nodes",
+    "fix": "CollapseAll now calls TraceTree.ExpandAll(tree) first, so every node is in the list and gets collapsed through expand(false).",
+    "tier_reason": "Collapse All still collapses every visible row; only a later re-expand shows extra levels, which matches what a first expand on a fresh trace already does.",
+    "evidence": [
+      "Fix static/app/views/performance/traceDetails/traceModels/traceTree.tsx@32e66d60f861:L1081-L1085: CollapseAll calls TraceTree.ExpandAll(tree) first",
+      "Buggy version: see sentry-133189-collapse-all-skips-hidden-nodes.json evidence"
+    ]
+  }
+}

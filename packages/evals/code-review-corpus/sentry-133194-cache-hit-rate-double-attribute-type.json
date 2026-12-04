@@ -1,0 +1,26 @@
+{
+  "given": "gen_ai_cache_hit_rate in src/sentry/search/eap/spans/formulas.py sums gen_ai.usage.cache_read.input_tokens and gen_ai.usage.input_tokens with AttributeKey.TYPE_DOUBLE and divides the two sums. These attributes are declared as integers in the sentry attribute definitions, but in the EAP storage that Snuba reads, integer and double attributes both live in the same attributes_float map (Snuba's PROTO_TYPE_TO_ATTRIBUTE_COLUMN maps TYPE_INT and TYPE_DOUBLE to attributes_float). A TYPE_DOUBLE key therefore reads the same stored token counts as a TYPE_INT key, and the sums are correct.",
+  "files": [
+    "src/sentry/search/eap/spans/formulas.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "34b1f0992f889aec415fddac6cd04cb6d7aefb56"
+  },
+  "should_not_find": [
+    "Because gen_ai_cache_hit_rate builds the token attribute keys with TYPE_DOUBLE while the attributes are integers, the RPC looks in the wrong typed attribute store, misses the stored values, and returns a wrong or empty cache hit rate."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133194#discussion_r4772131144",
+    "reason": "Snuba maps both TYPE_INT and TYPE_DOUBLE attribute keys to the same attributes_float map (snuba/protos/common.py PROTO_TYPE_TO_ATTRIBUTE_COLUMN), so a TYPE_DOUBLE key reads the integer token counts.",
+    "evidence": [
+      "src/sentry/search/eap/spans/formulas.py@34b1f0992f88:L638-L661: SUM over AttributeKey(name=\"gen_ai.usage.cache_read.input_tokens\", type=TYPE_DOUBLE) divided by SUM over AttributeKey(name=\"gen_ai.usage.input_tokens\", type=TYPE_DOUBLE)",
+      "getsentry/snuba snuba/protos/common.py@21fcbf975b17:L76-L82: PROTO_TYPE_TO_ATTRIBUTE_COLUMN maps TYPE_INT, TYPE_DOUBLE, and TYPE_FLOAT all to \"attributes_float\"",
+      "getsentry/snuba snuba/web/rpc/common/common.py@21fcbf975b17:L475: `# ints live in the float map and surface as Int64, so they need a cast.`, so a TYPE_INT read is a cast of the same float-map value a TYPE_DOUBLE read returns",
+      "These Snuba refs are current master, not pinned to the sentry commit's date"
+    ]
+  }
+}

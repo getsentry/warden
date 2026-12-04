@@ -1,0 +1,30 @@
+{
+  "given": "publishRollingBump in rolling-bump-pr.ts keeps one PR per package and rebuilds its branch on master for each release. With a PR open, it reads only the branch tip and returns with a warning when the tip message does not start with titleFor(packageName, ''). A merge commit made by GitHub's 'Update branch' has a 'Merge branch' message, so every later run stops there and never pushes the new version or retitles the PR.",
+  "files": [
+    ".github/workflows/scripts/rolling-bump-pr.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "5f7a3e3f3d19e6af26798505ea44e242dcf6067a"
+  },
+  "should_find": [
+    {
+      "finding": "publishRollingBump treats the branch as hand-edited whenever the tip commit message does not start with the bot bump title, so a merge commit from GitHub's 'Update branch' makes every later release warn and skip, leaving the rolling bump PR pinned to an old version."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132952#discussion_r4746517909",
+    "fix": "https://github.com/getsentry/sentry/commit/76d2a8e6a1c104d68d9f7c6c8207b8cf9c32b8e4",
+    "evidence": [
+      ".github/workflows/scripts/rolling-bump-pr.ts@5f7a3e3f3d19:L143-154: with an open PR, it reads only the branch tip via getRef/getCommit, and `if (!head.message.startsWith(titleFor(packageName, '')))` warns and returns",
+      "Trigger: .github/workflows/scripts/rolling-bump-pr.ts@5f7a3e3f3d19:L73-75: titleFor gives 'ref: bump <pkg> to <version>', which the tip message of a GitHub 'Update branch' merge commit ('Merge branch ...') never starts with",
+      ".github/workflows/scripts/rolling-bump-pr.ts@5f7a3e3f3d19:L161-173: the createCommit, forceUpdateBranch, and pulls.update steps that the early return skips on every later run",
+      "Fix .github/workflows/scripts/rolling-bump-pr.ts@76d2a8e6a1c1:L155-166: calls repos.compareCommits against master and counts as foreign only commits with `parents.length < 2` whose message is not a bot bump"
+    ],
+    "tier_reason": "It only happens after someone presses GitHub's 'Update branch' on the bot PR, and closing or fixing the PR recovers it."
+  }
+}

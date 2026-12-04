@@ -1,0 +1,33 @@
+{
+  "given": "static/app/gettingStartedDocs/rust-axum/index.tsx exports crashReportOnboarding (reusing the rust crash report docs), but rust-axum is missing from feedbackWebApiPlatforms, feedbackWidgetPlatforms, and feedbackCrashApiPlatforms in static/app/data/platformCategories.tsx. feedbackOnboardingPlatforms is built only from those three lists, and the feedback onboarding sidebar and useLoadGettingStarted treat a platform outside it as unsupported. rust-axum projects therefore never see the crash report onboarding the PR adds.",
+  "files": [
+    "static/app/gettingStartedDocs/rust-axum/index.tsx",
+    "static/app/data/platformCategories.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "eab6f28d158dc8673db4f54a54eca1902c52e246"
+  },
+  "should_find": [
+    {
+      "finding": "rust-axum exports crashReportOnboarding but is not in any of the lists that make up feedbackOnboardingPlatforms (for example feedbackWebApiPlatforms next to rust), so the User Feedback onboarding treats rust-axum as unsupported and the crash report docs are never shown."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133395#discussion_r4785395641",
+    "fix": "https://github.com/getsentry/sentry/commit/a69441d0c6e125e78106b2c0f7258d775565fc2f",
+    "tier_reason": "Every rust-axum project opening User Feedback setup hits the unsupported-platform state, so the crash report onboarding this PR adds is never shown.",
+    "evidence": [
+      "static/app/gettingStartedDocs/rust-axum/index.tsx@eab6f28d158d:L6: `export const docs: Docs = {onboarding, crashReportOnboarding: crashReport};`",
+      "static/app/data/platformCategories.tsx@eab6f28d158d:L808-L812: feedbackWebApiPlatforms has 'rust' but not 'rust-axum'; feedbackWidgetPlatforms and feedbackCrashApiPlatforms also lack it",
+      "static/app/data/platformCategories.tsx@eab6f28d158d:L835-L839: feedbackOnboardingPlatforms = [...feedbackWebApiPlatforms, ...feedbackWidgetPlatforms, ...feedbackCrashApiPlatforms]",
+      "static/app/components/feedback/feedbackOnboarding/sidebar.tsx@eab6f28d158d:L335-L340: `!feedbackOnboardingPlatforms.includes(currentPlatform.id)` renders the unsupported/no-docs branch",
+      "static/app/components/onboarding/gettingStartedDoc/utils/useLoadGettingStarted.ts@eab6f28d158d:L61: feedback docs are not loaded for platforms outside feedbackOnboardingPlatforms",
+      "Fix: static/app/data/platformCategories.tsx@a69441d0c6e1:L813: 'rust-axum' added to feedbackWebApiPlatforms"
+    ]
+  }
+}

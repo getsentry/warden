@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: useJumpToTrace kept a stale pendingTraceId after a load that didn't reach the trace, so re-selecting the same trace was a no-op and never restarted loading.",
+  "files": [
+    "static/app/views/explore/conversations/components/messagesPanel.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "65783a82cb5db747ad60720e817e9bedb4971023"
+  },
+  "should_not_find": [
+    "useJumpToTrace kept a stale pendingTraceId after a load that didn't reach the trace, so re-selecting the same trace was a no-op and never restarted loading."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/65783a82cb5db747ad60720e817e9bedb4971023",
+    "pair": "sentry-133367-jump-to-trace-retry-noop",
+    "fix": "Pending state is now a new {traceId} object per jump, so picking the same trace again re-runs the load effect.",
+    "tier_reason": "It only shows up after a page fetch fails, or a trace never renders, during a jump.",
+    "evidence": [
+      "Fix: static/app/views/explore/conversations/components/messagesPanel.tsx@65783a82cb5d:L440, L455, L484: state is `{traceId}` and a new object is set per jump, so the [pendingJump] effect re-runs",
+      "Buggy pair evidence: see sentry-133367-jump-to-trace-retry-noop.json"
+    ]
+  }
+}

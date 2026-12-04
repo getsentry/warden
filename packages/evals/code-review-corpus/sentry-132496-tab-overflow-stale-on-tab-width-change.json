@@ -1,0 +1,30 @@
+{
+  "given": "In static/packages/scraps/src/tabs/tabList.tsx, useTabOverflow measures each tab and stores which tabs fit beside the overflow menu trigger. recompute() runs only from a layout effect keyed on the disabled state and the tab keys and hidden flags, and from a ResizeObserver that watches only the outer Container and the block-level grid <ul>. When a tab's own content changes width (for example a count badge) while the container width stays the same, neither observed element resizes, so the fit goes stale: an overwide visible tab can overlap the trigger, or a tab that now fits stays in the overflow menu.",
+  "files": [
+    "static/packages/scraps/src/tabs/tabList.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "36e81d93a128948517f252ce1accbd37099d4c6f"
+  },
+  "should_find": [
+    {
+      "finding": "useTabOverflow does not recompute the overflow fit when an individual tab's content width changes: the ResizeObserver only observes outerWrap and tabList (which keeps the container's width), and the layout effect only depends on tab keys, hidden state, and disabled, so tabs are never re-measured and the visible/overflow split becomes wrong."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132496#discussion_r4694880123",
+    "tier_reason": "Only stale when one tab's content width changes while the container width stays fixed and the list is near the overflow edge, and the PR author notes it already existed on master.",
+    "evidence": [
+      "static/packages/scraps/src/tabs/tabList.tsx@36e81d93a128:L203-L212: recompute() layout effect depends only on recomputeSignature = disabled + `${item.key}:${item.hidden}` for each tab, not on tab content.",
+      "static/packages/scraps/src/tabs/tabList.tsx@36e81d93a128:L234-L235: `resizeObserver.observe(outerWrap); resizeObserver.observe(tabList);` and no tab <li> is observed.",
+      "static/packages/scraps/src/tabs/tabList.tsx@36e81d93a128:L34-L45 and L388: tabList is a block-level `display: grid` <ul> inside a block Container, so it takes the container's width and does not resize when a tab inside it grows.",
+      "static/packages/scraps/src/tabs/tabList.tsx@36e81d93a128:L180-L182: tab widths are read with getBoundingClientRect only inside recompute().",
+      "Trigger: static/app/views/issueDetails/eventNavigation/index.tsx@36e81d93a128:L159: tab labels include `<Count value={eventCount ?? 0} />` badges whose width changes when the counts load or change."
+    ]
+  }
+}

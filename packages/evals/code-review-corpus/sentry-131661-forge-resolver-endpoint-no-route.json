@@ -1,0 +1,26 @@
+{
+  "given": "The staging Forge manifest declares configure-endpoint with remote sentry and appUserToken auth, and jira:adminPage uses it as resolver.endpoint. It has no route.path, which is correct: in Forge, route is only needed for endpoints that backend modules such as triggers call. A UI module's remote resolver endpoint gets its path from each invokeRemote call in the frontend, so the config page supplies /extensions/jira/forge/configure-link/ itself.",
+  "files": [
+    "src/sentry/integrations/jira/forge/staging/manifest.yml"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "5b02d7828f2bcc11bbf9a3ec2790542e1ea42df3"
+  },
+  "should_not_find": [
+    "configure-endpoint omits route.path, so the jira:adminPage resolver is not mapped to Sentry's /extensions/jira/forge/configure-link/ handler and the config page cannot get its configure link."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/131661#discussion_r4746149185",
+    "reason": "configure-endpoint is only used as a UI resolver (jira:adminPage resolver.endpoint), and Forge's endpoint reference says route is only required for backend module endpoints while UI remote resolver paths come from the invokeRemote call.",
+    "evidence": [
+      "src/sentry/integrations/jira/forge/staging/manifest.yml@5b02d7828f2b:L45-51: configure-endpoint has `remote: sentry` and `auth.appUserToken.enabled: true` with no route, under a comment saying it serves the config page's invokeRemote calls",
+      "src/sentry/integrations/jira/forge/staging/manifest.yml@5b02d7828f2b:L52-58: its only use is `jira:adminPage` `resolver: endpoint: configure-endpoint`, a UI module resolver",
+      "src/sentry/integrations/jira/forge/staging/manifest.yml@5b02d7828f2b:L16-44: the endpoints that triggers and scheduled triggers use (installation-endpoint, issue-updated-endpoint) are the ones that declare route.path",
+      "Forge manifest reference, endpoint.route (https://developer.atlassian.com/platform/forge/manifest-reference/endpoint/): 'This property is only required for backend module endpoints. UI module remote resolver endpoint paths are always specified in invokeRemote requests in the app's front end.'"
+    ]
+  }
+}

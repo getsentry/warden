@@ -1,0 +1,25 @@
+{
+  "given": "SecurityHeadersMiddleware.process_response in security.py collects a COOP endpoint group and a NEL endpoint group and, when both are configured, joins their JSON objects with ', ' into one Report-To header. That is the format the Reporting API defines: the Report-To value is a JSON array of endpoint group objects written without the outer brackets, so a comma-separated list of objects is valid.",
+  "files": [
+    "src/sentry/middleware/security.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "27490e3bc8a623e7368c8b45e8a8a5c9b2a13773"
+  },
+  "should_not_find": [
+    "Joining the COOP and NEL group objects with ', ' produces a Report-To value that is not a valid JSON object, so browsers do not install the endpoint groups and COOP and NEL reports are lost."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133020#discussion_r4758083143",
+    "reason": "The Reporting API draft (W3C WD-reporting-1-20180925) says the Report-To value is a JSON array of objects without the outer [ and ], so security.py's ', '.join of json.dumps(group) is the specified multi-group form.",
+    "evidence": [
+      "src/sentry/middleware/security.py@27490e3bc8a6:L41-48 and L60-66: COOP and NEL each append one endpoint-group dict to report_to_groups",
+      "src/sentry/middleware/security.py@27490e3bc8a6:L68-69: `response[\"Report-To\"] = \", \".join(json.dumps(group) for group in report_to_groups)`",
+      "W3C Reporting API WD-reporting-1-20180925 (https://www.w3.org/TR/2018/WD-reporting-1-20180925/), Report-To header: the value 'is interpreted as a JSON-formatted array of objects without the outer [ and ], as described in Section 4 of [HTTP-JFV]', so comma-joined objects are the specified multi-group form"
+    ]
+  }
+}

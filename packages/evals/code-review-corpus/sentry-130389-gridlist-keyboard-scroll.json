@@ -1,0 +1,26 @@
+{
+  "given": "GridList in static/packages/scraps/src/compactSelect/gridList/index.tsx calls useGridList with only the <ul> ref and renders the list inside a height-limited ListScrollArea with overflowY=\"auto\". It passes no scrollRef. React Aria's useGridList does not accept or forward a scrollRef to useSelectableList, and when keyboard focus moves, useSelectableCollection calls scrollIntoViewport on the focused row, which uses the row's native scrollIntoView({block: 'nearest'}). Native scrollIntoView scrolls every scrollable ancestor, so the ListScrollArea scrolls to the focused row.",
+  "files": [
+    "static/packages/scraps/src/compactSelect/gridList/index.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "2f49f8f3acabc88653626590be730bfd8b362c62"
+  },
+  "should_not_find": [
+    "GridList does not pass the ListScrollArea as scrollRef to useGridList, so keyboard focus in a non-virtualized grid can move to off-screen rows without scrolling the menu viewport."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/130389#discussion_r4677263881",
+    "reason": "useGridList (react-aria 3.50.0) never forwards a scrollRef, and the focused row is scrolled into view by scrollIntoViewport's native scrollIntoView({block: 'nearest'}), which scrolls the ListScrollArea ancestor.",
+    "evidence": [
+      "static/packages/scraps/src/compactSelect/gridList/index.tsx@2f49f8f3acab:L89-L96: `const ref = useRef<HTMLUListElement>(null)`; `useGridList({...props, ...}, listState, ref)` with no scrollRef; L128-L132 renders the list in `<ListScrollArea ... overflowY=\"auto\">`",
+      "react-aria@3.50.0 (pnpm-lock at 2f49f8f3acab) dist/private/gridlist/useGridList.js:L31-L46: useGridList calls useSelectableList with ref, keyboardDelegate, isVirtualized, etc. and never passes a scrollRef, so a scrollRef prop would be ignored",
+      "react-aria@3.50.0 dist/private/selection/useSelectableCollection.js:L52-L53: `scrollRef = ref` default; L365-L379: on keyboard focus change it calls scrollIntoViewport(element, {containingElement: ref.current})",
+      "react-aria@3.50.0 dist/private/utils/scrollIntoView.js:L86-L98: scrollIntoViewport calls the row's native `targetElement.scrollIntoView({block: 'nearest'})`, which scrolls every scrollable ancestor, including ListScrollArea"
+    ]
+  }
+}

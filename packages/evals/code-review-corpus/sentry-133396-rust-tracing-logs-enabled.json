@@ -1,0 +1,26 @@
+{
+  "given": "The rust-tracing onboarding in static/app/gettingStartedDocs/rust-tracing/onboarding.tsx installs sentry (fallback version 0.49.4) with features = [\"tracing\"], registers LogLayer, and does not set enable_logs. In the sentry crate 0.49.4, the default feature set includes logs, so adding the tracing feature keeps it, and ClientOptions.enable_logs defaults to true. The snippet's tracing::info! and tracing::error! events are therefore sent as Sentry logs.",
+  "files": [
+    "static/app/gettingStartedDocs/rust-tracing/onboarding.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "9e521f29a1a342ab71b05ed202e37f366721528a"
+  },
+  "should_not_find": [
+    "The rust-tracing onboarding never enables Sentry logs because it omits the logs Cargo feature and enable_logs: true, so the events the verify step promises in Explore > Logs are not sent."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133396#discussion_r4785373494",
+    "reason": "sentry-rust 0.49.4 lists logs in the sentry crate's default features and sets enable_logs: true in ClientOptions::default, so neither needs to be set in the snippet.",
+    "evidence": [
+      "static/app/gettingStartedDocs/rust-tracing/onboarding.tsx@9e521f29a1a3:L13: `sentry = { version = \"${getPackageVersion(params, 'sentry.rust', '0.49.4')}\", features = [\"tracing\"] }` (default features are not disabled)",
+      "static/app/gettingStartedDocs/rust-tracing/onboarding.tsx@9e521f29a1a3:L24-L38: ClientOptions without enable_logs; `.with(LogLayer::new()...)`",
+      "getsentry/sentry-rust@0.49.4 sentry/Cargo.toml:L24-L28: `default = [ ... \"logs\", ...]`",
+      "getsentry/sentry-rust@0.49.4 sentry-core/src/clientoptions.rs:L889, L921: `impl Default for ClientOptions` sets `enable_logs: true`"
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: publishRollingBump treats the branch as hand-edited whenever the tip commit message does not start with the bot bump title, so a merge commit from GitHub's 'Update branch' makes every later release warn and skip, leaving the rolling bump PR pinned to an old version.",
+  "files": [
+    ".github/workflows/scripts/rolling-bump-pr.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "76d2a8e6a1c104d68d9f7c6c8207b8cf9c32b8e4"
+  },
+  "should_not_find": [
+    "publishRollingBump treats the branch as hand-edited whenever the tip commit message does not start with the bot bump title, so a merge commit from GitHub's 'Update branch' makes every later release warn and skip, leaving the rolling bump PR pinned to an old version."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/76d2a8e6a1c104d68d9f7c6c8207b8cf9c32b8e4",
+    "pair": "sentry-132952-merge-commit-freezes-rolling-bump",
+    "fix": "The script compares the branch with master and ignores merge commits (two or more parents), leaving the branch alone only when a non-merge commit is not a bot bump.",
+    "evidence": [
+      "Before: rolling-bump-pr.ts@5f7a3e3f3d19:L149 `if (!head.message.startsWith(titleFor(packageName, '')))` on the tip commit only",
+      "After: rolling-bump-pr.ts@76d2a8e6a1c1:L155-166 `compareCommits({...repo, base: context.sha, head: branch})`, `commits.filter(({commit, parents}) => parents.length < 2 && !commit.message.startsWith(titleFor(packageName, '')))`, then `if (foreign.length > 0)`"
+    ],
+    "tier_reason": "It only happened after someone used GitHub's 'Update branch' on the bot PR."
+  }
+}

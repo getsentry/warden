@@ -1,0 +1,32 @@
+{
+  "given": "disassociate_organization_integration in src/sentry/integrations/services/repository/impl.py selects every repository of the organization and integration regardless of status and updates them all to integration_id=None and status=DISABLED. A repository already marked PENDING_DELETION with a scheduled deletion is switched to DISABLED, and RepositoryDeletionTask.should_proceed only accepts PENDING_DELETION or DELETION_IN_PROGRESS. The scheduled deletion then aborts and the repository row is left behind.",
+  "files": [
+    "src/sentry/integrations/services/repository/impl.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "20c5b3554df204291febf40a082e721054818272"
+  },
+  "should_find": [
+    {
+      "finding": "disassociate_organization_integration sets status=DISABLED on every repository of the integration, including ones in PENDING_DELETION, so their scheduled deletion is aborted by RepositoryDeletionTask.should_proceed and the repositories are never deleted."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133424#discussion_r4787366447",
+    "fix": "https://github.com/getsentry/sentry/commit/6e827a5e4bacf70cdf1ff629828093eb92b6635e",
+    "tier_reason": "It needs the integration to be removed in the window between scheduling a repository deletion (one hour for repos with commits) and that deletion running.",
+    "evidence": [
+      "src/sentry/integrations/services/repository/impl.py@20c5b3554df2:L399-L410: selects all repos by organization_id and integration_id (no status filter) and updates `integration_id=None, status=ObjectStatus.DISABLED`",
+      "src/sentry/deletions/defaults/organizationintegration.py@20c5b3554df2:L25: integration deletion calls repository_service.disassociate_organization_integration (the trigger path)",
+      "src/sentry/integrations/api/endpoints/organization_repository_details.py@20c5b3554df2:L61-L72: repo delete sets PENDING_DELETION and calls CellScheduledDeletion.schedule(repo, days=0, hours=1, ...)",
+      "src/sentry/deletions/defaults/repository.py@20c5b3554df2:L11-L15: should_proceed returns `instance.status in {PENDING_DELETION, DELETION_IN_PROGRESS}`",
+      "src/sentry/deletions/tasks/scheduled.py@20c5b3554df2:L232: `if not task.should_proceed(instance):` aborts the deletion",
+      "Fix: src/sentry/integrations/services/repository/impl.py@6e827a5e4bac:L407-L411: integration_id cleared for all repos; DISABLED set only where status=ObjectStatus.ACTIVE"
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "given": "Migration src/sentry/migrations/1270_releasefile_release_dist_index.py (atomic = False) renames a hand-built index, runs CREATE INDEX CONCURRENTLY IF NOT EXISTS for sentry_rele_release_1b7aea_idx on sentry_releasefile (release_id, dist_id), then drops the single-column sentry_releasefile_release_id_7b1436d6 index. A killed concurrent build leaves an INVALID index with the target name. Because the migration is not recorded, it is retried; IF NOT EXISTS sees the invalid index and skips the build, and the next step drops the release_id index, so the migration completes with no valid index on release_id. Migration 1234 in the same app drops invalid leftovers first for this reason.",
+  "files": [
+    "src/sentry/migrations/1270_releasefile_release_dist_index.py",
+    "src/sentry/models/releasefile.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "f572eef099d63f4d73784be63739574fee4595d5"
+  },
+  "should_find": [
+    {
+      "finding": "An interrupted CREATE INDEX CONCURRENTLY leaves an INVALID (release_id, dist_id) index; on retry IF NOT EXISTS keeps it and the migration then drops the single-column release_id index, leaving no usable index."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132347#discussion_r4681289442",
+    "fix": "https://github.com/getsentry/sentry/commit/20f4a2de87f69bf781d829b8b23fbce3379a74e1",
+    "evidence": [
+      "src/sentry/migrations/1270_releasefile_release_dist_index.py@f572eef099d6:L29-L31: `is_post_deployment = True`, `atomic = False` (run by hand, ops not in one transaction, so a failure leaves earlier ops applied and the migration unrecorded)",
+      "src/sentry/migrations/1270_releasefile_release_dist_index.py@f572eef099d6:L45-L51: `CREATE INDEX CONCURRENTLY IF NOT EXISTS \"{INDEX_NAME}\" ON \"sentry_releasefile\" (\"release_id\", \"dist_id\")` with no invalid-index cleanup before it",
+      "src/sentry/migrations/1270_releasefile_release_dist_index.py@f572eef099d6:L53-L60: next op `DROP INDEX CONCURRENTLY IF EXISTS \"{RELEASE_ID_INDEX_NAME}\"` drops the single-column release_id index",
+      "src/sentry/migrations/1234_grouprelease_new_release_id_indexes.py@f572eef099d6:L15: `# A killed CONCURRENTLY build leaves an INVALID index that IF NOT EXISTS would keep.` (same failure mode, handled there)",
+      "Fix 20f4a2de87f6 migration:L20-L30 drop_invalid_index checks `pg_index.indisvalid` and drops an invalid index; L62-L66 runs it before the build"
+    ],
+    "tier_reason": "It needs a concurrent index build that was interrupted and then retried, a defensive-hardening edge case in a manually run post-deployment migration."
+  }
+}

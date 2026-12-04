@@ -1,0 +1,27 @@
+{
+  "given": "In static/packages/scraps/src/select/select.tsx, choose() accepts CREATE_KEY without rechecking canCreate, and Enter/Space commit focusedKey ?? delegate.getFirstKey(). The create Item is only part of the collection passed to useListState while canCreate is true. React Stately's useListState runs useFocusedKeyReset, which, when the focused key is no longer in the collection, moves focus to a neighbouring existing item or to null. So once the create row disappears (empty query after a multi-select create, loading, or an exact match), focusedKey can no longer be CREATE_KEY and Enter cannot commit a stale create.",
+  "files": [
+    "static/packages/scraps/src/select/select.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "ef9bd2e9de744b2223bbfbfd305062c31075d44b"
+  },
+  "should_not_find": [
+    "choose() still commits CREATE_KEY after canCreate becomes false because a stale focusedKey of CREATE_KEY is never cleared, so pressing Enter with an empty input after a multi-select create commits an empty created option."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/131792#discussion_r4696250721",
+    "reason": "The collection given to useListState omits the create Item when canCreate is false, and react-stately 3.48.0 useListState's useFocusedKeyReset replaces a focusedKey that is missing from the collection, so focusedKey cannot stay CREATE_KEY.",
+    "evidence": [
+      "static/packages/scraps/src/select/select.tsx@ef9bd2e9de74:L367-L373: `if (canCreate) { collection.push(<Item key={CREATE_KEY} ...>) }`, so the create row exists in the collection only while canCreate is true.",
+      "static/packages/scraps/src/select/select.tsx@ef9bd2e9de74:L375-L376: `const state = useListState({children: collection, ...})`, and selectionManager comes from that state.",
+      "static/packages/scraps/src/select/select.tsx@ef9bd2e9de74:L534: Enter/Space use `focusedKey ?? delegate.getFirstKey()`, which is the list state's focused key.",
+      "pnpm-lock.yaml@ef9bd2e9de74:L3697 and L8243: @react-stately/list@3.14.1 re-exports useListState from react-stately@3.48.0.",
+      "react-stately@3.48.0 dist/private/list/useListState.mjs:L44 and L67-L92: useFocusedKeyReset runs `if (selectionManager.focusedKey != null && !collection.getItem(selectionManager.focusedKey) ...)` and calls setFocusedKey with the nearest remaining item, or null. A removed CREATE_KEY therefore can't stay focused."
+    ]
+  }
+}

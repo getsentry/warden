@@ -1,0 +1,29 @@
+{
+  "given": "The install script embedded in src/sentry/web/frontend/cli.py routes SENTRY_CLI_VERSION pins starting with 0 to 3 to install_legacy. After installing, install_legacy parses `sentry-cli --version` into major and minor and installs Oh My Zsh completions only when major is exactly 2 and minor is at least 22. The completions command exists from 2.22 onward, so pinned 3.x installs wrongly skip completions.",
+  "files": [
+    "src/sentry/web/frontend/cli.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "7588194fd38749f67f83a7e7ca7f5027ed82c376"
+  },
+  "should_find": [
+    {
+      "finding": "install_legacy only installs Oh My Zsh completions when the installed sentry-cli major version equals 2 and minor is at least 22, so legacy installs of sentry-cli 3.x (which main routes to install_legacy and which still support `completions zsh`) skip completions."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132672#discussion_r4707929271",
+    "fix": "https://github.com/getsentry/sentry/commit/0694b4b2b74990acf9e387420fa45f42a4d4a375",
+    "tier_reason": "Only Oh My Zsh users who pin sentry-cli 3.x lose shell completions, and the install itself still works.",
+    "evidence": [
+      "src/sentry/web/frontend/cli.py@7588194fd387:L58-L60: `[0-3]|v[0-3]|[0-3].*|v[0-3].*) install_legacy \"${version#v}\" ;;` routes 3.x pins such as 3.8.2 to install_legacy.",
+      "src/sentry/web/frontend/cli.py@7588194fd387:L159-L164: parses `sentry-cli 2.42.1` into major/minor, then `if [ -d \"${HOME:-}/.oh-my-zsh\" ] && [ \"$major\" -eq 2 ] && [ \"$minor\" -ge 22 ]`, so major 3 fails the test.",
+      "Fix https://github.com/getsentry/sentry/commit/0694b4b2b74990acf9e387420fa45f42a4d4a375: cli.py L164-L170 is now `if [ \"$major\" -gt 2 ] || { [ \"$major\" -eq 2 ] && [ \"$minor\" -ge 22 ]; }`."
+    ]
+  }
+}

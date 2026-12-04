@@ -1,0 +1,27 @@
+{
+  "given": "In static/app/components/searchQueryBuilder/context.tsx, the useDimensions callback refs are wrapped with useObjectRef from @react-aria/utils so callers can use them as object refs. useDimensions (static/packages/scraps/src/useDimensions.tsx) disconnects its ResizeObserver and resets the size only through the cleanup function its callback ref returns. The installed useObjectRef (react-aria 3.50.0) stores the cleanup returned by the callback ref and runs it whenever .current is reassigned or set to null, so detaching the wrapper or action bar disconnects the observer and resets the width to 0.",
+  "files": [
+    "static/app/components/searchQueryBuilder/context.tsx",
+    "static/packages/scraps/src/useDimensions.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "a210039ccb2321fc643efe844b1a418be17ab67e"
+  },
+  "should_not_find": [
+    "Wrapping the useDimensions callback ref with useObjectRef discards the ref's cleanup return and only forwards null on detach, so the ResizeObserver never disconnects and searchBarWidth/actionBarWidth are not reset to 0 when the element unmounts."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132476#discussion_r4700787527",
+    "reason": "react-aria 3.50.0's useObjectRef keeps the callback ref's returned cleanup in cleanupRef and calls it in the .current setter before attaching a new value or on null, so the observer is disconnected.",
+    "evidence": [
+      "static/app/components/searchQueryBuilder/context.tsx@a210039ccb23:L221-L224: `const wrapperRef = useObjectRef<HTMLDivElement>(measureWrapperRef);` and the same for actionBarRef.",
+      "static/packages/scraps/src/useDimensions.tsx@a210039ccb23:L19-L37: the callback ref returns a cleanup `() => { observer.disconnect(); setDimensions(... EMPTY) }`, and `ref(null)` returns early.",
+      "pnpm-lock.yaml@a210039ccb23:L3664 and L8171: @react-aria/utils@3.34.1 (src/index.ts L58 `export {useObjectRef} from 'react-aria/useObjectRef'`) resolves react-aria@3.50.0.",
+      "react-aria@3.50.0 dist/private/utils/useObjectRef.mjs:L16-L24 and L38-L44: refEffect keeps `refCleanup = refCallback(instance)` and returns a function that calls it. The `.current` setter runs `cleanupRef.current()` before setting a new value or null, then stores `cleanupRef.current = refEffect(value)`."
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "given": "This commit fixes a bug the code used to have: applyClockDriftCorrection shifts server subtrees through shiftSubtree but never re-sorts the client span's children, which EapSpanNode sorted by space[0] only when they were inserted. When a server span moves before or after a sibling, the waterfall rows stay in recorded order and no longer match the order of their bars.",
+  "files": [
+    "static/app/views/performance/traceDetails/traceModels/clockDriftCorrection.tsx",
+    "static/app/views/performance/traceDetails/traceModels/traceTree.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "286f8c1bf5dc05240169e70c666aa2df346c578e"
+  },
+  "should_not_find": [
+    "applyClockDriftCorrection shifts server subtrees through shiftSubtree but never re-sorts the client span's children, which EapSpanNode sorted by space[0] only when they were inserted. When a server span moves before or after a sibling, the waterfall rows stay in recorded order and no longer match the order of their bars."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/286f8c1bf5dc05240169e70c666aa2df346c578e",
+    "pair": "sentry-132010-clock-drift-sibling-order",
+    "fix": "applyClockDriftCorrection re-sorts the parent's children after each server shift, and removeClockDriftCorrection re-sorts the parents of restored nodes.",
+    "evidence": [
+      "static/app/views/performance/traceDetails/traceModels/clockDriftCorrection.tsx@286f8c1bf5dc:L276: server.parent?.children.sort(traceChronologicalSort) after each correction root",
+      "static/app/views/performance/traceDetails/traceModels/clockDriftCorrection.tsx@286f8c1bf5dc:L318-L334: removeClockDriftCorrection collects parentsOfMovedNodes and re-sorts their children"
+    ],
+    "tier_reason": "It needs the flag-gated correction plus an http.client span with another child that the shifted server crosses, which is uncommon because http.client spans usually have only the server as a child."
+  }
+}

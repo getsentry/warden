@@ -1,0 +1,32 @@
+{
+  "given": "_resolve_linked_messages in src/sentry/seer/entrypoints/slack/tasks.py resolves Slack permalinks in a mention. When the event already carries Slack's unfurl attachment for the link, it uses find_message_in_attachments from src/sentry/seer/entrypoints/slack/mention.py instead of fetching the message. That helper returns only user, ts, and text flattened by _extract_attachment_text, and drops message_blocks[].message.blocks. extract_alert_issue_ids and the Sentry alert labeling read the top-level blocks' JSON block_id, so a linked Sentry alert that Slack unfurled contributes no issue ID, while the same link without an unfurl does.",
+  "files": [
+    "src/sentry/seer/entrypoints/slack/mention.py",
+    "src/sentry/seer/entrypoints/slack/tasks.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "a2ed88b2553491a7f95c5550bcc53a54a3ee7e8d"
+  },
+  "should_find": [
+    {
+      "finding": "find_message_in_attachments flattens an unfurl attachment to user, ts, and text and drops the nested blocks and their block_id, so a linked Sentry alert delivered as an unfurl yields no issue ID from extract_alert_issue_ids and no referenced-issue context."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132305#discussion_r4677743468",
+    "fix": "https://github.com/getsentry/sentry/commit/27460aca209315970802cfc4bcbac5b60e30300f",
+    "evidence": [
+      "src/sentry/seer/entrypoints/slack/tasks.py@a2ed88b25534:L440-L443: `attachment_message = find_message_in_attachments(link, attachments)`; if found, it is used and the Slack fetch is skipped",
+      "src/sentry/seer/entrypoints/slack/mention.py@a2ed88b25534:L137-L141: the returned dict has only `user` (author_id), `ts`, and `text` from _extract_attachment_text; L266-L268 read `message_blocks[0].message.blocks` only to produce text",
+      "src/sentry/seer/entrypoints/slack/mention.py@a2ed88b25534:L356-L359: _block_id_payloads reads `msg.get(\"blocks\")`, which the unfurl dict lacks, so _alert_issue_ids, extract_alert_issue_ids (L390-L404), and the 'Sentry alert' label (around L478-L481) get nothing",
+      "src/sentry/seer/entrypoints/slack/tasks.py@a2ed88b25534:L505-L508: linked issue_ids come from extract_alert_issue_ids over these messages, so an unfurled linked alert adds no issue ID",
+      "Fix 27460aca2093 tasks.py:L477-L482: unfurls where `unfurl_has_block_metadata` (mention.py:L150-L164) is true are fetched with _fetch_linked_message, falling back to the unfurl text"
+    ],
+    "tier_reason": "It only drops optional referenced-issue context for linked alerts that arrive as unfurls; the mention still works and the message text is kept."
+  }
+}

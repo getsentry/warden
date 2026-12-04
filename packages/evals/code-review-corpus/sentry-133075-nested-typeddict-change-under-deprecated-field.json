@@ -1,0 +1,34 @@
+{
+  "given": "The API docs omission guard in src/sentry/apidocs/omission_guard.py builds the schema twice and requires every leaf difference to be claimed by a recorded omission or deprecation. _claimed_typed_dict_deprecation claims the deprecated: true leaf of a TypedDict field by comparing the whole field with _marked_deprecated, which requires the new field to equal the old one plus deprecated: true. When the deprecated field's own type is a TypedDict that omits or deprecates fields, the field also changes inside, so the comparison is false, the parent's deprecated: true leaf stays unclaimed, and check_schema_omissions raises OmissionError, failing the docs build for a valid schema.",
+  "files": [
+    "src/sentry/apidocs/omission_guard.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "29618c4d61f1bd9f3a027dc641d6c2dc1c52177c"
+  },
+  "should_find": [
+    {
+      "finding": "_claimed_typed_dict_deprecation compares the whole deprecated TypedDict field with _marked_deprecated, so when the field's nested TypedDict omits or deprecates its own fields, the parent's deprecated: true difference is not claimed and the guard raises OmissionError for a valid schema."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133075#discussion_r4760208656",
+    "fix": "https://github.com/getsentry/sentry/commit/445e5658f46aa4097f00902e3479d32530c036eb",
+    "tier_reason": "It only fails the docs build when a deprecated TypedDict field's own type also declares omissions or deprecations, a narrow schema shape that would surface as a CI build error rather than wrong user-facing output.",
+    "evidence": [
+      "src/sentry/apidocs/hooks.py@29618c4d61f1:L140-L145: the build generates a baseline under omissions_disabled() and then calls check_schema_omissions(baseline, schema, recorded)",
+      "src/sentry/apidocs/spectacular_ports.py@29618c4d61f1:L408-L418,L421-L441: with omissions off, declared omitted fields are kept and declared deprecated fields are left unmarked, so the normal build both removes a nested field and adds deprecated: true to the parent field",
+      "src/sentry/apidocs/omission_apply.py@29618c4d61f1:L138-L157: _differences yields every differing leaf, so the parent's .../properties/<field>/deprecated leaf is checked on its own",
+      "src/sentry/apidocs/omission_guard.py@29618c4d61f1:L266-L274: for a deprecated field it returns `_marked_deprecated(_at(before, spot), _at(after, spot))`, comparing the whole field",
+      "src/sentry/apidocs/omission_guard.py@29618c4d61f1:L347-L354: _marked_deprecated requires `dict(new) == {**old, \"deprecated\": True}`, which is false once a nested property was removed",
+      "src/sentry/apidocs/omission_guard.py@29618c4d61f1:L166-L175: an unclaimed leaf raises OmissionError(\"omissions changed parts of the schema nothing declares\")",
+      "Trigger (test added in the fix): a TypedDict with deprecate={\"child\": ...} where child is a TypedDict that omits a field (DeprecatesAnOmittingChild in tests/sentry/apidocs/test_omission_guard.py@445e5658f46a)",
+      "Fix src/sentry/apidocs/omission_guard.py@445e5658f46a:L257-L269: it claims only `inner[2] == \"deprecated\" and old is _ABSENT and new is True`"
+    ]
+  }
+}

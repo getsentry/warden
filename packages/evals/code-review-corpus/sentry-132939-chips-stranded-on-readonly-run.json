@@ -1,0 +1,33 @@
+{
+  "given": "addContextChip in seerExplorerContextProvider.tsx clears the run id only when Explorer is closed; when it is open it adds the chip to the current run. SeerExplorerContent moves a read-only or failed-to-load run to a new chat only when chatPrompt is set. On those views InputSection is disabled and renders only a disabled textarea, so the chip toolbar is hidden and the chip cannot be sent, and closing Explorer dispatches 'set context chips' with an empty list.",
+  "files": [
+    "static/app/views/seerExplorer/seerExplorerContextProvider.tsx",
+    "static/app/views/seerExplorer/components/seerExplorerContent.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "6060ee208f38f130674ba1f9ea0d54cb88b5383e"
+  },
+  "should_find": [
+    {
+      "finding": "When Explorer is already open on someone else's run or on a run that failed to load, addContextChip adds the chip but keeps that run selected, and SeerExplorerContent only moves to a new chat when chatPrompt is set, so the chip stays on a view whose disabled InputSection does not render SeerContextChips and is cleared when Explorer closes."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132939#discussion_r4746175474",
+    "fix": "https://github.com/getsentry/sentry/commit/a96e37fd43f0ce6877d49f4fcd7d24cba055d6e5",
+    "evidence": [
+      "Trigger: static/app/views/seerExplorer/seerExplorerContextProvider.tsx@6060ee208f38:L244-257: addContextChip clears the run id only `if (!isOpen && !isPoppedOut)`, then dispatches 'add context chip' onto whatever run is on screen",
+      "static/app/views/seerExplorer/components/seerExplorerContent.tsx@6060ee208f38:L288-291: readOnly is true when `sessionData.owner_user_id` differs from the current user",
+      "static/app/views/seerExplorer/components/seerExplorerContent.tsx@6060ee208f38:L453-459: a read-only or load-error run moves to a new chat only `if (chatPrompt && (readOnly || showLoadError))`",
+      "static/app/views/seerExplorer/components/seerExplorerContent.tsx@6060ee208f38:L1010-1012 with static/app/views/seerExplorer/components/inputSection.tsx@6060ee208f38:L162-175: `enabled={!readOnly && !showLoadError}`, and a disabled InputSection returns only a disabled TextArea, so the toolbar holding SeerContextChips (seerExplorerContent.tsx L1045-1047) is not rendered",
+      "static/app/views/seerExplorer/seerExplorerContextProvider.tsx@6060ee208f38:L175-181: on close the provider dispatches `{type: 'set context chips', payload: []}`",
+      "Fix static/app/views/seerExplorer/components/seerExplorerContent.tsx@a96e37fd43f0:L413-420: `if (hasContextChips && (readOnly || showLoadError)) chatDispatch({type: 'set run id', payload: null})`"
+    ],
+    "tier_reason": "It needs Explorer to already be open on another user's run or on a run that failed to load when the user attaches a chip."
+  }
+}

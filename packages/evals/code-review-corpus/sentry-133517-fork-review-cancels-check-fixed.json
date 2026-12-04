@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: The classifier runs on both pull_request_target and pull_request_review in one concurrency group per PR number with cancel-in-progress. A review on a fork PR, which gets no secrets, cancels an in-flight pull_request_target run after it created the Heimdall PR risk check as in_progress, then fails at the GitHub App token step, so no run ever completes that check until the next push.",
+  "files": [
+    ".github/workflows/heimdall-risk-classifier.yml"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "76b76413cba8200645f6c39a745b977342553dd8"
+  },
+  "should_not_find": [
+    "The classifier runs on both pull_request_target and pull_request_review in one concurrency group per PR number with cancel-in-progress. A review on a fork PR, which gets no secrets, cancels an in-flight pull_request_target run after it created the Heimdall PR risk check as in_progress, then fails at the GitHub App token step, so no run ever completes that check until the next push."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/76b76413cba8200645f6c39a745b977342553dd8",
+    "pair": "sentry-133517-fork-review-cancels-check",
+    "fix": "The classifier no longer runs on pull_request_review; reviews arrive through a workflow_run of Heimdall review trigger, which has secrets, and concurrency is keyed on the head commit.",
+    "evidence": [
+      ".github/workflows/heimdall-risk-classifier.yml@76b76413cba8:L34-L44: triggers are pull_request_target and workflow_run of 'Heimdall review trigger'; L36-L41 comment explains reviews no longer use pull_request_review",
+      ".github/workflows/heimdall-risk-classifier.yml@76b76413cba8:L64-L66: concurrency group keyed on github.event.pull_request.head.sha || github.event.workflow_run.head_sha"
+    ],
+    "tier_reason": "Needs a fork PR review to land while a classify run is in flight, a narrow race that clears on the next push."
+  }
+}

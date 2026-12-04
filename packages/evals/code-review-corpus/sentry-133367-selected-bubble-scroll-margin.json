@@ -1,0 +1,31 @@
+{
+  "given": "TraceSection in static/app/views/explore/conversations/components/messagesPanel.tsx gives scroll-margin-top of stickyTop plus TRACE_SECTION_HEADER_HEIGHT only to descendant [data-node-id] elements, so scrolled rows clear the pinned header. Scroll restoration scrolls the element matching [data-selected=\"true\"] into view, and the assistant message rows put data-selected on inner Containers whose data-node-id wrapper uses display=\"contents\" and has no box. Those selected rows get no scroll margin and land under the pinned search bar and trace header.",
+  "files": [
+    "static/app/views/explore/conversations/components/messagesPanel.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "9f0fa6370c899e7f5b98915be107415cb60e66d4"
+  },
+  "should_find": [
+    {
+      "finding": "TraceSection sets scroll-margin-top only on [data-node-id], but the selected element that gets scrolled into view is the inner [data-selected] container of an assistant message (inside a display: contents [data-node-id] wrapper), so selected assistant rows scroll under the pinned trace header."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133367#discussion_r4783439059",
+    "fix": "https://github.com/getsentry/sentry/commit/65783a82cb5db747ad60720e817e9bedb4971023",
+    "tier_reason": "This is a visual issue: a selected bubble restored into view can sit under the sticky trace header, and only in multi-trace transcripts.",
+    "evidence": [
+      "static/app/views/explore/conversations/components/messagesPanel.tsx@9f0fa6370c89:L1363-L1370: TraceSection sets the header-clearing scroll-margin-top only on `[data-node-id]`",
+      "static/app/views/explore/conversations/components/messagesPanel.tsx@9f0fa6370c89:L890: the assistant turn wrapper is `<Container display=\"contents\" data-node-id={message.nodeId}>` (no box, so its scroll margin has no effect)",
+      "static/app/components/ai/chat/messageBlock.tsx@9f0fa6370c89:L97: AssistantMessageBlock puts `data-selected={isSelected}` on the inner bubble, which has no data-node-id",
+      "static/app/views/explore/conversations/hooks/useConversationScrollRestoration.tsx@9f0fa6370c89:L87-L89: scrolls `container.querySelector('[data-selected=\"true\"]')` with scrollIntoView({block: 'nearest'})",
+      "Fix: static/app/views/explore/conversations/components/messagesPanel.tsx@65783a82cb5d:L1369-L1370: the selector is now `[data-node-id], [data-selected]`"
+    ]
+  }
+}

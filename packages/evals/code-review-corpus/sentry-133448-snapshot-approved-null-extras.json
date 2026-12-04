@@ -1,0 +1,26 @@
+{
+  "given": "In src/sentry/preprod/artifact_search.py, the snapshot_status:approved filter wraps _matching_snapshot_approvals().exclude(extras__contains={\"auto_approval\": True}) in Exists. PreprodComparisonApproval.extras is a nullable JSONField, and for a negated lookup on a nullable column Django adds an IS NOT NULL guard inside the NOT, producing NOT (extras @> '{\"auto_approval\": true}' AND extras IS NOT NULL). When extras is NULL the inner AND is false, so NOT makes it true and legacy approvals with NULL extras are kept.",
+  "files": [
+    "src/sentry/preprod/artifact_search.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "21d931d937b990f22965780488e39334137b05e4"
+  },
+  "should_not_find": [
+    "snapshot_status:approved drops legacy approvals whose extras is SQL NULL, because exclude(extras__contains={\"auto_approval\": True}) evaluates to UNKNOWN for NULL extras and the row fails the Exists subquery."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133448#discussion_r4789298515",
+    "reason": "extras is null=True, so Django compiles the exclude as NOT (extras @> ... AND extras IS NOT NULL), which is true for NULL extras and keeps those rows.",
+    "evidence": [
+      "src/sentry/preprod/artifact_search.py@21d931d937b9:L457-L468: snapshot_status 'approved' is Exists(_matching_snapshot_approvals().exclude(extras__contains={\"auto_approval\": True}))",
+      "src/sentry/preprod/models.py@21d931d937b9:L809,L849: class PreprodComparisonApproval ... extras = models.JSONField(null=True)",
+      "src/sentry/preprod/artifact_search.py@21d931d937b9:L226: _matching_snapshot_approvals keeps legacy rows via Q(extras__result__isnull=True)",
+      "Django Query.build_filter adds an isnull=False clause inside a negated lookup on a nullable column; compiling A.objects.exclude(extras__contains={\"auto_approval\": True}) with a null=True JSONField on the postgres backend (Django 4.2) gives: WHERE NOT (\"extras\" @> '{\"auto_approval\": true}' AND \"extras\" IS NOT NULL), which is TRUE when extras IS NULL"
+    ]
+  }
+}
