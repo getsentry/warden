@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: getInitialValue in the install wizard ignores option.value whenever option.field.isSet is true and uses the frontend defaultValue instead, so when every required option is already set the wizard shows defaults (for example mail.host as localhost) instead of the stored settings, and Continue writes those defaults over the saved configuration.",
+  "files": [
+    "static/app/views/admin/installWizard/index.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "c12f44b560d783f6aff1100effaa654184ce6939"
+  },
+  "should_not_find": [
+    "getInitialValue in the install wizard ignores option.value whenever option.field.isSet is true and uses the frontend defaultValue instead, so when every required option is already set the wizard shows defaults (for example mail.host as localhost) instead of the stored settings, and Continue writes those defaults over the saved configuration."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/c12f44b560d783f6aff1100effaa654184ce6939",
+    "pair": "sentry-132661-wizard-drops-stored-values-when-set",
+    "fix": "getInitialValue now uses option.value whenever it is defined, regardless of isSet, and falls back to defaultValue only through ?? for null or undefined.",
+    "evidence": [
+      "Before: static/app/views/admin/installWizard/index.tsx@bf23bb06cdd3:L74-78 used option.value only when `!option.field.isSet`",
+      "After: static/app/views/admin/installWizard/index.tsx@c12f44b560d7:L74-75: `const storedValue = definition.key === 'beacon.anonymous' ? undefined : option.value; const value = storedValue ?? definition.defaultValue?.();`"
+    ],
+    "tier_reason": "On the normal first-configure path with options already set, the wizard submitted frontend defaults over the admin's saved settings."
+  }
+}

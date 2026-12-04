@@ -1,0 +1,32 @@
+{
+  "given": "In the unified trace metrics visualize list, static/app/views/dashboards/widgetBuilder/components/visualize/index.tsx passes RATE_AGGREGATES_IN_EQUATION_DISABLED (from traceMetricRow.tsx) to a row's aggregate selector only once unifiedRows.isReferenced(index) is true. That only disables the options in the dropdown; it does not change the row's current aggregate. If a row is set to per_second or per_minute before an equation references it, getReferenceMap in rowModel.ts maps its label to the rate aggregate and fieldsFromRows inlines it into the saved equation, even though rate aggregates are not supported in equations.",
+  "files": [
+    "static/app/views/dashboards/widgetBuilder/components/visualize/traceMetrics/traceMetricRow.tsx",
+    "static/app/views/dashboards/widgetBuilder/components/visualize/index.tsx",
+    "static/app/views/dashboards/widgetBuilder/components/visualize/traceMetrics/rowModel.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "46bab23ba8fa9c33c073614f3ed41baefed03550"
+  },
+  "should_find": [
+    {
+      "finding": "A metric row that already uses a rate aggregate (per_second or per_minute) can be referenced by an equation; the rate restriction only disables dropdown options after the row is referenced, so fieldsFromRows saves an equation with an unsupported inline rate aggregate."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/131366#discussion_r4681630437",
+    "evidence": [
+      "static/app/views/dashboards/widgetBuilder/components/visualize/traceMetrics/traceMetricRow.tsx@46bab23ba8fa:L44-L53: `RATE_AGGREGATES_IN_EQUATION_DISABLED` with the tooltip 'Rate aggregates are not supported in equations'",
+      "static/app/views/dashboards/widgetBuilder/components/visualize/index.tsx@46bab23ba8fa:L707-L708 `isReferencedByEquation = isUnifiedTraceMetrics && unifiedRows.isReferenced(index)`; L766-L770 passes the disabled map only when referenced, and L758-L763 lets a not-yet-referenced row be set to any aggregate via `unifiedRows.setField(index, nextField)`",
+      "static/app/views/dashboards/widgetBuilder/components/visualize/traceMetrics/aggregateSelector.tsx@46bab23ba8fa:L48-L54: disabledAggregates only marks dropdown options as disabled; the current value is not changed",
+      "static/app/views/dashboards/widgetBuilder/components/visualize/traceMetrics/rowModel.ts@46bab23ba8fa:L114-L117 getReferenceMap maps each row label to `generateFieldAsString(row.field)` (for example a per_second aggregate); L253-L261 fieldsFromRows saves `resolveExpression(row.expression, referenceMap)`, inlining it",
+      "static/app/views/dashboards/widgetBuilder/components/visualize/traceMetrics/metricsEquationVisualize/utils.tsx@46bab23ba8fa:L24-L36: the old equation-mode path, prepareQueriesForEquationMode, replaced RATE_AGGREGATES; the unified path has no such step"
+    ],
+    "tier_reason": "It needs the user to pick a rate aggregate before referencing the row in an equation, and I did not verify how the backend handles the resulting saved equation."
+  }
+}

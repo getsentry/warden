@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: IssueSeerSelectionContext receives the full X-Hits match count as total, so when more than 1,000 issues match and the user picks 'Select the first 1,000 issues', Seer is told every matching issue is selected instead of the BULK_LIMIT of 1,000.",
+  "files": [
+    "static/app/views/issueList/overview.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "826c4653d5976e04e428ebc755ae8c4daf0c6958"
+  },
+  "should_not_find": [
+    "IssueSeerSelectionContext receives the full X-Hits match count as total, so when more than 1,000 issues match and the user picks 'Select the first 1,000 issues', Seer is told every matching issue is selected instead of the BULK_LIMIT of 1,000."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/826c4653d5976e04e428ebc755ae8c4daf0c6958",
+    "pair": "sentry-132281-seer-selection-uncapped-total",
+    "fix": "overview.tsx passes Math.min(modifiedQueryCount, BULK_LIMIT) as the Seer selection total.",
+    "evidence": [
+      "Before: overview.tsx@66bbad1037ed:L949 `total={modifiedQueryCount}`",
+      "After: overview.tsx@826c4653d597:L953 `total={Math.min(modifiedQueryCount, BULK_LIMIT)}` with BULK_LIMIT imported from './actions/constants'"
+    ],
+    "tier_reason": "It only misreported Seer's selection count for queries over 1,000 matches."
+  }
+}

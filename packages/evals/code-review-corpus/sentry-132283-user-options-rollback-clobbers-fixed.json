@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: onError restores the whole user snapshot taken in onMutate with ConfigStore.set('user', context.user), so when one user option save fails while another save is in flight or has succeeded, the rollback also reverts the other save's option on the client.",
+  "files": [
+    "static/app/utils/useMutateUserOptions.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "fa33ad74d62636f9d67aa990e31bc4ea3f76aa5e"
+  },
+  "should_not_find": [
+    "onError restores the whole user snapshot taken in onMutate with ConfigStore.set('user', context.user), so when one user option save fails while another save is in flight or has succeeded, the rollback also reverts the other save's option on the client."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/fa33ad74d62636f9d67aa990e31bc4ea3f76aa5e",
+    "pair": "sentry-132283-user-options-rollback-clobbers",
+    "fix": "onMutate builds on ConfigStore.get('user') and snapshots only the keys being saved, and onError restores just those keys onto the current store user.",
+    "evidence": [
+      "Before: useMutateUserOptions.tsx@a374557836c3:L41 `return {user};` and L52 `ConfigStore.set('user', context.user);`",
+      "After: useMutateUserOptions.tsx@fa33ad74d626:L32 `const current = ConfigStore.get('user');`, L49 `return {previous};` (only the saved keys), L61-64 `ConfigStore.set('user', {...current, options: {...current.options, ...context.previous}})`"
+    ],
+    "tier_reason": "It needed two overlapping preference saves with the earlier one failing."
+  }
+}

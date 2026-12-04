@@ -1,0 +1,28 @@
+{
+  "given": "This commit fixes a bug the code used to have: ListSeparator in compactSelect/styles.tsx hides itself with `ul:empty + &`, but ListBox now wraps its ul (ListWrap) in a ListScrollArea div. In a CompositeSelect, an empty region still renders its ListScrollArea, so the next non-empty region's separator follows a div rather than an empty ul and stays visible as a stray border.",
+  "files": [
+    "static/packages/scraps/src/compactSelect/listBox/index.tsx",
+    "static/packages/scraps/src/compactSelect/styles.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "d6d351754de4cf6357b7d6c5f411640ca26a14de"
+  },
+  "should_not_find": [
+    "ListSeparator in compactSelect/styles.tsx hides itself with `ul:empty + &`, but ListBox now wraps its ul (ListWrap) in a ListScrollArea div. In a CompositeSelect, an empty region still renders its ListScrollArea, so the next non-empty region's separator follows a div rather than an empty ul and stays visible as a stray border."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/d6d351754de4cf6357b7d6c5f411640ca26a14de",
+    "pair": "sentry-130389-separator-after-empty-region",
+    "fix": "ListSeparator now hides after `${ListScrollArea}:has(> ${ListWrap}:empty)` instead of `ul:empty`.",
+    "evidence": [
+      "static/packages/scraps/src/compactSelect/styles.tsx@d6d351754de4:L66-L69: `${ListScrollArea}:has(> ${ListWrap}:empty) + & { display: none; }` hides the separator after an empty region's scroll area",
+      "static/packages/scraps/src/compactSelect/listBox/index.tsx@d6d351754de4:L260-L273: same as 2f49f8f3acab (no diff); `<ListScrollArea>` still wraps `<ListWrap>`, which the new selector targets"
+    ],
+    "tier_reason": "A cosmetic stray separator border that shows only when a CompositeSelect region has no options; nothing breaks functionally."
+  }
+}

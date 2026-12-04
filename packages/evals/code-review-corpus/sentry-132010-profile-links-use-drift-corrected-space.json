@@ -1,0 +1,33 @@
+{
+  "given": "In static/app/views/performance/traceDetails/traceModels/clockDriftCorrection.tsx, shiftSubtree moves server subtrees by changing node.space and clockDriftOffsetMs while leaving the recorded timestamps intact. makeTraceContinuousProfilingLink (traceProfilingLink.ts, with only a 100ms context window) and TraceProfiles (tabs/traceProfiles.tsx) build continuous-profile query ranges from node.space, so a span corrected by more than the window links to a time range with no profile data.",
+  "files": [
+    "static/app/views/performance/traceDetails/traceModels/clockDriftCorrection.tsx",
+    "static/app/views/performance/traceDetails/traceDrawer/traceProfilingLink.ts",
+    "static/app/views/performance/traceDetails/traceDrawer/tabs/traceProfiles.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "9dffbe78ef69d9bda05d491244f80aaf61e2f94e"
+  },
+  "should_find": [
+    {
+      "finding": "Continuous profile links for clock-drift-corrected spans build their time range from node.space, which shiftSubtree moved by clockDriftOffsetMs, instead of the span's recorded time, so the link queries a range shifted away from where the profile data was recorded."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132010#discussion_r4719108484",
+    "fix": "https://github.com/getsentry/sentry/commit/a63743d6445ef728dc89937ec969f1dd77531272",
+    "tier_reason": "Needs a feature-flagged clock-drift correction larger than the 100ms context window on a span that has a continuous profile.",
+    "evidence": [
+      "static/app/views/performance/traceDetails/traceModels/clockDriftCorrection.tsx@9dffbe78ef69:L189-L198: shiftSubtree does `node.space = [node.space[0] + offsetMs, node.space[1]]; node.clockDriftOffsetMs += offsetMs;`, and L201-L202 say only spaces change and the timestamps stay intact.",
+      "static/app/views/performance/traceDetails/traceDrawer/traceProfilingLink.ts@9dffbe78ef69:L41-L44: `getDateFromTimestamp(node.space[0] - PROFILE_CONTEXT_WINDOW_MS)` … `node.space[0] + node.space[1] + PROFILE_CONTEXT_WINDOW_MS`.",
+      "static/app/views/performance/traceDetails/traceDrawer/tabs/traceProfiles.tsx@9dffbe78ef69:L79-L80: the continuous profile route uses `new Date(node.space[0])` and `node.space[0] + node.space[1]`.",
+      "Trigger: static/app/views/performance/traceDetails/traceModels/traceTree.tsx@9dffbe78ef69:L450 adds profiled nodes to tree.profiled_events, which the profiles tab iterates (L658).",
+      "Fix https://github.com/getsentry/sentry/commit/a63743d6445ef728dc89937ec969f1dd77531272: clockDriftCorrection.tsx L253 adds getRecordedSpace (space minus clockDriftOffsetMs), used at traceProfilingLink.ts L42 and in traceProfiles.tsx."
+    ]
+  }
+}

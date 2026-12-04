@@ -1,0 +1,31 @@
+{
+  "given": "The get-cli install script in src/sentry/web/frontend/cli.py runs install_v4, which exports SENTRY_VERSION only when a non-latest version is requested and otherwise leaves the environment unchanged before running the cli.sentry.dev installer with bash. That installer reads its version from SENTRY_VERSION. A latest install in an environment that already sets SENTRY_VERSION (such as Sentry's Docker images, where it is the Sentry release) passes that unrelated value through and pins or breaks the install.",
+  "files": [
+    "src/sentry/web/frontend/cli.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "353d614ae155b241a4380117af3a83e8b70cb76f"
+  },
+  "should_find": [
+    {
+      "finding": "install_v4 never unsets SENTRY_VERSION for latest installs, so an ambient SENTRY_VERSION from the caller's environment is inherited by the v4 installer, which reads SENTRY_VERSION as the version to install."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132672#discussion_r4777002171",
+    "fix": "https://github.com/getsentry/sentry/commit/414f06b9c55a92fdb76f1012f014e57caef5eff3",
+    "tier_reason": "Only installs run where SENTRY_VERSION is already set, such as inside Sentry's own Docker images, are affected.",
+    "evidence": [
+      "src/sentry/web/frontend/cli.py@353d614ae155:L79-L82: `if [ \"$1\" != \"latest\" ]; then SENTRY_VERSION=$1; export SENTRY_VERSION; fi`; there is no unset on the latest path",
+      "src/sentry/web/frontend/cli.py@353d614ae155:L103: `bash \"$installer\"` inherits the caller's environment",
+      "https://cli.sentry.dev/install (fetched 2026-12-04, unpinned):L48: `requested_version=\"${SENTRY_VERSION:-}\"`; the v4 installer takes its version from SENTRY_VERSION",
+      "src/sentry/__init__.py@353d614ae155:L44-L49: is_docker() says SENTRY_VERSION is set in official Sentry Docker images (the trigger environment)",
+      "Fix: src/sentry/web/frontend/cli.py@414f06b9c55a:L87-L88: `if [ \"$1\" = \"latest\" ]; then unset SENTRY_VERSION`"
+    ]
+  }
+}

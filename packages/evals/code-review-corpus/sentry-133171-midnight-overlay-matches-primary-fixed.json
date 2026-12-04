@@ -1,0 +1,28 @@
+{
+  "given": "This commit fixes a bug the code used to have: The midnight dark theme maps background.overlay to color.neutral.dark.opaque400, the same token as background.primary, so --scraps-background-overlay and --scraps-background-primary are both #232125 and floating surfaces such as tooltips, menus, and toasts no longer stand out from the page.",
+  "files": [
+    "static/packages/scraps/src/theme/variables.css",
+    "static/packages/scraps/src/theme/midnight.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "d647143c3037a0077adc8c017ffce254c8fcadf2"
+  },
+  "should_not_find": [
+    "The midnight dark theme maps background.overlay to color.neutral.dark.opaque400, the same token as background.primary, so --scraps-background-overlay and --scraps-background-primary are both #232125 and floating surfaces such as tooltips, menus, and toasts no longer stand out from the page."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/d647143c3037a0077adc8c017ffce254c8fcadf2",
+    "pair": "sentry-133171-midnight-overlay-matches-primary",
+    "fix": "Midnight overlay goes back to color.neutral.dark.opaque500, so --scraps-background-overlay is #2d2b30 while primary stays #232125.",
+    "evidence": [
+      "static/packages/scraps/src/theme/midnight.tsx@d647143c3037:L18 primary: color.neutral.dark.opaque400; L49 overlay: color.neutral.dark.opaque500",
+      "static/packages/scraps/src/theme/variables.css@d647143c3037:L942-L943 and L1063-L1064 (midnight): --scraps-background-overlay: #2d2b30; --scraps-background-primary: #232125;"
+    ],
+    "tier_reason": "A visual contrast regression in one dark variant; overlays keep their border and shadow (overlay.tsx L116-L119), so nothing becomes unusable."
+  }
+}

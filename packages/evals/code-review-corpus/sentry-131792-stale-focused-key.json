@@ -1,0 +1,26 @@
+{
+  "given": "Select in static/packages/scraps/src/select/select.tsx builds its collection with useListState from @react-stately/list. An effect sets focusedKey to the selected or first key only when focusedKey is null while the menu is open. It does not need to check for a focused key that left the collection: react-stately's useListState runs useFocusedKeyReset, which, when the collection changes and the focused key is gone, moves focus to the next or previous existing item or sets it to null, and the null case is then handled by Select's own effect.",
+  "files": [
+    "static/packages/scraps/src/select/select.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "c1c263550215f1c4280a07769f956aefa80df12b"
+  },
+  "should_not_find": [
+    "When an open Select menu's options change and the focused option disappears, focusedKey stays on the missing key, so Enter does nothing and arrow or page navigation gets stuck."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/131792#discussion_r4678406621",
+    "reason": "useListState in react-stately 3.48.0 calls useFocusedKeyReset, which replaces a focused key that is no longer in the collection with a neighbouring item or null.",
+    "evidence": [
+      "static/packages/scraps/src/select/select.tsx@c1c263550215:L21 `import {useListState} from '@react-stately/list'`; L358 `const state = useListState({...})`",
+      "react-stately@3.48.0 (pnpm-lock at c1c263550215; @react-stately/list 3.14.1 re-exports it) dist/private/list/useListState.js:L44 useListState calls useFocusedKeyReset(collection, selectionManager)",
+      "react-stately@3.48.0 dist/private/list/useListState.js:L64-L95: when `focusedKey != null && !collection.getItem(focusedKey)`, it walks the old collection to the next or previous key that still exists and calls `selectionManager.setFocusedKey(nextFocusedKey)` (or null)",
+      "static/packages/scraps/src/select/select.tsx@c1c263550215:L440-L450: if focusedKey becomes null while open, the effect focuses the first selected or first key, so Enter at L487 (`focusedKey ?? delegate.getFirstKey()`) never sees a stale key after the collection updates"
+    ]
+  }
+}

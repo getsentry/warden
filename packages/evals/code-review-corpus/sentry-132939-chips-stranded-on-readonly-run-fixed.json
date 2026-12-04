@@ -1,0 +1,28 @@
+{
+  "given": "This commit fixes a bug the code used to have: When Explorer is already open on someone else's run or on a run that failed to load, addContextChip adds the chip but keeps that run selected, and SeerExplorerContent only moves to a new chat when chatPrompt is set, so the chip stays on a view whose disabled InputSection does not render SeerContextChips and is cleared when Explorer closes.",
+  "files": [
+    "static/app/views/seerExplorer/seerExplorerContextProvider.tsx",
+    "static/app/views/seerExplorer/components/seerExplorerContent.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "a96e37fd43f0ce6877d49f4fcd7d24cba055d6e5"
+  },
+  "should_not_find": [
+    "When Explorer is already open on someone else's run or on a run that failed to load, addContextChip adds the chip but keeps that run selected, and SeerExplorerContent only moves to a new chat when chatPrompt is set, so the chip stays on a view whose disabled InputSection does not render SeerContextChips and is cleared when Explorer closes."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/a96e37fd43f0ce6877d49f4fcd7d24cba055d6e5",
+    "pair": "sentry-132939-chips-stranded-on-readonly-run",
+    "fix": "SeerExplorerContent's effect now moves to a new chat (set run id null) whenever context chips are attached and the run is read-only or failed to load.",
+    "evidence": [
+      "Before: seerExplorerContent.tsx@6060ee208f38:L455 `if (chatPrompt && (readOnly || showLoadError))`",
+      "After: seerExplorerContent.tsx@a96e37fd43f0:L415-420 `const hasContextChips = contextChips.length > 0; ... if (hasContextChips && (readOnly || showLoadError)) { chatDispatch({type: 'set run id', payload: null}); }`"
+    ],
+    "tier_reason": "It needed Explorer to already be open on another user's run or on a failed-to-load run when a chip was attached."
+  }
+}

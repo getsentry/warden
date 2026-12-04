@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: switching to Slack ID entry left a typed name in the draft while the ID input displayed empty, so Save submitted the hidden name.",
+  "files": [
+    "static/app/views/seerWorkflows/automations/slackNotificationsField.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "49a2152ab1e25a0ece0809700ec2ff5d4cf562ce"
+  },
+  "should_not_find": [
+    "Clicking 'Use a Slack ID' only flips showIdInput and leaves a draft with method 'name' in form state, so the ID input shows an empty value while Save still submits the previously typed name."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/49a2152ab1e25a0ece0809700ec2ff5d4cf562ce",
+    "pair": "sentry-133080-slack-id-toggle-keeps-name-draft",
+    "fix": "A new toggleIdInput clears a name-method draft (to an empty ID draft, or null when nothing is saved) before showing the ID input.",
+    "tier_reason": "It needs a user to type a name, switch to ID entry, and save without entering an ID, which is an uncommon sequence, and the saved value is still the name they typed.",
+    "evidence": [
+      "Fix static/app/views/seerWorkflows/automations/slackNotificationsField.tsx@49a2152ab1e2:L287-L292: toggleIdInput resets a 'name' draft to `{...draft, method: 'id', recipient: ''}` or null before toggling",
+      "Buggy version: see sentry-133080-slack-id-toggle-keeps-name-draft.json evidence"
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "given": "ThemeAndStyleProvider in static/app/components/themeAndStyleProvider.tsx statically imports '@sentry/scraps/theme.css' for every user, but its layout effect only sets data-color-scheme on <html> for organizations with the theme-variants feature. theme.css (scraps variables.css) sets color-scheme: light on :root and only switches to dark under [data-color-scheme='dark'] or system plus prefers-color-scheme: dark. A dark-mode user in an organization without theme-variants gets the dark Emotion theme and a <meta name=\"color-scheme\" content=\"dark\">, but the root color-scheme: light property overrides the meta hint, so native form controls and scrollbars render in light mode.",
+  "files": [
+    "static/app/components/themeAndStyleProvider.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "8b55ec78d3062a53c3968ed408f868cf038e0292"
+  },
+  "should_find": [
+    {
+      "finding": "The static import of '@sentry/scraps/theme.css' applies color-scheme: light on :root for all users, while data-color-scheme is only set for theme-variants organizations, so dark-mode users without theme-variants get light native controls despite the dark theme and the color-scheme meta tag."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/131865#discussion_r4760169357",
+    "fix": "https://github.com/getsentry/sentry/commit/86abe7261be3191980be2f6237160a26f39c4769",
+    "tier_reason": "Every dark-mode user in an organization without theme-variants hits it on each page load: native controls render light against the dark UI.",
+    "evidence": [
+      "static/app/components/themeAndStyleProvider.tsx@8b55ec78d306:L8: `import '@sentry/scraps/theme.css';` is a static import, so it loads for every user",
+      "static/app/components/themeAndStyleProvider.tsx@8b55ec78d306:L57-L65: the layout effect sets documentElement.dataset.colorScheme only when hasThemeVariants is true, and otherwise deletes it once the organization loads",
+      "static/app/components/themeAndStyleProvider.tsx@8b55ec78d306:L42,L67,L82: colorMode from ConfigStore picks darkTheme and renders <meta name=\"color-scheme\" content={colorMode} />",
+      "static/app/stores/configStore.tsx@8b55ec78d306:L35-L40: theme is 'dark' when user.options.theme === 'dark' (trigger: a dark-mode user whose organization lacks theme-variants)",
+      "static/packages/scraps/package.json@8b55ec78d306:L34: \"./theme.css\" maps to ./dist/theme/variables.css",
+      "static/packages/scraps/src/theme/variables.css@8b55ec78d306:L69-L72: `:root, [data-color-scheme='light'], [data-color-scheme='system'] { color-scheme: light; ...`; dark only at L339-L340 ([data-color-scheme='dark']) and L607-L609 (system + prefers-color-scheme: dark)",
+      "No other rule sets the CSS color-scheme property (git grep over static/app/styles/global.tsx and static/css at 8b55ec78d306), so the :root rule beats the meta hint",
+      "Fix static/app/components/themeAndStyleProvider.tsx@86abe7261be3:L67-L71: `if (hasThemeVariants) { loadThemeCss(); }` replaces the static import"
+    ]
+  }
+}

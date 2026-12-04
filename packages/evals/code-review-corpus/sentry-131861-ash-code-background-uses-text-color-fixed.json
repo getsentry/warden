@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: Under data-theme-dark='ash', --scraps-syntax-code-background is #e7e5ea, the dark-mode content and syntax-base text color, instead of the ash --scraps-background-secondary #2e2936, so code blocks get a light background behind light text.",
+  "files": [
+    "static/packages/scraps/src/theme/variables.css"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "0e289609e3a4b88e02b3f9d83186b89570c45aeb"
+  },
+  "should_not_find": [
+    "Under data-theme-dark='ash', --scraps-syntax-code-background is #e7e5ea, the dark-mode content and syntax-base text color, instead of the ash --scraps-background-secondary #2e2936, so code blocks get a light background behind light text."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/0e289609e3a4b88e02b3f9d83186b89570c45aeb",
+    "pair": "sentry-131861-ash-code-background-uses-text-color",
+    "fix": "Both ash blocks set --scraps-syntax-code-background to #2e2936, matching ash --scraps-background-secondary.",
+    "evidence": [
+      "Before: variables.css@d85ea8c6e752:L925,L1046 `--scraps-syntax-code-background: #e7e5ea`",
+      "After: variables.css@0e289609e3a4:L925,L1046 `--scraps-syntax-code-background: #2e2936`, equal to the ash `--scraps-background-secondary` at L884,L1005"
+    ],
+    "tier_reason": "Every code surface under the ash dark theme rendered light text on a light background."
+  }
+}

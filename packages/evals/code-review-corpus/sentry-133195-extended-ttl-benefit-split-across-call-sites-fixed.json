@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: extended TTL benefit went to the later call's call-site group while the write premium was charged to the earlier call's group, overstating the later group's savings.",
+  "files": [
+    "src/sentry/ai_monitoring/prompt_cache.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "6d86c9f2176350f184fc45815da88cc5a741df4f"
+  },
+  "should_not_find": [
+    "Sequences span call sites but totals are per GroupKey including call site, and score() adds extended_ttl_benefit to the later call's group while extended_ttl_cost for the establishing write goes to the earlier call's group, so the later call site's extended TTL savings are overstated."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/6d86c9f2176350f184fc45815da88cc5a741df4f",
+    "pair": "sentry-133195-extended-ttl-benefit-split-across-call-sites",
+    "fix": "score() now takes prev_group and adds extended_ttl_benefit to the group of the call that left the prefix cached.",
+    "tier_reason": "Only per-row attribution is wrong, and only when one conversation's consecutive calls come from different call sites; the totals across groups are unchanged.",
+    "evidence": [
+      "Fix src/sentry/ai_monitoring/prompt_cache.py@6d86c9f21763:L282: `prev_group.extended_ttl_benefit += cost`",
+      "Buggy version: see sentry-133195-extended-ttl-benefit-split-across-call-sites.json evidence"
+    ]
+  }
+}

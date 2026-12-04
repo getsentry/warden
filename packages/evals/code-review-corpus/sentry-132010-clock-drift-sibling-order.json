@@ -1,0 +1,33 @@
+{
+  "given": "In static/app/views/performance/traceDetails/traceModels/clockDriftCorrection.tsx, applyClockDriftCorrection moves each misaligned http.server subtree into its http.client parent by calling shiftSubtree, which only rewrites node.space and clockDriftOffsetMs. EapSpanNode sorts a parent's children with traceChronologicalSort (by space[0]) once, when each child is inserted, and TraceTree.FromTrace and setClockDriftCorrection in traceTree.tsx apply the correction afterward without re-sorting. A server span recorded at 2000ms that is shifted to 300ms inside a client span therefore stays after a sibling that starts at 400ms, so rows render out of chronological order.",
+  "files": [
+    "static/app/views/performance/traceDetails/traceModels/clockDriftCorrection.tsx",
+    "static/app/views/performance/traceDetails/traceModels/traceTree.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "9621596159fd206d0308af772a32f4a1c47f98ce"
+  },
+  "should_find": [
+    {
+      "finding": "After clock drift correction shifts a server subtree, the client span's children array keeps its original order because nothing re-sorts it by the new space[0], so waterfall rows appear out of chronological order relative to their bars."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132010#discussion_r4800569715",
+    "fix": "https://github.com/getsentry/sentry/commit/286f8c1bf5dc05240169e70c666aa2df346c578e",
+    "evidence": [
+      "static/app/views/performance/traceDetails/traceModels/clockDriftCorrection.tsx@9621596159fd:L185-L194: shiftSubtree only sets node.space = [space[0] + offsetMs, space[1]] and clockDriftOffsetMs on the server and its descendants",
+      "static/app/views/performance/traceDetails/traceModels/clockDriftCorrection.tsx@9621596159fd:L226-L240: applyClockDriftCorrection calls shiftSubtree per agreeing pair and never sorts any children array",
+      "static/app/views/performance/traceDetails/traceModels/traceTreeNode/eapSpanNode.tsx@9621596159fd:L81-L82: parent?.children.push(this); parent?.children.sort(traceChronologicalSort) only at insertion; traceTreeNode/utils.tsx L3-L5 sorts by space[0]",
+      "static/app/views/performance/traceDetails/traceModels/traceTree.tsx@9621596159fd:L509-L511 (FromTrace) and L631-L636 (setClockDriftCorrection) apply/remove the correction with no re-sort; traceTreeNode/baseNode.tsx L279-L300 visibleChildren walks children in array order",
+      "Trigger: an http.client span with children [sibling at 400ms, http.server transaction recorded at 2000ms]; getAlignmentRange/getSmallestShift move the server to 300ms (fix commit's spec case), but the array stays [sibling, server]; gated by the trace-waterfall-clock-drift-correction flag (L22-L28)",
+      "Fix https://github.com/getsentry/sentry/commit/286f8c1bf5dc05240169e70c666aa2df346c578e (rebased copy of 74e41405f16b, which the thread reply cites) adds the re-sorts"
+    ],
+    "tier_reason": "It needs the flag-gated correction plus an http.client span with another child that the shifted server crosses, which is uncommon because http.client spans usually have only the server as a child."
+  }
+}

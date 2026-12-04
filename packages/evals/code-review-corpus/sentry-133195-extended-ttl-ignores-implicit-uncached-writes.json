@@ -1,0 +1,33 @@
+{
+  "given": "_analyze_sequence in src/sentry/ai_monitoring/prompt_cache.py estimates extended-TTL savings as extended_ttl_benefit minus extended_ttl_cost, and charges the extended write premium only on call.cache_write_tokens. For implicit-cache providers such as OpenAI (implicit=True, extended_write_multiplier=2.5), the cached prefix shows up as uncached_tokens, and score() counts uncached rewrites as extended-TTL benefit. Two OpenAI calls with 50,000 uncached tokens an hour apart get the full rewrite cost as benefit and zero extended cost, so extendedTtlSavingsUsd is overstated and a longer lifetime can look profitable when it is not.",
+  "files": [
+    "src/sentry/ai_monitoring/prompt_cache.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "84eabf6159dd0dec9caa04bf526f20e9163cbea2"
+  },
+  "should_find": [
+    {
+      "finding": "extended_ttl_cost only charges the extended write premium on cache_write_tokens, so for implicit providers like OpenAI, whose prefix tokens are uncached_tokens, the extended lifetime's higher write price is never charged while uncached rewrites still count as benefit, overstating extended TTL savings."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133195#discussion_r4772497734",
+    "fix": "https://github.com/getsentry/sentry/commit/6d86c9f2176350f184fc45815da88cc5a741df4f",
+    "tier_reason": "For every OpenAI-family group the extended-TTL premium is never charged on the prefix, so extendedTtlSavingsUsd is overstated on the normal path.",
+    "evidence": [
+      "src/sentry/ai_monitoring/prompt_cache.py@84eabf6159dd:L60-L65: OPENAI = CachePolicy(ttl=30m, implicit=True, extended_ttl=12h, extended_write_multiplier=2.5)",
+      "src/sentry/ai_monitoring/prompt_cache.py@84eabf6159dd:L192-L203: for implicit policies, _prefix_tokens adds uncached_tokens, and _rewrite returns `uncached = min(call.uncached_tokens, prefix - written)`",
+      "src/sentry/ai_monitoring/prompt_cache.py@84eabf6159dd:L249-L251,L273-L276: cost includes `uncached * (prices.input - prices.cache_read)`, which is added to extended_ttl_benefit, and the function returns only `written`",
+      "src/sentry/ai_monitoring/prompt_cache.py@84eabf6159dd:L287-L291: extended_ttl_cost += `(call.cache_write_tokens - avoided_writes) * (...)`, so uncached tokens are never charged the premium",
+      "src/sentry/ai_monitoring/prompt_cache.py@84eabf6159dd:L171-L173: extended_ttl_savings = max(benefit - cost, 0)",
+      "Trigger: two OpenAI calls with input_tokens=50_000 and no cache read/write, at t=0 and t=3600, give savings equal to the full rewrite cost with zero premium",
+      "Fix src/sentry/ai_monitoring/prompt_cache.py@6d86c9f21763:L305-L307: `if policy.implicit: group.extended_ttl_cost += (call.uncached_tokens - avoided_uncached) * (extended_write - prices.input)`"
+    ]
+  }
+}

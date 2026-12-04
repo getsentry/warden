@@ -1,0 +1,32 @@
+{
+  "given": "In static/packages/scraps/src/theme/midnight.tsx, background.primary and background.overlay are both set to color.neutral.dark.opaque400, and the generated static/packages/scraps/src/theme/variables.css sets --scraps-background-overlay and --scraps-background-primary to #232125 in the midnight scope for both the dark and system color schemes. The overlay token is documented as the fill for small floating elements that emphasizes depth, and the dark theme keeps overlay one step lighter than primary. With the two equal, overlays in the midnight variant blend into the page background.",
+  "files": [
+    "static/packages/scraps/src/theme/variables.css",
+    "static/packages/scraps/src/theme/midnight.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "83be6fd9243dcd97a261629c554c161d199c0552"
+  },
+  "should_find": [
+    {
+      "finding": "In the midnight variant, background.overlay and background.primary resolve to the same color (#232125), so floating surfaces that use the overlay token lose their contrast against the page background."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133171#discussion_r4798808942",
+    "fix": "https://github.com/getsentry/sentry/commit/d647143c3037a0077adc8c017ffce254c8fcadf2",
+    "evidence": [
+      "static/packages/scraps/src/theme/midnight.tsx@83be6fd9243d:L18: primary: color.neutral.dark.opaque400; L44-L49: overlay doc '`overlay` `#232125` ... to emphasize depth in dark mode.' overlay: color.neutral.dark.opaque400",
+      "static/packages/scraps/src/theme/variables.css@83be6fd9243d:L939-L940 and L1060-L1061 (midnight scope, dark and system schemes): --scraps-background-overlay: #232125; --scraps-background-primary: #232125;",
+      "static/packages/scraps/src/theme/dark.tsx@83be6fd9243d:L17,L48: dark keeps primary opaque500 and overlay opaque600",
+      "Trigger: static/packages/scraps/src/overlay.tsx@83be6fd9243d:L115 background: theme.tokens.background.overlay (also menu/menu.tsx L254,L267, slideOverPanel.tsx L162), rendered on the midnight page background",
+      "Commit 83be6fd itself changed midnight overlay from opaque500 (#2D2B30) to opaque400; fix https://github.com/getsentry/sentry/commit/d647143c3037a0077adc8c017ffce254c8fcadf2 restores opaque500"
+    ],
+    "tier_reason": "A visual contrast regression in one dark variant; overlays keep their border and shadow (overlay.tsx L116-L119), so nothing becomes unusable."
+  }
+}

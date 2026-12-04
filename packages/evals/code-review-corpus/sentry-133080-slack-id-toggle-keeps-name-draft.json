@@ -1,0 +1,31 @@
+{
+  "given": "SlackRecipientInput in slackNotificationsField.tsx shows a name input or, after clicking 'Use a Slack ID', an ID input whose value is the draft recipient only when draft.method is 'id'. The toggle button only calls onShowIdInputChange(!showIdInput) and never updates the draft. If the user typed a name (draft method 'name') and then switches to ID entry, the ID field renders empty while the form still holds the typed name, so Save submits a recipient the user can no longer see instead of requiring an ID.",
+  "files": [
+    "static/app/views/seerWorkflows/automations/slackNotificationsField.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "d8dd6ade508745d69ef69962d2b338798c3d7b00"
+  },
+  "should_find": [
+    {
+      "finding": "Clicking 'Use a Slack ID' only flips showIdInput and leaves a draft with method 'name' in form state, so the ID input shows an empty value while Save still submits the previously typed name."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133080#discussion_r4762383513",
+    "fix": "https://github.com/getsentry/sentry/commit/49a2152ab1e25a0ece0809700ec2ff5d4cf562ce",
+    "tier_reason": "It needs a user to type a name, switch to ID entry, and save without entering an ID, which is an uncommon sequence, and the saved value is still the name they typed.",
+    "evidence": [
+      "static/app/views/seerWorkflows/automations/slackNotificationsField.tsx@d8dd6ade5087:L270-L284: typing text that matches no channel suggestion calls onChange({method: 'name', recipient: value})",
+      "static/app/views/seerWorkflows/automations/slackNotificationsField.tsx@d8dd6ade5087:L265,L305: `const id = draft?.method === 'id' ? draft.recipient : undefined;` and `value={showIdInput ? (id ?? '') : name}`, so a name draft shows '' in ID mode",
+      "static/app/views/seerWorkflows/automations/slackNotificationsField.tsx@d8dd6ade5087:L320-L326: the toggle only calls `onShowIdInputChange(!showIdInput)` and never calls onChange",
+      "static/app/views/seerWorkflows/automations/scheduledInvestigationForm.tsx@d8dd6ade5087:L249-L252: submit parses the form value and builds getSlackChannelChange(parsed.slackChannel, ...) from the hidden name draft",
+      "Fix static/app/views/seerWorkflows/automations/slackNotificationsField.tsx@49a2152ab1e2:L287-L292: toggleIdInput resets a 'name' draft to `{...draft, method: 'id', recipient: ''}` or null before toggling"
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: theme.css was imported statically, so its :root color-scheme: light applied to dark-mode users in organizations without theme-variants.",
+  "files": [
+    "static/app/components/themeAndStyleProvider.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "86abe7261be3191980be2f6237160a26f39c4769"
+  },
+  "should_not_find": [
+    "The static import of '@sentry/scraps/theme.css' applies color-scheme: light on :root for all users, while data-color-scheme is only set for theme-variants organizations, so dark-mode users without theme-variants get light native controls despite the dark theme and the color-scheme meta tag."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/86abe7261be3191980be2f6237160a26f39c4769",
+    "pair": "sentry-131865-theme-css-forces-light-color-scheme",
+    "fix": "theme.css is no longer imported statically; a useEffect calls loadThemeCss() only when hasThemeVariants is true.",
+    "tier_reason": "Every dark-mode user in an organization without theme-variants hits it on each page load: native controls render light against the dark UI.",
+    "evidence": [
+      "Fix static/app/components/themeAndStyleProvider.tsx@86abe7261be3:L67-L71: `if (hasThemeVariants) { loadThemeCss(); }` replaces the static import",
+      "Buggy version: see sentry-131865-theme-css-forces-light-color-scheme.json evidence"
+    ]
+  }
+}

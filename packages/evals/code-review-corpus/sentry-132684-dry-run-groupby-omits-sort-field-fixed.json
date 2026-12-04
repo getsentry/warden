@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: For grouped timeseries widgets, _build_events_request sets field and groupBy to only columns + aggregates while still sending sort from query.orderby, so a chart sorted by a field that is not selected gets a 400 (orderby must also be in the selected columns or groupby) and the dry run wrongly rejects a valid widget.",
+  "files": [
+    "src/sentry/dashboards/on_completion_hook.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "eafc1a03a7403248a5127c5ac9149b5b4bf3228d"
+  },
+  "should_not_find": [
+    "For grouped timeseries widgets, _build_events_request sets field and groupBy to only columns + aggregates while still sending sort from query.orderby, so a chart sorted by a field that is not selected gets a 400 (orderby must also be in the selected columns or groupby) and the dry run wrongly rejects a valid widget."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/eafc1a03a7403248a5127c5ac9149b5b4bf3228d",
+    "pair": "sentry-132684-dry-run-groupby-omits-sort-field",
+    "fix": "Grouped chart dry runs now append the sort field (orderby without '-') to field and groupBy when it is not already selected.",
+    "tier_reason": "Only grouped charts whose orderby is outside their columns and aggregates hit it, and the effect is a wrongly rejected or retried generated widget.",
+    "evidence": [
+      "Fix https://github.com/getsentry/sentry/commit/eafc1a03a7403248a5127c5ac9149b5b4bf3228d: on_completion_hook.py L157-L160 appends `query.orderby.lstrip(\"-\")` to fields when it is missing, and adds a test against the real endpoint.",
+      "Pair buggy evidence: see sentry-132684-dry-run-groupby-omits-sort-field."
+    ]
+  }
+}

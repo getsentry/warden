@@ -1,0 +1,26 @@
+{
+  "given": "This commit fixes a bug the code used to have: The investigation Slack channel field picks the first slack_staging install whose integration status is active, ignoring organizationIntegrationStatus, so it can submit the ID of a workspace whose organization integration is disabled. The organization update validator requires both the integration and the organization integration to be active, so the save is rejected even when another active workspace exists.",
+  "files": [
+    "static/gsApp/views/seerAutomation/components/investigationSlackChannelField.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "4b10eea06999fd0c40230d30b07711571b3209c0"
+  },
+  "should_not_find": [
+    "The investigation Slack channel field picks the first slack_staging install whose integration status is active, ignoring organizationIntegrationStatus, so it can submit the ID of a workspace whose organization integration is disabled. The organization update validator requires both the integration and the organization integration to be active, so the save is rejected even when another active workspace exists."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/4b10eea06999fd0c40230d30b07711571b3209c0",
+    "pair": "sentry-133484-org-disabled-slack-workspace",
+    "fix": "The field no longer looks up a Slack workspace; it saves only seerInvestigationSlackChannelId and leaves resolving the integration to the backend.",
+    "evidence": [
+      "static/gsApp/views/seerAutomation/components/investigationSlackChannelField.tsx@4b10eea06999:L30: data: {seerInvestigationSlackChannelId: channelId.trim() || null} (no integrations query or workspace lookup remains)"
+    ],
+    "tier_reason": "Needs an organization that has a Slack (Staging) install disabled for the org listed before an active one, an unlikely setup for an alpha setting."
+  }
+}

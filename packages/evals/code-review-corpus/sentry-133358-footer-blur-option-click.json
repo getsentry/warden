@@ -1,0 +1,28 @@
+{
+  "given": "SelectMenu in static/packages/scraps/src/select/menu.tsx calls onBlurOutside from the overlay's onBlur when relatedTarget is outside the menu and control. Options use react-aria useOption with shouldUseVirtualFocus: true, and react-aria's useSelectableItem then sets preventFocusOnPress on the option's press handlers. On mousedown, usePress calls react-aria's preventFocus, which adds window capture listeners that stopImmediatePropagation the blur and focusout from the currently focused element and restore its focus. So clicking an option while a footer control has focus never delivers a blur to the menu's onBlur, and the menu stays open.",
+  "files": [
+    "static/packages/scraps/src/select/menu.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "6bc288ba2f421e87d7a11393ae1c27bae17c46f4"
+  },
+  "should_not_find": [
+    "When focus is in the menu footer, clicking a non-focusable option blurs the footer with relatedTarget null, so the menu's onBlur calls onBlurOutside and closes the Select."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133358#discussion_r4782906691",
+    "reason": "useOption with shouldUseVirtualFocus sets preventFocusOnPress, and react-aria usePress then calls preventFocus on mousedown, which stops the footer's blur/focusout at window capture, so the overlay onBlur never fires.",
+    "evidence": [
+      "static/packages/scraps/src/select/menu.tsx@6bc288ba2f42:L114-L121: overlay onBlur calls onBlurOutside only when relatedTarget is outside the overlay and control",
+      "static/packages/scraps/src/select/option.tsx@6bc288ba2f42:L51-L55: `useOption({key: row.node.key, isVirtualized: virtualized, shouldUseVirtualFocus: true}, state, ref)`",
+      "pnpm-lock.yaml@6bc288ba2f42:L8114: react-aria@3.50.0 (the @react-aria/* 3.28.1/3.16.1 packages re-export it)",
+      "react-aria@3.50.0 dist/private/selection/useSelectableItem.mjs:L185: `itemPressProps.preventFocusOnPress = shouldUseVirtualFocus;`",
+      "react-aria@3.50.0 dist/private/interactions/usePress.mjs:L373-L382: onMouseDown with button 0 and preventFocusOnPress calls preventFocus(e.target)",
+      "react-aria@3.50.0 dist/private/interactions/utils.mjs:L107-L148: preventFocus adds window capture blur/focusout listeners that stopImmediatePropagation for the active element and refocus it, so React's focusout for the footer never reaches the overlay"
+    ]
+  }
+}

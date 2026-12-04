@@ -1,0 +1,31 @@
+{
+  "given": "overview.tsx passes modifiedQueryCount, which is Math.max(queryCount, 0) from the X-Hits header, as the total to IssueSeerSelectionContext, and the Seer selection context reports it as the selected count when all-in-query is selected. The issue list actions in actions/index.tsx cap select-all at BULK_LIMIT and tell the user only the first 1,000 issues are selected. For a query with more than 1,000 matches, Seer gets a selected count larger than what the table selects.",
+  "files": [
+    "static/app/views/issueList/overview.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "66bbad1037eda917f9b74a2c738450143ddcc50f"
+  },
+  "should_find": [
+    {
+      "finding": "IssueSeerSelectionContext receives the full X-Hits match count as total, so when more than 1,000 issues match and the user picks 'Select the first 1,000 issues', Seer is told every matching issue is selected instead of the BULK_LIMIT of 1,000."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132281#discussion_r4744365523",
+    "fix": "https://github.com/getsentry/sentry/commit/826c4653d5976e04e428ebc755ae8c4daf0c6958",
+    "evidence": [
+      "static/app/views/issueList/overview.tsx@66bbad1037ed:L891, L949: `const modifiedQueryCount = Math.max(queryCount, 0);` passed as `<IssueSeerSelectionContext groups={groups} total={modifiedQueryCount} />`",
+      "static/app/views/issueList/overview.tsx@66bbad1037ed:L90-106: IssueSeerSelectionContext forwards `allSelected: allInQuerySelected` and `total` to useSeerSelectionContext",
+      "static/app/views/seerExplorer/contexts/seerSelection.tsx@66bbad1037ed:L72-79: when allSelected, `selectedCount: Math.max(total, selectedCount)` and the hint says every matching row is selected",
+      "Trigger: static/app/views/issueList/actions/index.tsx@66bbad1037ed:L356-378: with `queryCount >= BULK_LIMIT`, the banner link 'Select the first [count] issues' (BULK_LIMIT_STR) sets allInQuerySelected",
+      "Fix static/app/views/issueList/overview.tsx@826c4653d597:L953: `total={Math.min(modifiedQueryCount, BULK_LIMIT)}`"
+    ],
+    "tier_reason": "It only misreports a count in Seer's context, and only for queries over 1,000 matches with select-all turned on."
+  }
+}

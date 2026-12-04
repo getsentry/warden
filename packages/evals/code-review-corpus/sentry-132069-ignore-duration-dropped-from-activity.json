@@ -1,0 +1,32 @@
+{
+  "given": "In src/sentry/issues/ignored.py, prepare_ignored pops ignoreDuration (or snoozeDuration) out of the request's status details and stores it only on PreparedIgnore.ignore_duration. The IgnoredStatusDetails it builds, and the copy handle_ignored returns with ignoreUntil added, never include ignoreDuration. handle_status_update in src/sentry/issues/status_change.py reads ignoreDuration from those returned status details to build the SET_IGNORED activity and the issue_ignored signal, so archives for a duration always record ignoreDuration as None.",
+  "files": [
+    "src/sentry/issues/ignored.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "0581aa4ec2033d9599d948301ba6aa30527f9270"
+  },
+  "should_find": [
+    {
+      "finding": "When an issue is archived for a duration, prepare_ignored removes ignoreDuration from the status details and handle_ignored returns details without it, so handle_status_update builds the activity and the issue_ignored analytics event with ignoreDuration set to None."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132069#discussion_r4789782140",
+    "evidence": [
+      "src/sentry/issues/ignored.py@0581aa4ec203:L123-L125: ignore_duration = _pop_condition(status_details, \"ignoreDuration\") (falls back to snoozeDuration), removing it from the caller's dict",
+      "src/sentry/issues/ignored.py@0581aa4ec203:L174-L180: new_status_details = IgnoredStatusDetails(ignoreCount=..., ignoreUserCount=..., ignoreUserWindow=..., ignoreWindow=..., actor=...) with no ignoreDuration",
+      "src/sentry/issues/ignored.py@0581aa4ec203:L225-L227: handle_ignored returns prepared.status_details.copy() plus ignoreUntil only",
+      "Trigger: src/sentry/api/helpers/group_index/update.py@0581aa4ec203:L746,L768,L774-L784: a duration archive goes prepare_ignored -> handle_ignored -> handle_status_update(status_details=result['statusDetails'])",
+      "src/sentry/issues/status_change.py@0581aa4ec203:L109-L121: ignore_duration = status_details.pop(\"ignoreDuration\", None) or ... -> always None here; activity_data[\"ignoreDuration\"] = ignore_duration; L132-L137 sends it with issue_ignored",
+      "src/sentry/receivers/features.py@0581aa4ec203:L661: IssueIgnoredEvent(ignore_duration=activity_data.get(\"ignoreDuration\"), ...)",
+      "static/app/views/issueDetails/activitySection/activityLineItem/archiveDetails.tsx@0581aa4ec203:L12-L14,L48-L49: shows the duration only if data.ignoreDuration, else falls back to 'until [date]' from ignoreUntil"
+    ],
+    "tier_reason": "Every duration archive loses ignoreDuration, but users still see the correct expiry through the ignoreUntil fallback; only the duration wording and the ignore_duration analytics field are wrong."
+  }
+}

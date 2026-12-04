@@ -1,0 +1,29 @@
+{
+  "given": "This commit fixes a bug the code used to have: approval matching in evaluate_size_and_format_messages used the caller's rules instead of the status-check rules the approval was saved with, so PR comments ignored valid approvals.",
+  "files": [
+    "src/sentry/preprod/vcs/status_checks/size/tasks.py",
+    "src/sentry/preprod/approvals.py",
+    "src/sentry/preprod/vcs/pr_comments/size_tasks.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "a803703bdd4963cc795231cf8c0dda8f32a26bbc"
+  },
+  "should_not_find": [
+    "approval matching in evaluate_size_and_format_messages used the caller's rules instead of the status-check rules the approval was saved with, so PR comments ignored valid approvals."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/a803703bdd4963cc795231cf8c0dda8f32a26bbc",
+    "pair": "sentry-133319-pr-comment-approval-rules-mismatch",
+    "fix": "Approval matching now builds the result with get_status_check_rules(project) instead of the caller's rules.",
+    "tier_reason": "The approval is dropped only when the PR-comment rules and the status-check rules disagree on having a diff rule.",
+    "evidence": [
+      "Fix: src/sentry/preprod/vcs/status_checks/size/tasks.py@a803703bdd49:L198, L205: `approval_rules = get_status_check_rules(project)` is used for matching",
+      "Buggy pair evidence: see sentry-133319-pr-comment-approval-rules-mismatch.json"
+    ]
+  }
+}

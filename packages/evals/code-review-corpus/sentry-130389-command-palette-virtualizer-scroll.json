@@ -1,0 +1,28 @@
+{
+  "given": "The command palette in static/app/components/commandPalette/ui/commandPalette.tsx renders a virtualized ListBox inside ResultsList, a Flex with direction=\"column\", a maxHeight, and overflow=\"auto\". ListBox virtualizes against its own ListScrollArea (overflowY=\"auto\"), which is the only displayed flex item, since the leading ListSeparator is hidden by :first-child. A flex column container's height is capped by max-height, and a flex item that is a scroll container has an automatic minimum height of 0, so ListScrollArea shrinks to the cap and scrolls itself. The virtualizer therefore watches the element that actually scrolls.",
+  "files": [
+    "static/app/components/commandPalette/ui/commandPalette.tsx",
+    "static/packages/scraps/src/compactSelect/listBox/index.tsx",
+    "static/packages/scraps/src/compactSelect/styles.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "8081a2eb9cdf72e27514d1772f44b12e3efc652a"
+  },
+  "should_not_find": [
+    "The inner ListScrollArea grows to its content height while the outer ResultsList scrolls, so scrolling the command palette does not advance the virtualizer and most results stay unmounted and unreachable."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/130389#discussion_r4682131236",
+    "reason": "ListScrollArea is an overflow-y: auto flex item of the column-direction, max-height ResultsList, so flex shrinking limits it to that height and it is the element that scrolls.",
+    "evidence": [
+      "static/app/components/commandPalette/ui/commandPalette.tsx@8081a2eb9cdf:L663-L675: `<ResultsList direction=\"column\" ... maxHeight=\"min(calc(100vh - 128px - 4rem), 400px)\" overflow=\"auto\">` wraps `<ListBox ... virtualized />`; L1249 `const ResultsList = styled(Flex)`",
+      "static/packages/scraps/src/compactSelect/listBox/index.tsx@8081a2eb9cdf:L266-L273: the only rendered children are a ListSeparator (hidden by `:first-child`, styles.tsx@8081a2eb9cdf:L75) and `<ListScrollArea ... overflowY=\"auto\">`, so ListScrollArea is the flex item; L255/L298 the virtualizer's scrollElement is that ListScrollArea",
+      "static/packages/scraps/src/compactSelect/styles.tsx@8081a2eb9cdf:L46-L52: ListScrollArea sets only margin and `height: calc(100% - 2 * var(--list-inset))`, which resolves to auto here; static/packages/scraps/src/layout/container.tsx@8081a2eb9cdf:L359,L369 emits min-height and flex-shrink only when props are passed, and none are",
+      "CSS flexbox: a column flex container's main size is limited by max-height, items default to flex-shrink: 1, and a scroll container's automatic min-height is 0, so ListScrollArea shrinks to the cap and is the element that scrolls"
+    ]
+  }
+}

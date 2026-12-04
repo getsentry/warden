@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: install_v4 left an ambient SENTRY_VERSION in place for latest installs, so the v4 installer used that unrelated value as its version.",
+  "files": [
+    "src/sentry/web/frontend/cli.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "414f06b9c55a92fdb76f1012f014e57caef5eff3"
+  },
+  "should_not_find": [
+    "install_v4 left an ambient SENTRY_VERSION in place for latest installs, so the v4 installer used that unrelated value as its version."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/414f06b9c55a92fdb76f1012f014e57caef5eff3",
+    "pair": "sentry-132672-get-cli-ambient-sentry-version",
+    "fix": "install_v4 now runs unset SENTRY_VERSION when the requested version is latest.",
+    "tier_reason": "Only installs run where SENTRY_VERSION is already set, such as inside Sentry's own Docker images, are affected.",
+    "evidence": [
+      "Fix: src/sentry/web/frontend/cli.py@414f06b9c55a:L87-L88: `if [ \"$1\" = \"latest\" ]; then unset SENTRY_VERSION`",
+      "Buggy pair evidence: see sentry-132672-get-cli-ambient-sentry-version.json"
+    ]
+  }
+}
