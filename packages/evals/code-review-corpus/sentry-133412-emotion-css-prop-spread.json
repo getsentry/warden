@@ -15,6 +15,12 @@
   },
   "notes": {
     "source": "https://github.com/getsentry/sentry/pull/133412#discussion_r4799703388",
-    "reason": "Emotion's JSX runtime compiles a css prop to className at the element that receives it, so a child never sees the parent's css in props and cannot override its own css by spreading them."
+    "reason": "Emotion's JSX runtime compiles a css prop to className at the element that receives it, so a child never sees the parent's css in props and cannot override its own css by spreading them.",
+    "evidence": [
+      "static/packages/scraps/src/bottomSheet/bottomSheet.tsx@b2a87f440f7b:L40-L51: BottomSheetPanel renders <Stack css={css`...padding-bottom: env(safe-area-inset-bottom, 0px);`} {...props}>.",
+      "static/packages/scraps/src/bottomSheet/bottomSheet.tsx@b2a87f440f7b:L81,L144-L156: MotionSheet = motion.create(BottomSheetPanel) is rendered as <MotionSheet ... css={css`...`}>, so the css prop is set on the MotionSheet element.",
+      "tsconfig.json@b2a87f440f7b: \"jsxImportSource\": \"@emotion/react\", so every JSX element goes through Emotion's jsx, which turns a css prop into a generated className on the element that receives it.",
+      "As a result, BottomSheetPanel receives className, not css, in props. The {...props} spread forwards that className, and Stack's Emotion styling merges it with the panel's own css, so the padding-bottom rule is kept."
+    ]
   }
 }

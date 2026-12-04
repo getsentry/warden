@@ -326,7 +326,18 @@ failed run fails the eval instead of reading as a miss. Each case sets
   as `should_not_find` at the commit Warden reviewed. Say why it was wrong in
   `notes.reason`.
 
-A unit test checks the labels and pairs. The **Code Review Corpus Evals**
+Every bug and its fixed control also set `metadata.tier`, with the reason in
+`notes.tier_reason`. `must_have` would for sure have broken something on a
+normal path: wrong results, a crash or 500, lost data, a broken UI flow, or a
+broken permission check. `nice_to_have` is a real bug that needs an edge case
+or an unlikely precondition, or is defensive hardening. False positives have
+no tier.
+
+Every case cites the code that settles it in `notes.evidence`, as
+`path@sha:lines` with what those lines do. A reply on the PR alone is not
+evidence.
+
+A unit test checks the labels, tiers, evidence, and pairs. The **Code Review Corpus Evals**
 workflow runs it weekly, early Saturday morning Pacific, and uploads to Sentry
 Evals as `warden-code-review-corpus`. It never runs from `pnpm evals` or PR CI.
 
