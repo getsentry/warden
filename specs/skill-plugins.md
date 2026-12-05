@@ -12,8 +12,8 @@ remote `remote = "owner/repo"` skills, and built-in skills.
 
 This PR builds one hook (`leads`) and one plugin (`security-review`) inside
 `@sentry/warden`, bound with `metadata.warden-plugin`, plus an eval A/B switch.
-The package layout, `@sentry/warden-plugin-api`, and loading third-party
-packages below are the target design. They follow once the A/B shows that
+The package layout, `@sentry/warden-plugin-api`, and loading plugins from
+`warden.toml` below are the target design. They follow once the A/B shows that
 leads help.
 
 ## Package
@@ -65,25 +65,37 @@ caps its output.
 Each new hook needs an eval that shows it helps before it ships. Leads must
 not cost recall on hunks without leads: that is the bias check.
 
-## Trust
+## Registration and trust
 
-Warden runs on pull requests with model keys in the job. Today a pull request
-can change prompts but never makes Warden run its code: agent tools are
-read-only and confined to the checkout. Plugins keep that rule.
+`warden.toml` names the plugins to load, the same way it names skills today:
 
-| Plugin source | Where it is declared | Code runs |
-|---------------|----------------------|-----------|
-| First-party (`@sentry/warden-*`) | Bundled into `@sentry/warden` and the action | Yes, pinned by the Warden version |
-| Third-party npm | Action `plugins` input in the workflow, or the org base config | Yes, exact version, installed with `--ignore-scripts` |
-| Third-party npm | Repo `warden.toml` | No. Its skills load as markdown. |
-| Remote git skills | `remote = "owner/repo"` | Never. Markdown only. |
+```toml
+[[plugins]]
+package = "@acme/warden-secrets"
+version = "1.4.2"
+```
 
-- The workflow file and the org base config are reviewed and come from a
-  trusted ref. `warden.toml` comes from the pull request head.
-- The CLI resolves plugins from the project's `node_modules`, so the
-  project's lockfile pins the version and integrity.
-- `warden.toml` can enable, disable, and configure skills from any loaded
-  plugin. It cannot load code.
+- First-party `@sentry/warden-*` plugins are bundled into `@sentry/warden`
+  and the action. Their version is the Warden version.
+- Third-party plugins need an exact version, because the action has no
+  lockfile. The action installs them with `npm install --ignore-scripts` into
+  a cache keyed by `name@version`.
+- The CLI uses the project's `node_modules` when the package is there, so the
+  project's lockfile pins it. Otherwise it uses the same install cache.
+- Skills from a loaded plugin are enabled and configured with `[[skills]]`
+  and triggers, as today.
+
+A plugin runs with the same access as Warden. In a repo's own `pull_request`
+workflow that adds no new access: a branch that can change `warden.toml` can
+also change the workflow, and fork pull requests get no secrets. An
+org-required workflow with a base config is different: the repo cannot
+change the workflow, but its `warden.toml` comes from the pull request head.
+So with a base config, a plugin named only in the repo `warden.toml` loads
+its skills as markdown and its code does not run. Code runs for plugins that
+the base config names. This matches the existing rule that repo config
+cannot weaken org-enforced base skills.
+
+Remote git skills (`remote = "owner/repo"`) stay markdown only.
 
 ## Caching and telemetry
 
