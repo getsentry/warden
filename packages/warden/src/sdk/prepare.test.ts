@@ -560,11 +560,51 @@ describe('prepareSkillFiles', () => {
         language: 'typescript',
         newStart: 1,
         lines: ['+export const sum = (a: number, b: number) => a + b;'],
+        inert: false,
       });
     } else {
       expect(result.files.map((f) => f.filename)).toEqual(['package.json', 'src/sum.ts']);
       expect(result.pluginSelect).toBeUndefined();
       expect(select).not.toHaveBeenCalled();
+    }
+  });
+
+  it('tells a plugin select hook which hunks change only comments', () => {
+    const repoPath = mkdtempSync(join(tmpdir(), 'warden-prepare-inert-'));
+    try {
+      const lines = Array.from({ length: 60 }, (_, i) => `export const v${i} = ${i};`);
+      lines[2] = '// Reworded note.';
+      lines[46] = 'export const v46 = 4600;';
+      mkdirSync(join(repoPath, 'src'));
+      writeFileSync(join(repoPath, 'src/values.ts'), `${lines.join('\n')}\n`);
+      const patch = [
+        '@@ -1,5 +1,5 @@',
+        ' export const v0 = 0;',
+        ' export const v1 = 1;',
+        '-// Old note.',
+        '+// Reworded note.',
+        ' export const v3 = 3;',
+        ' export const v4 = 4;',
+        '@@ -44,7 +44,7 @@',
+        ' export const v43 = 43;',
+        ' export const v44 = 44;',
+        ' export const v45 = 45;',
+        '-export const v46 = 46;',
+        '+export const v46 = 4600;',
+        ' export const v47 = 47;',
+        ' export const v48 = 48;',
+        ' export const v49 = 49;',
+      ].join('\n');
+      const context = makeContext([{ filename: 'src/values.ts', status: 'modified', patch }], repoPath);
+      const plugin = defineWardenPlugin({ name: 'code-review', skills: ['code-review'], hooks: { select: (hunk) => !hunk.inert } });
+      const hunkStarts = (plugins: typeof plugin[]) =>
+        prepareSkillFiles({ name: 'code-review', description: '', prompt: '' }, context, {}, plugins)
+          .files.flatMap((f) => f.hunks.map((h) => h.hunk.newStart));
+
+      expect(hunkStarts([plugin])).toEqual([44]);
+      expect(hunkStarts([])).toEqual([1, 44]);
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true });
     }
   });
 });

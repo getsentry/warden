@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { describeCorpusEval, shardScenarios } from './corpus.js';
 import { discoverEvalScenarios, resolveEvalScenarioMeta, type EvalScenarioSetOptions } from './index.js';
-import { securityReviewArm } from './plugins.js';
+import { skillArm } from './plugins.js';
 import { resolveEvalProvider } from './provider.js';
 import { EvalScenarioMetadataSchema } from './types.js';
 
@@ -12,7 +12,7 @@ import { EvalScenarioMetadataSchema } from './types.js';
 // a clean report. Runs from `pnpm evals:security` and the Security Review
 // Evals workflow.
 
-const ARM = securityReviewArm(resolveEvalProvider().plugins);
+const ARM = skillArm('security-review', resolveEvalProvider().plugins);
 
 const CORPUS_PATH = join(import.meta.dirname, '..', '..', 'docs', 'src', 'data', 'benchmarking', 'sentry-vulnerability-corpus.json');
 

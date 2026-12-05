@@ -1,15 +1,21 @@
 import type { WardenPlugin } from '@sentry/warden-plugin-api';
+import codeReviewPlugin from '@sentry/warden-plugin-code-review';
 import securityPlugin from '@sentry/warden-plugin-security';
 
-// The security A/B: `off` runs the built-in security-review skill, `on`
-// registers the security plugin, whose skill files match the built-in, so
-// only the plugin hooks differ between arms.
-const BUILTIN_SECURITY_SKILL = '../warden/src/builtin-skills/security-review/SKILL.md';
-const PLUGIN_SECURITY_SKILL = '../warden-plugin-security/skills/security-review/SKILL.md';
+// The plugin A/B: `off` runs the built-in skill, `on` registers the plugin
+// that ships the same skill files, so only the plugin hooks differ between arms.
+const PLUGINS = {
+  'code-review': { plugin: codeReviewPlugin, dir: 'warden-plugin-code-review' },
+  'security-review': { plugin: securityPlugin, dir: 'warden-plugin-security' },
+} as const;
 
-/** The security-review skill path and registered plugins for one eval arm. */
-export function securityReviewArm(plugins: boolean): { skill: string; plugins: readonly WardenPlugin[] } {
+/** The skill path and registered plugins for one eval arm of `skill`. */
+export function skillArm(
+  skill: keyof typeof PLUGINS,
+  plugins: boolean
+): { skill: string; plugins: readonly WardenPlugin[] } {
+  const { plugin, dir } = PLUGINS[skill];
   return plugins
-    ? { skill: PLUGIN_SECURITY_SKILL, plugins: [securityPlugin] }
-    : { skill: BUILTIN_SECURITY_SKILL, plugins: [] };
+    ? { skill: `../${dir}/skills/${skill}/SKILL.md`, plugins: [plugin] }
+    : { skill: `../warden/src/builtin-skills/${skill}/SKILL.md`, plugins: [] };
 }

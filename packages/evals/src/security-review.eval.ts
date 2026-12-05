@@ -7,11 +7,11 @@ import {
 } from './harness.js';
 import { discoverEvalScenarios } from './index.js';
 import { formatEvalId, formatEvalTestName } from './names.js';
-import { securityReviewArm } from './plugins.js';
+import { skillArm } from './plugins.js';
 import { resolveEvalProvider } from './provider.js';
 
 const provider = resolveEvalProvider();
-const arm = securityReviewArm(provider.plugins);
+const arm = skillArm('security-review', provider.plugins);
 const evals = discoverEvalScenarios({
   category: 'security-review',
   skill: arm.skill,

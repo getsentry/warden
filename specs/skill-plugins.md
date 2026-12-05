@@ -14,10 +14,13 @@ Built:
 
 - `@sentry/warden-plugin-api`: the contract and `defineWardenPlugin`.
 - `@sentry/warden-plugin-security`: the `security-review` skill and its
-  `select` hook. It will replace the built-in `security-review` skill. Until
-  then its skill files must match the built-in skill, which a test checks.
+  `select` hook.
+- `@sentry/warden-plugin-code-review`: the `code-review` skill and a `select`
+  hook that skips inert hunks.
+- Each plugin will replace the built-in skill of the same name. Until then its
+  skill files must match the built-in skill, which a test checks.
 - Registration through the SDK: `runSkill` and `runLocalSkill` take
-  `plugins`. The evals register the security plugin this way.
+  `plugins`. The evals register the plugins this way.
 
 Not built yet: loading plugins named in `warden.toml`, bundling first-party
 plugins into the action, model tiers for `select`, and the `findings` hook.
@@ -71,16 +74,26 @@ on their input.
 
 | Hook | Input | Output | Status |
 |------|-------|--------|--------|
-| `select` | hunk | `false` to skip the hunk | Built. Model tiers and replacing the hardcoded `integrity-review` gate in `sdk/integrity-gate.ts` come next |
+| `select` | raw hunk | `false` to skip the hunk | Built. Model tiers and replacing the hardcoded `integrity-review` gate in `sdk/integrity-gate.ts` come next |
 | `findings` | hunk | findings that a rule proves without a model, such as a verified secret | Later |
 
-`select` skips only guaranteed waste: hunks the skill's own instructions
-return nothing for, such as test-only, fixture, vendored, and migration code,
-and hunks that change no code. A skip removes the model call, so a wrong skip
-is a silent miss. When a rule is not certain, the hunk goes to the model.
+`select` sees each hunk as the patch has it, before Warden splits large
+hunks and joins nearby ones. It skips only guaranteed waste: hunks the skill's
+own instructions return nothing for, such as test-only, fixture, vendored, and
+migration code, and hunks that change no code. A skip removes the model call,
+so a wrong skip is a silent miss. When a rule is not certain, the hunk goes to
+the model.
 
-A `select` answer depends only on the hunk, so the same hunk is skipped on
-every run. Its skips are reported in `SkillReport.pluginSelect`, not
+The hunk view carries `inert`: true when Warden lexed both versions of the
+file and the hunk changes only comments or insignificant whitespace.
+Line breaks, Python indentation, and directive comments such as
+`@ts-expect-error` or `# noqa` count as code. Warden lexes TypeScript and
+Python only; any other file, and anything the lexer cannot follow, is not
+inert. A hook cannot tell a comment from a string line that looks like one,
+so plugins use `inert` instead of their own comment rules.
+
+A `select` answer depends only on the hunk and its file, so the same hunk is
+skipped on every run. Its skips are reported in `SkillReport.pluginSelect`, not
 `hunkGate`, and do not stop a run from being an incremental baseline.
 
 Each new hook needs evidence that it helps before it ships. A `leads` hook
@@ -137,9 +150,10 @@ A `select` hook is judged on two things: what it saves and what it misses.
   `skill.analyze_hunk` spans for the skill, and sum the hunk count and
   duration of the paths it skips. The same spans carry
   `warden.finding.count`, so findings on skipped paths are the misses.
-- Recall: the security evals must not change. With `WARDEN_EVAL_PLUGINS=on`
-  (the default), they register `@sentry/warden-plugin-security` and run its
-  skill. With `off`, they run the built-in `security-review` skill with no
-  plugins. The skill files match, so only the hook differs. The Security
-  Review Evals workflow takes a `plugins` input, and Sentry Evals records it
-  in run metadata, so two dispatches of the same ref compare directly.
+- Recall: the skill's evals must not change. With `WARDEN_EVAL_PLUGINS=on`
+  (the default), the security and code-review evals register the plugin and
+  run its skill. With `off`, they run the built-in skill with no plugins. The
+  skill files match, so only the hook differs. The Security Review Evals and
+  Code Review Corpus Evals workflows take a `plugins` input, and Sentry Evals
+  records it in run metadata, so two dispatches of the same ref compare
+  directly.

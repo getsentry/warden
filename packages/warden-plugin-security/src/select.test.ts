@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { securitySkipReason } from './select.js';
 
-function hunk(filename: string, lines: string[], language = 'python') {
-  return { filename, language, newStart: 10, lines };
+function hunk(filename: string, lines: string[], language = 'python', inert = false) {
+  return { filename, language, newStart: 10, lines, inert };
 }
 
 describe('securitySkipReason', () => {
@@ -52,33 +52,13 @@ describe('securitySkipReason', () => {
     expect(securitySkipReason(hunk(filename, ['+value = load(input)']))).toBeUndefined();
   });
 
-  it('skips hunks that change only comments and blank lines', () => {
-    expect(securitySkipReason(hunk('src/auth.py', ['     # Check the token.', '-# old note', '+# new note', '+']))).toBe('no-code-change');
-    expect(
-      securitySkipReason(hunk('src/auth.ts', ['-// old', '+/**', '+ * Verify the signature.', '+ */'], 'typescript'))
-    ).toBe('no-code-change');
+  it('skips hunks that Warden proved inert', () => {
+    expect(securitySkipReason(hunk('src/auth.py', ['-# old note', '+# new note'], 'python', true))).toBe('no-code-change');
   });
 
-  it.each([
-    ['code after an inline block comment', '+    /* unbounded */ strcpy(dst, user_input);'],
-    ['code after a closing block comment', '+*/ int len = read(fd, buf, n);'],
-    ['code between block comments', '+/* a */ free(ptr); /* b */'],
-    ['a pointer write', '+*ptr = value;'],
-  ])('reads %s', (_label, line) => {
-    expect(securitySkipReason(hunk('src/buf.c', [line], 'c'))).toBeUndefined();
-  });
-
-  it('reads a hunk that comments out or removes code', () => {
-    expect(securitySkipReason(hunk('src/auth.py', ['-    require_org_member(request)', '+    # require_org_member(request)']))).toBeUndefined();
-    expect(securitySkipReason(hunk('src/auth.py', ['-    verify_signature(body)']))).toBeUndefined();
-  });
-
-  it('reads a hunk that only changes indentation, which moves Python code', () => {
-    expect(securitySkipReason(hunk('src/auth.py', ['-        return obj', '+    return obj']))).toBeUndefined();
-  });
-
-  it('treats Rust attributes and C preprocessor lines as code', () => {
-    expect(securitySkipReason(hunk('src/lib.rs', ['+#[allow(unsafe_code)]'], 'rust'))).toBeUndefined();
-    expect(securitySkipReason(hunk('src/buf.c', ['+#define MAX_LEN 4096'], 'c'))).toBeUndefined();
+  it('reads comment-looking lines that Warden did not prove inert', () => {
+    // A `#` line inside a triple-quoted string, or a `//` line inside a template literal.
+    expect(securitySkipReason(hunk('src/auth.py', ['+# DROP TABLE users']))).toBeUndefined();
+    expect(securitySkipReason(hunk('src/auth.ts', ['+// injected'], 'typescript'))).toBeUndefined();
   });
 });

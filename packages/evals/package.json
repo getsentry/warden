@@ -14,6 +14,7 @@
     "@octokit/rest": "^22.0.1",
     "@sentry/warden": "workspace:*",
     "@sentry/warden-plugin-api": "workspace:*",
+    "@sentry/warden-plugin-code-review": "workspace:*",
     "@sentry/warden-plugin-security": "workspace:*",
     "dotenv": "^17.4.2",
     "vitest-evals": "0.11.0",

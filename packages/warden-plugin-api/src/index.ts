@@ -14,6 +14,12 @@ export interface PluginHunk {
   newStart: number;
   /** Unified diff lines, each with its ` `, `+`, or `-` prefix. */
   lines: readonly string[];
+  /**
+   * True when Warden lexed both versions of the file and the hunk changes only
+   * comments or insignificant whitespace. False when it changes code, or when
+   * Warden cannot tell, such as for a language it does not lex.
+   */
+  inert: boolean;
 }
 
 /**
