@@ -237,6 +237,8 @@ The GitHub Action root span receives the `vcs.*`, `github.event.name`, and
 | `warden.trigger.name` | string | Creation for trigger-backed runs |
 | `warden.file.count` | number | Creation |
 | `warden.finding.count` | number | After result |
+| `warden.plugin.name` | string | After result, when a registered plugin's `select` hook ran |
+| `warden.plugin.skipped_hunks` | number | After result, when a registered plugin's `select` hook ran |
 
 ### `skill.analyze_file`
 
@@ -260,9 +262,6 @@ span context propagation.
 |-----------|------|----------|
 | `code.file.path` | string | Creation |
 | `warden.hunk.line_range` | string | Creation |
-| `warden.plugin.name` | string | Before the prompt, when a registered plugin ships the skill |
-| `warden.plugin.lead_count` | number | Before the prompt, when a registered plugin ships the skill |
-| `warden.plugin.lead_rules` | string[] | Before the prompt, when the plugin reported leads |
 | `warden.hunk.failed` | boolean | After result |
 | `warden.finding.count` | number | After result |
 

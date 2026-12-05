@@ -1,8 +1,5 @@
-import type { PluginLead, WardenPlugin } from '@sentry/warden-plugin-api';
-import type { HunkWithContext } from '../diff/index.js';
-
-/** Most leads one hunk can add to its prompt, whatever the plugin returns. */
-const MAX_LEADS_PER_HUNK = 10;
+import type { WardenPlugin, WardenPluginHooks } from '@sentry/warden-plugin-api';
+import type { PreparedFile } from './types.js';
 
 /**
  * The registered plugin whose hooks apply to `skillName`. A plugin's hooks
@@ -16,13 +13,25 @@ export function pluginForSkill(plugins: readonly WardenPlugin[] | undefined, ski
   return matches[0];
 }
 
-/** Leads the plugin reports for one hunk, capped per hunk. */
-export function collectPluginLeads(plugin: WardenPlugin, hunkCtx: HunkWithContext): PluginLead[] {
-  const leads = plugin.hooks.leads?.({
-    filename: hunkCtx.filename,
-    language: hunkCtx.language,
-    newStart: hunkCtx.hunk.newStart,
-    lines: hunkCtx.hunk.lines,
-  }) ?? [];
-  return leads.slice(0, MAX_LEADS_PER_HUNK);
+/** Drop the hunks that a plugin's `select` hook declines, and count them. */
+export function applyPluginSelect(
+  select: NonNullable<WardenPluginHooks['select']>,
+  files: PreparedFile[]
+): { files: PreparedFile[]; skippedHunks: number } {
+  let skippedHunks = 0;
+  const selected: PreparedFile[] = [];
+  for (const file of files) {
+    const hunks = file.hunks.filter((hunkCtx) => {
+      const keep = select({
+        filename: hunkCtx.filename,
+        language: hunkCtx.language,
+        newStart: hunkCtx.hunk.newStart,
+        lines: hunkCtx.hunk.lines,
+      });
+      if (!keep) skippedHunks++;
+      return keep;
+    });
+    if (hunks.length > 0) selected.push({ filename: file.filename, hunks });
+  }
+  return { files: selected, skippedHunks };
 }

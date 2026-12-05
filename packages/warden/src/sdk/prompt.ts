@@ -3,12 +3,10 @@ import { join } from 'node:path';
 import type { SkillDefinition } from '../config/schema.js';
 import { SKILL_RESOURCE_DIRECTORIES } from '../skills/resources.js';
 import { formatHunkForAnalysis, type HunkWithContext } from '../diff/index.js';
-import type { PluginLead } from '@sentry/warden-plugin-api';
 import {
   buildChangedFilesSection,
   buildJsonOutputSection,
   buildPullRequestContextSection,
-  buildTaggedSection,
   joinPromptSections,
   type PromptPRContext,
 } from './prompt-sections.js';
@@ -103,25 +101,12 @@ You can read files from ${dirList} subdirectories using the Read tool with the f
 }
 
 /**
- * Render plugin leads. The framing keeps them pointers, not evidence, so they
- * do not lower the skill's bar for lines they name or raise it for lines they skip.
- */
-function buildPluginLeadsSection(leads: PluginLead[]): string | undefined {
-  if (leads.length === 0) return undefined;
-  return buildTaggedSection('pattern_leads', [
-    'Deterministic pattern checks matched these changed lines. A lead is a place to read, not evidence: most leads are safe code, and code without a lead is not cleared. Apply the same evidence bar to every line.',
-    ...leads.map((lead) => `- Line ${lead.line} (${lead.ruleId}): ${lead.message}`),
-  ]);
-}
-
-/**
  * Builds the user prompt for a single hunk.
  */
 export function buildHunkUserPrompt(
   skill: SkillDefinition,
   hunkCtx: HunkWithContext,
-  prContext?: PRPromptContext,
-  leads: PluginLead[] = []
+  prContext?: PRPromptContext
 ): string {
   return joinPromptSections([
     `<task>
@@ -130,7 +115,6 @@ Analyze this code change according to the "${skill.name}" skill criteria.
     buildPullRequestContextSection(prContext),
     buildChangedFilesSection(prContext, hunkCtx.filename),
     formatHunkForAnalysis(hunkCtx),
-    buildPluginLeadsSection(leads),
     `<scope_reminder>
 Only report findings that are explicitly covered by the skill instructions. Do not report general code quality issues, bugs, or improvements unless the skill specifically asks for them. Return an empty findings array if no issues match the skill's criteria.
 </scope_reminder>`,

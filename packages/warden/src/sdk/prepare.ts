@@ -11,6 +11,8 @@ import {
 import type { PreparedFile, PrepareFilesOptions, PrepareFilesResult } from './types.js';
 import { applyScanPolicy } from './scan-policy.js';
 import { applyIntegrityGate, integrityGateAlwaysScans } from './integrity-gate.js';
+import { applyPluginSelect, pluginForSkill } from './plugin-hooks.js';
+import type { WardenPlugin } from '@sentry/warden-plugin-api';
 
 function matchingChunkingSkipPattern(
   filename: string,
@@ -137,30 +139,45 @@ export function prepareFiles(
 export interface PrepareSkillFilesResult extends PrepareFilesResult {
   /** Set when the skill has a deterministic gate that ran on the prepared hunks. */
   hunkGate?: NonNullable<SkillReport['hunkGate']>;
+  /** Set when a registered plugin's `select` hook ran on the prepared hunks. */
+  pluginSelect?: NonNullable<SkillReport['pluginSelect']>;
 }
 
 /**
  * Prepare files for one skill: parse the diff, then apply the skill's
- * deterministic hunk gate when it has one.
+ * deterministic hunk gate and the `select` hook of the plugin that ships it.
  */
 export function prepareSkillFiles(
   skill: SkillDefinition,
   context: EventContext,
-  options: PrepareFilesOptions = {}
+  options: PrepareFilesOptions = {},
+  plugins?: readonly WardenPlugin[]
 ): PrepareSkillFilesResult {
   const prepared = prepareFiles(context, { ...options, alwaysScan: integrityGateAlwaysScans(skill) });
   const gate = applyIntegrityGate(skill, context, prepared.files);
-  if (!gate) return prepared;
+  const result: PrepareSkillFilesResult = gate
+    ? {
+      files: gate.files,
+      skippedFiles: prepared.skippedFiles,
+      hunkGate: { skippedHunks: gate.skippedHunks, pushScoped: gate.pushScoped },
+    }
+    : prepared;
+  const plugin = pluginForSkill(plugins, skill.name);
+  if (!plugin?.hooks.select) return result;
+  const selected = applyPluginSelect(plugin.hooks.select, result.files);
   return {
-    files: gate.files,
-    skippedFiles: prepared.skippedFiles,
-    hunkGate: { skippedHunks: gate.skippedHunks, pushScoped: gate.pushScoped },
+    ...result,
+    files: selected.files,
+    pluginSelect: { plugin: plugin.name, skippedHunks: selected.skippedHunks },
   };
 }
 
 /** Summary for a skill run with nothing left to analyze. */
-export function emptyRunSummary(hunkGate: PrepareSkillFilesResult['hunkGate']): string {
-  return hunkGate && hunkGate.skippedHunks > 0
+export function emptyRunSummary(
+  hunkGate: PrepareSkillFilesResult['hunkGate'],
+  pluginSelect?: PrepareSkillFilesResult['pluginSelect']
+): string {
+  return (hunkGate?.skippedHunks ?? 0) > 0 || (pluginSelect?.skippedHunks ?? 0) > 0
     ? 'No changes matched the skill gate'
     : 'No code changes to analyze';
 }

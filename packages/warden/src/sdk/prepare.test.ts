@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { defineWardenPlugin } from '@sentry/warden-plugin-api';
 import { prepareFiles, prepareSkillFiles } from './prepare.js';
 import type { EventContext, FileChange } from '../types/index.js';
 import { buildFileEventContext, buildLocalEventContext } from '../cli/context.js';
@@ -211,6 +212,8 @@ describe('prepareFiles', () => {
   it('skips built-in ignored files before chunking', () => {
     const context = makeContext([
       { filename: 'pnpm-lock.yaml', patch: '@@ -0,0 +1,1 @@\n+lockfileVersion: 9' },
+      { filename: 'uv.lock', patch: '@@ -0,0 +1,1 @@\n+version = 1' },
+      { filename: 'web/bun.lock', patch: '@@ -0,0 +1,1 @@\n+{' },
     ]);
 
     const result = prepareFiles(context);
@@ -218,6 +221,8 @@ describe('prepareFiles', () => {
     expect(result.files).toEqual([]);
     expect(result.skippedFiles).toEqual([
       { filename: 'pnpm-lock.yaml', reason: 'ignored:builtin' },
+      { filename: 'uv.lock', reason: 'ignored:builtin' },
+      { filename: 'web/bun.lock', reason: 'ignored:builtin' },
     ]);
   });
 
@@ -537,5 +542,29 @@ describe('prepareSkillFiles', () => {
 
     expect(result.files.map((f) => f.filename)).toEqual(['package.json', 'src/sum.ts']);
     expect(result.hunkGate).toBeUndefined();
+  });
+
+  it.each([
+    ['its own skill', 'security-review', true],
+    ['another skill', 'code-review', false],
+  ])('applies a registered plugin\'s select hook to %s', (_label, skillName, applies) => {
+    const select = vi.fn(({ filename }: { filename: string }) => filename !== 'package.json');
+    const plugin = defineWardenPlugin({ name: 'security', skills: ['security-review'], hooks: { select } });
+    const result = prepareSkillFiles({ name: skillName, description: '', prompt: '' }, makeContext(files), {}, [plugin]);
+
+    if (applies) {
+      expect(result.files.map((f) => f.filename)).toEqual(['src/sum.ts']);
+      expect(result.pluginSelect).toEqual({ plugin: 'security', skippedHunks: 1 });
+      expect(select).toHaveBeenCalledWith({
+        filename: 'src/sum.ts',
+        language: 'typescript',
+        newStart: 1,
+        lines: ['+export const sum = (a: number, b: number) => a + b;'],
+      });
+    } else {
+      expect(result.files.map((f) => f.filename)).toEqual(['package.json', 'src/sum.ts']);
+      expect(result.pluginSelect).toBeUndefined();
+      expect(select).not.toHaveBeenCalled();
+    }
   });
 });

@@ -1,11 +1,11 @@
 import { defineWardenPlugin } from '@sentry/warden-plugin-api';
-import { securityReviewLeads } from './leads.js';
+import { selectSecurityHunk } from './select.js';
 
-/** The Warden security plugin: the `security-review` skill and its leads. */
+/** The Warden security plugin: the `security-review` skill and its hunk selection. */
 const securityPlugin = defineWardenPlugin({
   name: 'security',
   skills: ['security-review'],
-  hooks: { leads: securityReviewLeads },
+  hooks: { select: selectSecurityHunk },
 });
 
 export default securityPlugin;

@@ -183,6 +183,10 @@ describe('reviewedEverything', () => {
     expect(reviewedEverything(report({ failedExtractions: 1 }))).toBe(false);
   });
 
+  it('accepts a run where a plugin select hook skipped hunks', () => {
+    expect(reviewedEverything(report({ pluginSelect: { plugin: 'security', skippedHunks: 3 } }))).toBe(true);
+  });
+
   it('rejects a run where scan limits skipped files', () => {
     expect(
       reviewedEverything(report({ skippedFiles: [{ filename: 'big.ts', reason: 'limit:changed_lines' }] }))

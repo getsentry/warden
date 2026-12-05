@@ -2,8 +2,8 @@
 
 A plugin is an npm package that ships skills and, optionally, code that runs
 alongside them. Markdown steers the model. Code does the parts that do not
-need a model: pointing at risky lines, skipping hunks, picking a model tier,
-or reporting a finding a rule can prove.
+need a model: skipping hunks the skill can only return nothing for, picking a
+model tier, or reporting a finding a rule can prove.
 
 Skills without code keep working as they do today: local `.agents/skills`,
 remote `remote = "owner/repo"` skills, and built-in skills.
@@ -14,13 +14,13 @@ Built:
 
 - `@sentry/warden-plugin-api`: the contract and `defineWardenPlugin`.
 - `@sentry/warden-plugin-security`: the `security-review` skill and its
-  `leads` hook. It will replace the built-in `security-review` skill. Until
+  `select` hook. It will replace the built-in `security-review` skill. Until
   then its skill files must match the built-in skill, which a test checks.
 - Registration through the SDK: `runSkill` and `runLocalSkill` take
   `plugins`. The evals register the security plugin this way.
 
 Not built yet: loading plugins named in `warden.toml`, bundling first-party
-plugins into the action, and the `select` and `findings` hooks.
+plugins into the action, model tiers for `select`, and the `findings` hook.
 
 ## Naming
 
@@ -50,7 +50,7 @@ import { defineWardenPlugin } from '@sentry/warden-plugin-api';
 export default defineWardenPlugin({
   name: 'security',
   skills: ['security-review'],
-  hooks: { leads: securityReviewLeads },
+  hooks: { select: selectSecurityHunk },
 });
 ```
 
@@ -66,17 +66,27 @@ export default defineWardenPlugin({
 ## Hooks
 
 Hooks get Warden-owned, read-only views and return plain data. They do not
-call models, the network, or the environment. Warden measures each hook and
-caps its output.
+call models, the network, or the environment, and their answer depends only
+on their input.
 
 | Hook | Input | Output | Status |
 |------|-------|--------|--------|
-| `leads` | hunk | `{ line, ruleId, message }[]` added to the hunk prompt as pointers, not evidence | Built |
-| `select` | hunk | skip, or analyze with a model tier | Next. Replaces the hardcoded `integrity-review` gate in `sdk/integrity-gate.ts` |
+| `select` | hunk | `false` to skip the hunk | Built. Model tiers and replacing the hardcoded `integrity-review` gate in `sdk/integrity-gate.ts` come next |
 | `findings` | hunk | findings that a rule proves without a model, such as a verified secret | Later |
 
-Each new hook needs an eval that shows it helps before it ships. Leads must
-not cost recall on hunks without leads: that is the bias check.
+`select` skips only guaranteed waste: hunks the skill's own instructions
+return nothing for, such as test-only, fixture, vendored, and migration code,
+and hunks that change no code. A skip removes the model call, so a wrong skip
+is a silent miss. When a rule is not certain, the hunk goes to the model.
+
+A `select` answer depends only on the hunk, so the same hunk is skipped on
+every run. Its skips are reported in `SkillReport.pluginSelect`, not
+`hunkGate`, and do not stop a run from being an incremental baseline.
+
+Each new hook needs evidence that it helps before it ships. A `leads` hook
+that added rule matches to the hunk prompt was tried and removed: its rules
+had to be tuned to the eval corpus to matter, and the evidence it gave the
+model was partial and could bias it.
 
 ## Registration and trust
 
@@ -115,19 +125,21 @@ Remote git skills (`remote = "owner/repo"`) stay markdown only.
 - The incremental fingerprint (`action/incremental.ts`) already includes the
   Warden version, which covers first-party plugins. Third-party plugins add
   `name@version` to it, so a plugin upgrade invalidates old baselines.
-- Hunk spans carry `warden.plugin.name`, `warden.plugin.lead_count`, and
-  `warden.plugin.lead_rules`. Third-party plugins add
-  `warden.plugin.version`.
+- The `skill.run` span carries `warden.plugin.name` and
+  `warden.plugin.skipped_hunks` when a plugin's `select` hook ran.
+  Third-party plugins add `warden.plugin.version`.
 
 ## Measuring
 
-The security corpus compares the built-in skill with the plugin. With
-`WARDEN_EVAL_PLUGINS=on` (the default), the evals register
-`@sentry/warden-plugin-security` and run its skill. With `off`, they run the
-built-in `security-review` skill with no plugins. The skill files match, so
-only the hooks differ. The Security Review Evals workflow takes a `plugins`
-input, and Sentry Evals records it in run metadata, so two dispatches of the
-same ref compare directly. Hunks without leads send identical requests in
-both arms, so once Roach has recorded them, both arms replay the same
-responses and differences come from hunks with leads. Split results by
-`warden.plugin.lead_count` to read flagged and unflagged hunks separately.
+A `select` hook is judged on two things: what it saves and what it misses.
+
+- Savings: run the hook over the file paths of production
+  `skill.analyze_hunk` spans for the skill, and sum the hunk count and
+  duration of the paths it skips. The same spans carry
+  `warden.finding.count`, so findings on skipped paths are the misses.
+- Recall: the security evals must not change. With `WARDEN_EVAL_PLUGINS=on`
+  (the default), they register `@sentry/warden-plugin-security` and run its
+  skill. With `off`, they run the built-in `security-review` skill with no
+  plugins. The skill files match, so only the hook differs. The Security
+  Review Evals workflow takes a `plugins` input, and Sentry Evals records it
+  in run metadata, so two dispatches of the same ref compare directly.

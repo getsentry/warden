@@ -4,7 +4,6 @@ import { isExtractionErrorCode } from '../types/index.js';
 import type { ErrorCode, Finding, RetryConfig } from '../types/index.js';
 import { getHunkLineRange, type HunkWithContext } from '../diff/index.js';
 import { Sentry, emitExtractionMetrics, emitRetryMetric, emitSkillMetrics, ensureLocalTracing } from '../sentry.js';
-import { collectPluginLeads, pluginForSkill } from './plugin-hooks.js';
 import { ProviderResultError, SkillRunnerError, WardenAuthenticationError, isRetryableError, isAuthenticationError, isAuthenticationErrorMessage, isSubprocessError, classifyError, mapExtractionErrorCode, sanitizeErrorMessage, type ProviderErrorContext } from './errors.js';
 import { genAiProviderName } from './otel.js';
 import type { CircuitBreakerReason } from './circuit-breaker.js';
@@ -350,16 +349,8 @@ async function analyzeHunk(
       const runtimeName = options.runtime ?? 'pi';
       const traceRecorder = options.captureTraces ? startTraceRecorder(span) : undefined;
 
-      const plugin = pluginForSkill(options.plugins, skill.name);
-      const leads = plugin ? collectPluginLeads(plugin, hunkCtx) : [];
-      if (plugin) {
-        span.setAttribute('warden.plugin.name', plugin.name);
-        span.setAttribute('warden.plugin.lead_count', leads.length);
-        if (leads.length > 0) span.setAttribute('warden.plugin.lead_rules', [...new Set(leads.map((lead) => lead.ruleId))]);
-      }
-
       const systemPrompt = buildHunkSystemPrompt(skill, options.historicalEvidence);
-      const userPrompt = buildHunkUserPrompt(skill, hunkCtx, prContext, leads);
+      const userPrompt = buildHunkUserPrompt(skill, hunkCtx, prContext);
 
       // Report prompt size information
       const systemChars = systemPrompt.length;
@@ -1054,6 +1045,10 @@ export async function runSkill(
       try {
         const report = await runSkillAnalysis(skill, context, scopedOptions);
         span.setAttribute('warden.finding.count', report.findings.length);
+        if (report.pluginSelect) {
+          span.setAttribute('warden.plugin.name', report.pluginSelect.plugin);
+          span.setAttribute('warden.plugin.skipped_hunks', report.pluginSelect.skippedHunks);
+        }
         emitSkillMetrics(report);
         return report;
       } catch (error) {
@@ -1076,18 +1071,18 @@ async function runSkillAnalysis(
     throw new SkillRunnerError('Pull request context required for skill execution');
   }
 
-  const { files: fileHunks, skippedFiles, hunkGate } = prepareSkillFiles(skill, context, {
+  const { files: fileHunks, skippedFiles, hunkGate, pluginSelect } = prepareSkillFiles(skill, context, {
     contextLines: options.contextLines,
     ignore: options.ignore,
     scan: options.scan,
     chunking: options.chunking,
     skipHunks: options.skipHunks,
-  });
+  }, options.plugins);
 
   if (fileHunks.length === 0) {
     const report: SkillReport = {
       skill: skill.name,
-      summary: emptyRunSummary(hunkGate),
+      summary: emptyRunSummary(hunkGate, pluginSelect),
       findings: [],
       usage: emptyUsage(),
       durationMs: Date.now() - startTime,
@@ -1099,6 +1094,9 @@ async function runSkillAnalysis(
     }
     if (hunkGate) {
       report.hunkGate = hunkGate;
+    }
+    if (pluginSelect) {
+      report.pluginSelect = pluginSelect;
     }
     return report;
   }
@@ -1358,6 +1356,9 @@ async function runSkillAnalysis(
   }
   if (hunkGate) {
     report.hunkGate = hunkGate;
+  }
+  if (pluginSelect) {
+    report.pluginSelect = pluginSelect;
   }
   if (totalFailedHunks > 0) {
     report.failedHunks = totalFailedHunks;

@@ -355,6 +355,16 @@ export const HunkGateSchema = z.object({
   pushScoped: z.boolean(),
 });
 
+/**
+ * Hunks a plugin's `select` hook kept from the model. The hook sees only the
+ * hunk, so it skips the same hunks on every run, and these skips do not stop
+ * a run from being an incremental baseline.
+ */
+export const PluginSelectSchema = z.object({
+  plugin: z.string(),
+  skippedHunks: z.number().int().nonnegative(),
+});
+
 /** New-side line range of a hunk that incremental review carried forward unchanged. */
 export const CarriedHunkRangeSchema = z.object({
   path: z.string(),
@@ -400,6 +410,8 @@ export const SkillReportSchema = z.object({
   skippedFiles: z.array(SkippedFileSchema).optional(),
   /** Hunks a skill's deterministic gate kept from the model. */
   hunkGate: HunkGateSchema.optional(),
+  /** Hunks the `select` hook of the plugin that ships the skill kept from the model. */
+  pluginSelect: PluginSelectSchema.optional(),
   /** Number of hunks that failed to analyze (SDK errors, API errors, etc.) */
   failedHunks: z.number().int().nonnegative().optional(),
   /** Number of hunks where findings extraction failed (JSON parse errors) */
