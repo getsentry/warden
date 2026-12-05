@@ -59,6 +59,15 @@ describe('securitySkipReason', () => {
     ).toBe('no-code-change');
   });
 
+  it.each([
+    ['code after an inline block comment', '+    /* unbounded */ strcpy(dst, user_input);'],
+    ['code after a closing block comment', '+*/ int len = read(fd, buf, n);'],
+    ['code between block comments', '+/* a */ free(ptr); /* b */'],
+    ['a pointer write', '+*ptr = value;'],
+  ])('reads %s', (_label, line) => {
+    expect(securitySkipReason(hunk('src/buf.c', [line], 'c'))).toBeUndefined();
+  });
+
   it('reads a hunk that comments out or removes code', () => {
     expect(securitySkipReason(hunk('src/auth.py', ['-    require_org_member(request)', '+    # require_org_member(request)']))).toBeUndefined();
     expect(securitySkipReason(hunk('src/auth.py', ['-    verify_signature(body)']))).toBeUndefined();

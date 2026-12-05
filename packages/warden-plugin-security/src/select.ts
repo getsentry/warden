@@ -34,9 +34,25 @@ const BASELINE_PATH = /(?:^|[/._-])baseline\.(?:json|ya?ml|xml|neon|txt)$/i;
 const HASH_COMMENT = new Set(['python', 'ruby', 'bash', 'yaml', 'toml']);
 const SLASH_COMMENT = new Set(['typescript', 'javascript', 'rust', 'go', 'java', 'kotlin', 'csharp', 'c', 'cpp', 'swift', 'php']);
 
+// A line counts as a comment only when no code follows a closing `*/`, so
+// `/* note */ strcpy(dst, src)` and `*/ int x = 1;` still change code.
+function isSlashCommentLine(text: string): boolean {
+  if (text.startsWith('//')) return true;
+  let rest = text;
+  if (/^\*(?:\/|\s|$)/.test(rest)) {
+    const end = rest.indexOf('*/');
+    if (end === -1) return true;
+    rest = rest.slice(end + 2);
+  } else if (!rest.startsWith('/*')) {
+    return false;
+  }
+  rest = rest.replace(/\/\*.*?\*\//g, '').trim();
+  return rest === '' || rest.startsWith('//') || rest.startsWith('/*');
+}
+
 function isCommentLine(language: string, text: string): boolean {
-  if (HASH_COMMENT.has(language) && text.startsWith('#')) return true;
-  if (SLASH_COMMENT.has(language) && /^(?:\/\/|\/\*|\*\/|\*(?:\s|$))/.test(text)) return true;
+  if (HASH_COMMENT.has(language)) return text.startsWith('#');
+  if (SLASH_COMMENT.has(language)) return isSlashCommentLine(text);
   return false;
 }
 
