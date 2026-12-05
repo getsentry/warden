@@ -8,6 +8,7 @@ import { evalFixtureRepoPath, singleEvalFixtureSourceRepository } from './fixtur
 import { formatEvalId } from './names.js';
 import type { EvalMeta } from './types.js';
 import type { Effort, Finding, FindingProcessingEvent, RuntimeName, SkillReport } from '@sentry/warden';
+import type { WardenPlugin } from '@sentry/warden-plugin-api';
 
 export interface RunEvalOptions {
   /** Anthropic API key */
@@ -32,6 +33,8 @@ export interface RunEvalOptions {
   postProcessFindings?: boolean;
   /** Analyze hunks concurrently, like the action does. Off by default. */
   parallel?: boolean;
+  /** Plugins registered for the run. Their hooks apply only to the skills they ship. */
+  plugins?: readonly WardenPlugin[];
   /** Enable verbose logging */
   verbose?: boolean;
 }
@@ -219,6 +222,7 @@ export async function runEvalSkill(
           postProcessFindings: options.postProcessFindings,
           verbose: options.verbose,
           parallel: options.parallel ?? false,
+          plugins: options.plugins,
           // Every eval report carries per-hunk traces for introspection.
           captureTraces: true,
           callbacks: options.verbose

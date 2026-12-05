@@ -7,6 +7,9 @@ export default defineConfig({
       '@sentry/warden': fileURLToPath(new URL('../warden/src/index.ts', import.meta.url)),
       // Resolve from source like @sentry/warden so evals run without a prior build.
       '@sentry/warden-service-api': fileURLToPath(new URL('../warden-service-api/src/index.ts', import.meta.url)),
+      '@sentry/warden-plugin-api': fileURLToPath(new URL('../warden-plugin-api/src/index.ts', import.meta.url)),
+      '@sentry/warden-plugin-code-review': fileURLToPath(new URL('../warden-plugin-code-review/src/index.ts', import.meta.url)),
+      '@sentry/warden-plugin-security': fileURLToPath(new URL('../warden-plugin-security/src/index.ts', import.meta.url)),
     },
   },
   test: {

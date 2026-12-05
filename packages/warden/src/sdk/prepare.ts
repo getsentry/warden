@@ -6,11 +6,16 @@ import {
   classifyFile,
   coalesceHunks,
   splitLargeHunks,
+  detectLanguage,
+  readSourceFileLines,
   type HunkWithContext,
 } from '../diff/index.js';
 import type { PreparedFile, PrepareFilesOptions, PrepareFilesResult } from './types.js';
 import { applyScanPolicy } from './scan-policy.js';
 import { applyIntegrityGate, integrityGateAlwaysScans } from './integrity-gate.js';
+import { pluginForSkill } from './plugin-hooks.js';
+import { findInertHunks } from './inert-hunks.js';
+import type { WardenPlugin } from '@sentry/warden-plugin-api';
 
 function matchingChunkingSkipPattern(
   filename: string,
@@ -54,6 +59,8 @@ export function prepareFiles(
   const pr = context.pullRequest;
   const allHunks: HunkWithContext[] = [];
   const skippedFiles: SkippedFile[] = [];
+  const select = options.select;
+  let selectSkippedHunks = 0;
 
   const scanPolicy = applyScanPolicy(pr.files, {
     repoPath: context.repoPath,
@@ -96,13 +103,29 @@ export function prepareFiles(
       continue;
     }
 
-    // Drop hunks an earlier run already reviewed. This runs before split and
-    // coalesce so indexes match parsePatch order. A fully reviewed file is not
-    // a skipped file, so it is left out of skippedFiles.
+    // Drop hunks an earlier run already reviewed, then hunks the plugin
+    // `select` hook declines. This runs before split and coalesce so indexes
+    // match parsePatch order and the hook sees each hunk as authored. A fully
+    // dropped file is not a skipped file, so it is left out of skippedFiles.
     const reviewedIndexes = options.skipHunks?.get(file.filename);
-    const rawHunks = reviewedIndexes
-      ? diff.hunks.filter((_, index) => !reviewedIndexes.has(index))
-      : diff.hunks;
+    const newLines = select && status !== 'removed'
+      ? readSourceFileLines(context.repoPath, file.filename, context.diffContextSource)
+      : null;
+    const inertIndexes = newLines ? findInertHunks(file.filename, newLines, diff.hunks) : undefined;
+    const language = detectLanguage(file.filename);
+    const rawHunks = diff.hunks.filter((hunk, index) => {
+      if (reviewedIndexes?.has(index)) return false;
+      if (!select) return true;
+      const keep = select({
+        filename: file.filename,
+        language,
+        newStart: hunk.newStart,
+        lines: hunk.lines,
+        inert: inertIndexes?.has(index) ?? false,
+      });
+      if (!keep) selectSkippedHunks++;
+      return keep;
+    });
     if (rawHunks.length === 0) {
       continue;
     }
@@ -131,36 +154,52 @@ export function prepareFiles(
   return {
     files: groupHunksByFile(allHunks),
     skippedFiles,
+    ...(select ? { selectSkippedHunks } : {}),
   };
 }
 
 export interface PrepareSkillFilesResult extends PrepareFilesResult {
   /** Set when the skill has a deterministic gate that ran on the prepared hunks. */
   hunkGate?: NonNullable<SkillReport['hunkGate']>;
+  /** Set when a registered plugin's `select` hook ran on the raw hunks. */
+  pluginSelect?: NonNullable<SkillReport['pluginSelect']>;
 }
 
 /**
  * Prepare files for one skill: parse the diff, then apply the skill's
- * deterministic hunk gate when it has one.
+ * deterministic hunk gate and the `select` hook of the plugin that ships it.
  */
 export function prepareSkillFiles(
   skill: SkillDefinition,
   context: EventContext,
-  options: PrepareFilesOptions = {}
+  options: PrepareFilesOptions = {},
+  plugins?: readonly WardenPlugin[]
 ): PrepareSkillFilesResult {
-  const prepared = prepareFiles(context, { ...options, alwaysScan: integrityGateAlwaysScans(skill) });
+  const plugin = pluginForSkill(plugins, skill.name);
+  const select = plugin?.hooks.select;
+  const { selectSkippedHunks, ...prepared } = prepareFiles(context, {
+    ...options,
+    alwaysScan: integrityGateAlwaysScans(skill),
+    select,
+  });
+  const pluginSelect = plugin && select ? { plugin: plugin.name, skippedHunks: selectSkippedHunks ?? 0 } : undefined;
   const gate = applyIntegrityGate(skill, context, prepared.files);
-  if (!gate) return prepared;
   return {
-    files: gate.files,
-    skippedFiles: prepared.skippedFiles,
-    hunkGate: { skippedHunks: gate.skippedHunks, pushScoped: gate.pushScoped },
+    ...prepared,
+    ...(gate && {
+      files: gate.files,
+      hunkGate: { skippedHunks: gate.skippedHunks, pushScoped: gate.pushScoped },
+    }),
+    ...(pluginSelect && { pluginSelect }),
   };
 }
 
 /** Summary for a skill run with nothing left to analyze. */
-export function emptyRunSummary(hunkGate: PrepareSkillFilesResult['hunkGate']): string {
-  return hunkGate && hunkGate.skippedHunks > 0
+export function emptyRunSummary(
+  hunkGate: PrepareSkillFilesResult['hunkGate'],
+  pluginSelect?: PrepareSkillFilesResult['pluginSelect']
+): string {
+  return (hunkGate?.skippedHunks ?? 0) > 0 || (pluginSelect?.skippedHunks ?? 0) > 0
     ? 'No changes matched the skill gate'
     : 'No code changes to analyze';
 }

@@ -3,6 +3,7 @@ import type { HunkWithContext } from '../diff/index.js';
 import type { ChunkingConfig, Effort, IgnoreConfig, ScanConfig } from '../config/schema.js';
 import type { RuntimeName } from './runtimes/index.js';
 import type { ProviderFailureCircuitBreaker } from './circuit-breaker.js';
+import type { PluginHunk, WardenPlugin } from '@sentry/warden-plugin-api';
 
 /** A single auxiliary usage entry, keyed by agent name (e.g. 'extraction', 'dedup'). */
 export interface AuxiliaryUsageEntry {
@@ -156,6 +157,8 @@ export interface SkillRunnerOptions {
   captureTraces?: boolean;
   /** Quoted, lower-authority repository history admitted by the optional memory service. */
   historicalEvidence?: string;
+  /** Plugins registered for this run. A plugin's hooks apply only to the skills it ships. */
+  plugins?: readonly WardenPlugin[];
 }
 
 /** Raw hunk indexes (in patch order) to leave out of analysis, keyed by filename. */
@@ -187,6 +190,8 @@ export interface PrepareFilesOptions {
   alwaysScan?: (filename: string) => boolean;
   /** Raw hunk indexes per file to leave out because an earlier run already reviewed them */
   skipHunks?: SkipHunks;
+  /** A plugin `select` hook. It sees each raw hunk the run would read and returns false to leave it out. */
+  select?: (hunk: PluginHunk) => boolean;
 }
 
 /**
@@ -197,6 +202,8 @@ export interface PrepareFilesResult {
   files: PreparedFile[];
   /** Files skipped by scan policy, ignore policy, or chunking rules */
   skippedFiles: SkippedFile[];
+  /** Raw hunks that `options.select` left out. Set only when it was given. */
+  selectSkippedHunks?: number;
 }
 
 /**

@@ -1045,6 +1045,10 @@ export async function runSkill(
       try {
         const report = await runSkillAnalysis(skill, context, scopedOptions);
         span.setAttribute('warden.finding.count', report.findings.length);
+        if (report.pluginSelect) {
+          span.setAttribute('warden.plugin.name', report.pluginSelect.plugin);
+          span.setAttribute('warden.plugin.skipped_hunks', report.pluginSelect.skippedHunks);
+        }
         emitSkillMetrics(report);
         return report;
       } catch (error) {
@@ -1067,18 +1071,18 @@ async function runSkillAnalysis(
     throw new SkillRunnerError('Pull request context required for skill execution');
   }
 
-  const { files: fileHunks, skippedFiles, hunkGate } = prepareSkillFiles(skill, context, {
+  const { files: fileHunks, skippedFiles, hunkGate, pluginSelect } = prepareSkillFiles(skill, context, {
     contextLines: options.contextLines,
     ignore: options.ignore,
     scan: options.scan,
     chunking: options.chunking,
     skipHunks: options.skipHunks,
-  });
+  }, options.plugins);
 
   if (fileHunks.length === 0) {
     const report: SkillReport = {
       skill: skill.name,
-      summary: emptyRunSummary(hunkGate),
+      summary: emptyRunSummary(hunkGate, pluginSelect),
       findings: [],
       usage: emptyUsage(),
       durationMs: Date.now() - startTime,
@@ -1090,6 +1094,9 @@ async function runSkillAnalysis(
     }
     if (hunkGate) {
       report.hunkGate = hunkGate;
+    }
+    if (pluginSelect) {
+      report.pluginSelect = pluginSelect;
     }
     return report;
   }
@@ -1349,6 +1356,9 @@ async function runSkillAnalysis(
   }
   if (hunkGate) {
     report.hunkGate = hunkGate;
+  }
+  if (pluginSelect) {
+    report.pluginSelect = pluginSelect;
   }
   if (totalFailedHunks > 0) {
     report.failedHunks = totalFailedHunks;

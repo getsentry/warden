@@ -197,6 +197,7 @@ describe('reportEvals', () => {
     const url = await reportEvals('warden', [file], {
       ...(await pullRequestEnv()),
       GITHUB_STEP_SUMMARY: summary,
+      WARDEN_EVAL_PLUGINS: 'off',
     });
 
     expect(url).toBe('https://evals.sentry.dev/run/run-1');
@@ -220,6 +221,7 @@ describe('reportEvals', () => {
         pr_number: 42,
         commit_url: 'https://github.com/getsentry/warden/commit/head-sha',
       },
+      metadata: { plugins: 'off' },
     });
     expect(run?.['scenarios']).toEqual([
       { name: 'src/code-review.eval.ts > code-review finds the bug' },

@@ -7,12 +7,14 @@ import {
 } from './harness.js';
 import { discoverEvalScenarios } from './index.js';
 import { formatEvalId, formatEvalTestName } from './names.js';
+import { skillArm } from './plugins.js';
 import { resolveEvalProvider } from './provider.js';
 
 const provider = resolveEvalProvider();
+const arm = skillArm('code-review', provider.plugins);
 const evals = discoverEvalScenarios({
   category: 'code-review',
-  skill: '../warden/src/builtin-skills/code-review/SKILL.md',
+  skill: arm.skill,
   runtime: 'pi',
   model: 'anthropic/claude-sonnet-4-6',
 });
@@ -32,6 +34,7 @@ describeEval(
       maxTurns: 8,
       timeoutMs: CODE_REVIEW_RUN_TIMEOUT_MS,
       postProcessFindings: false,
+      plugins: arm.plugins,
       verbose: true,
     }),
     judges: [createWardenEvalJudge({ apiKey: provider.apiKey, model: provider.judgeModel })],
