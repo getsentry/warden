@@ -90,6 +90,12 @@ describe('findInertHunks', () => {
     expect(inertHunks('run.py', base('done', 'Run.', '    '), base('done', 'Run.', '        ')).inert).toEqual([]);
   });
 
+  it('keeps Python floor division split into two slashes', () => {
+    const body = (op: string) => `${filler(5)}\nhalf = total ${op} 2\n`;
+    expect(inertHunks('half.py', body('//'), body('/ /')).inert).toEqual([]);
+    expect(inertHunks('half.py', body('//='), body('/ /=')).inert).toEqual([]);
+  });
+
   it('leaves unsupported languages alone', () => {
     const before = `${filler(5)}\n// old\nexport const A = <div />;\n`;
     const after = `${filler(5)}\n// new\nexport const A = <div />;\n`;

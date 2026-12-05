@@ -116,15 +116,15 @@ class Scanner {
     return false;
   }
 
-  /** Consume a word or an operator run. */
-  word(): void {
+  /** Consume a word or an operator run, where `operatorChar` decides which characters extend the run. */
+  word(operatorChar: (char: string) => boolean = isOperatorChar): void {
     const start = this.pos;
     const startLine = this.line;
     const first = this.next();
     if (WORD_CHAR.test(first)) {
       while (!this.done && WORD_CHAR.test(this.peek())) this.next();
     } else if (!BRACKET.test(first)) {
-      while (!this.done && isOperatorChar(this.peek())) this.next();
+      while (!this.done && operatorChar(this.peek())) this.next();
     }
     this.emit(start, startLine);
   }
@@ -249,6 +249,11 @@ const lexTypeScript: Lexer = (source) => {
   return templates.length === 0 ? s.tokens : null;
 };
 
+/** In Python `/` never opens a comment or regex, so `//` and `//=` are single operators. */
+function isPythonOperatorChar(char: string): boolean {
+  return char === '/' || isOperatorChar(char);
+}
+
 const PY_STRING_START = /^(?:[rRbBuUfFtT]{1,2})?("""|'''|"|')/;
 
 /**
@@ -304,7 +309,7 @@ const lexPython: Lexer = (source) => {
       if (!closed) return null;
       s.emit(start, startLine);
     } else {
-      s.word();
+      s.word(isPythonOperatorChar);
     }
   }
   return s.tokens;
