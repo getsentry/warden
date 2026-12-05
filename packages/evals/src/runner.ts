@@ -32,6 +32,8 @@ export interface RunEvalOptions {
   postProcessFindings?: boolean;
   /** Analyze hunks concurrently, like the action does. Off by default. */
   parallel?: boolean;
+  /** Run the skill's built-in plugin. On by default. */
+  plugins?: boolean;
   /** Enable verbose logging */
   verbose?: boolean;
 }
@@ -219,6 +221,7 @@ export async function runEvalSkill(
           postProcessFindings: options.postProcessFindings,
           verbose: options.verbose,
           parallel: options.parallel ?? false,
+          plugins: options.plugins,
           // Every eval report carries per-hunk traces for introspection.
           captureTraces: true,
           callbacks: options.verbose

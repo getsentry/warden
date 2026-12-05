@@ -156,6 +156,8 @@ export interface SkillRunnerOptions {
   captureTraces?: boolean;
   /** Quoted, lower-authority repository history admitted by the optional memory service. */
   historicalEvidence?: string;
+  /** Run the skill's built-in plugin, when it names one. Defaults to true; evals turn it off for A/B runs. */
+  plugins?: boolean;
 }
 
 /** Raw hunk indexes (in patch order) to leave out of analysis, keyed by filename. */

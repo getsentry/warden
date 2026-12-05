@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadSkillMd, SkillLoadError } from '@sentry/dotagents-lib';
 import type { SkillDefinition } from '../config/schema.js';
+import { isBuiltinPlugin } from '../plugins/index.js';
 import { isPathLike, resolvePathTarget } from '../utils/path.js';
 
 export class SkillLoaderError extends Error {
@@ -197,7 +198,26 @@ export async function loadSkillFromMarkdown(
     prompt: body.trim(),
     tools: meta.allowedTools !== undefined ? { allowed: meta.allowedTools } : undefined,
     rootDir: dirname(filePath),
+    plugin: readPluginName(meta['metadata'], filePath, options?.onWarning),
   };
+}
+
+/**
+ * Read `metadata.warden-plugin`. Only built-in plugins can be named; an
+ * unknown name is dropped with a warning so a skill written for a newer
+ * Warden still loads.
+ */
+function readPluginName(
+  metadata: unknown,
+  filePath: string,
+  onWarning?: (message: string) => void
+): string | undefined {
+  if (typeof metadata !== 'object' || metadata === null) return undefined;
+  const name = (metadata as Record<string, unknown>)['warden-plugin'];
+  if (name === undefined) return undefined;
+  if (typeof name === 'string' && isBuiltinPlugin(name)) return name;
+  onWarning?.(`Ignoring unknown warden-plugin ${JSON.stringify(name)} in ${filePath}`);
+  return undefined;
 }
 
 /**

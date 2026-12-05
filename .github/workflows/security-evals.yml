@@ -7,12 +7,20 @@ on:
   schedule:
     - cron: '0 10 * * 0'
   workflow_dispatch:
+    inputs:
+      plugins:
+        description: Run skill plugins, for A/B runs of the same commit
+        type: choice
+        options: ['on', 'off']
+        default: 'on'
 
 permissions:
   contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # Scheduled runs have no inputs and keep plugins on. Sentry Evals records the value per run.
+  WARDEN_EVAL_PLUGINS: ${{ inputs.plugins || 'on' }}
 
 jobs:
   evals:

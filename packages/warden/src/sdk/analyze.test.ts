@@ -438,6 +438,44 @@ describe('analyzeFile', () => {
     expect(result.hunkFailures).toEqual([]);
   });
 
+  it.each([
+    [undefined, true],
+    [false, false],
+  ])('adds plugin leads to the hunk prompt when plugins is %s', async (plugins, expectLeads) => {
+    const runSkill = vi.fn(async (_request: SkillRunRequest) => ({
+      result: { status: 'success', text: '{"findings": []}', errors: [], usage: makeUsage() },
+    }));
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    const lines = [' def get_rule(rule_id):', '+    return Rule.objects.get(id=rule_id)'];
+    const file: PreparedFile = {
+      filename: 'src/rules.py',
+      hunks: [{
+        filename: 'src/rules.py',
+        hunk: { oldStart: 4, oldCount: 1, newStart: 4, newCount: 2, content: `@@ -4,1 +4,2 @@\n${lines.join('\n')}`, lines },
+        contextBefore: [],
+        contextAfter: [],
+        contextStartLine: 4,
+        language: 'python',
+      }],
+    };
+
+    await analyzeFile(
+      { name: 'security-review', description: 'Security review.', prompt: 'Return findings as JSON.', plugin: 'security-review' },
+      file,
+      '/tmp/repo',
+      { runtime: 'pi', plugins },
+    );
+
+    const userPrompt = runSkill.mock.calls[0]?.[0].userPrompt ?? '';
+    expect(userPrompt.includes('<pattern_leads>')).toBe(expectLeads);
+    expect(userPrompt.includes('- Line 5 (orm-lookup-unscoped): `Rule` is looked up by id')).toBe(expectLeads);
+  });
+
   it('treats runtime aborts as interruption instead of retry failures', async () => {
     const controller = new AbortController();
     const runSkill = vi.fn(async () => {

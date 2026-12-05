@@ -47,6 +47,7 @@ export function describeCorpusEval(name: string, scenarios: EvalMeta[]): void {
         auxiliaryModel: provider.auxiliaryModel,
         effort: provider.effort,
         auxiliaryEffort: provider.auxiliaryEffort,
+        plugins: provider.plugins,
         // Run like the action: its hunk concurrency and turn limit, not eval ones.
         parallel: true,
       }),

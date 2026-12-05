@@ -4,6 +4,7 @@ import { isExtractionErrorCode } from '../types/index.js';
 import type { ErrorCode, Finding, RetryConfig } from '../types/index.js';
 import { getHunkLineRange, type HunkWithContext } from '../diff/index.js';
 import { Sentry, emitExtractionMetrics, emitRetryMetric, emitSkillMetrics, ensureLocalTracing } from '../sentry.js';
+import { collectPluginLeads } from '../plugins/index.js';
 import { ProviderResultError, SkillRunnerError, WardenAuthenticationError, isRetryableError, isAuthenticationError, isAuthenticationErrorMessage, isSubprocessError, classifyError, mapExtractionErrorCode, sanitizeErrorMessage, type ProviderErrorContext } from './errors.js';
 import { genAiProviderName } from './otel.js';
 import type { CircuitBreakerReason } from './circuit-breaker.js';
@@ -349,8 +350,16 @@ async function analyzeHunk(
       const runtimeName = options.runtime ?? 'pi';
       const traceRecorder = options.captureTraces ? startTraceRecorder(span) : undefined;
 
+      const leads = options.plugins === false ? [] : collectPluginLeads(skill, hunkCtx);
+      if (skill.plugin) {
+        span.setAttribute('warden.plugin.name', skill.plugin);
+        span.setAttribute('warden.plugin.enabled', options.plugins !== false);
+        span.setAttribute('warden.plugin.lead_count', leads.length);
+        if (leads.length > 0) span.setAttribute('warden.plugin.lead_rules', [...new Set(leads.map((lead) => lead.ruleId))]);
+      }
+
       const systemPrompt = buildHunkSystemPrompt(skill, options.historicalEvidence);
-      const userPrompt = buildHunkUserPrompt(skill, hunkCtx, prContext);
+      const userPrompt = buildHunkUserPrompt(skill, hunkCtx, prContext, leads);
 
       // Report prompt size information
       const systemChars = systemPrompt.length;

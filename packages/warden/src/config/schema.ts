@@ -31,6 +31,8 @@ export const SkillDefinitionSchema = z.object({
   tools: ToolConfigSchema.optional(),
   /** Directory where the skill was loaded from, for resolving resources (scripts/, references/, assets/) */
   rootDir: z.string().optional(),
+  /** Built-in code plugin that runs alongside the skill, from `metadata.warden-plugin` in SKILL.md. */
+  plugin: z.string().optional(),
 });
 export type SkillDefinition = z.infer<typeof SkillDefinitionSchema>;
 
