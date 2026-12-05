@@ -17,6 +17,8 @@ interface Token {
   text: string;
   line: number;
   endLine: number;
+  /** Set on directive comments, which can act on the line that follows them. */
+  directive?: boolean;
 }
 
 type Lexer = (source: string) => Token[] | null;
@@ -72,7 +74,8 @@ class Scanner {
 
   /** Record `src[start, pos)` as a token that began on `startLine`. */
   emit(start: number, startLine: number, code = true): void {
-    const token = { text: this.src.slice(start, this.pos), line: startLine, endLine: this.line };
+    const token: Token = { text: this.src.slice(start, this.pos), line: startLine, endLine: this.line };
+    if (!code) token.directive = true;
     this.tokens.push(token);
     if (code) this.lastCode = token;
   }
@@ -144,6 +147,27 @@ function regexAllowed(previous: Token | undefined): boolean {
   return !/[)\]}'"`]/.test(last);
 }
 
+/**
+ * After `)` or `}`, a `/` can be division (`(a) / b`) or start a regex
+ * statement (`if (ok) /re/.test(s)`), and only a parser can tell. The lexer
+ * reads division. True when reading the same text as a regex literal would
+ * cover characters that division reading drops or misreads: whitespace,
+ * quotes, backslashes, or a `/` that could open a comment.
+ */
+function ambiguousRegex(src: string, slash: number, previous: Token | undefined): boolean {
+  if (!previous || !/[)}]$/.test(previous.text)) return false;
+  let inClass = false;
+  for (let i = slash + 1; i < src.length; i++) {
+    const char = src[i];
+    if (char === '\n') return false;
+    if (char === '\\') return true;
+    if (char === '[') inClass = true;
+    else if (char === ']') inClass = false;
+    else if (char === '/' && !inClass) return /[\s'"`/]/.test(src.slice(slash + 1, i));
+  }
+  return false;
+}
+
 /** Consume a regex literal whose opening `/` was already read. */
 function regexBody(s: Scanner): boolean {
   let inClass = false;
@@ -206,6 +230,8 @@ const lexTypeScript: Lexer = (source) => {
       templates.pop();
       s.next();
       if (!templateChunk(start, startLine)) return null;
+    } else if (char === '/' && ambiguousRegex(source, s.pos, s.lastCode)) {
+      return null;
     } else if (char === '/' && regexAllowed(s.lastCode)) {
       s.next();
       if (!regexBody(s)) return null;
@@ -301,18 +327,21 @@ const LEXERS: Record<string, { lex: Lexer; indentation: boolean }> = {
 /**
  * Insert a marker token before the first token on each line. Line breaks can
  * end statements (ASI, Python), and Python indentation is syntax, so both stay
- * part of the comparison.
+ * part of the comparison. After a directive comment the marker holds the exact
+ * line distance, since next-line directives such as `@ts-expect-error` act on
+ * the physical line that follows them.
  */
 function withLineMarkers(tokens: Token[], lines: string[], indentation: boolean): Token[] {
   const result: Token[] = [];
-  let previousEndLine = 0;
+  let previous: Token | undefined;
   for (const token of tokens) {
-    if (token.line !== previousEndLine) {
+    if (token.line !== previous?.endLine) {
       const indent = indentation ? (/^[ \t]*/.exec(lines[token.line - 1] ?? '')?.[0] ?? '') : '';
-      result.push({ text: `\n${indent}`, line: token.line, endLine: token.line });
+      const breaks = previous?.directive ? token.line - previous.endLine : 1;
+      result.push({ text: `${'\n'.repeat(breaks)}${indent}`, line: token.line, endLine: token.line });
     }
     result.push(token);
-    previousEndLine = token.endLine;
+    previous = token;
   }
   return result;
 }

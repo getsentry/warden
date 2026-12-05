@@ -57,6 +57,25 @@ describe('findInertHunks', () => {
     expect(inertHunks('paths.ts', before, after).inert).toEqual([]);
   });
 
+  it('keeps code after a statement regex that follows `)` or `}`', () => {
+    // Read as division, the regex's `/*` would hide the edit up to the later `*/`.
+    const body = (limit: number) =>
+      `${filler(5)}\nif (url)\n  /^[/*]/.test(url);\nconst limit = ${limit};\n/** Docs. */\nexport { limit };\n`;
+    expect(inertHunks('statement-regex.ts', body(1), body(2)).inert).toEqual([]);
+  });
+
+  it('still skips comment edits after a plain division following `)`', () => {
+    const body = (note: string) => `${filler(5)}\nconst half = (a + b) / 2;\n// ${note}\n`;
+    expect(inertHunks('half.ts', body('old'), body('new')).inert).toEqual([0]);
+  });
+
+  it('keeps lines added between a next-line directive and its target', () => {
+    const before = `${filler(5)}\n// @ts-expect-error legacy\nlegacyCall();\n${filler(5)}\n`;
+    expect(inertHunks('gap.ts', before, before.replace('legacy\n', 'legacy\n\n')).inert).toEqual([]);
+    expect(inertHunks('gap.ts', before, before.replace('legacy\n', 'legacy\n// why\n')).inert).toEqual([]);
+    expect(inertHunks('gap.py', `${filler(5)}\n# pyright: ignore\nx = 1\n`, `${filler(5)}\n# pyright: ignore\n\nx = 1\n`).inert).toEqual([]);
+  });
+
   it('keeps nothing when edits on both ends turn the code between them into a comment', () => {
     const before = `start(); // open\n\n\n\n${filler(10)}\n\n\n\nfinish(); // close\n`;
     const after = `start(); /* open\n\n\n\n${filler(10)}\n\n\n\n*/ finish();\n`;
