@@ -71,7 +71,10 @@ function firstArgIsLiteral(args: string): boolean {
 const ID_KWARG = /(?:^|[\s(,])(?:id|pk|\w+_id|id__in|pk__in|\w+_id__in|\w+__id)\s*=\s*([^,)]+)/g;
 // `id=obj.id` reloads an object the code already holds, which is not a new access path.
 const RELOADED_ID = /^\s*[\w.]+\.(?:id|pk)\s*$/;
-const SCOPE_TERM = /organization|project|team|\buser\b|user_id|owner|actor|member|installation|tenant|\borg\b|org_id/i;
+// A tenant condition is a keyword argument whose name scopes the query, such as
+// `organization_id=` or `project__organization=`. Model names, positional
+// arguments, and values like `id=project_id` do not count.
+const SCOPE_KWARG = /(?:^|[\s(,])\w*(?:organization|project|team|user|owner|actor|member|installation|tenant|org)\w*\s*=(?!=)/i;
 const ORM_LOOKUP = /\b([A-Z]\w*)\.objects\.(?:get|filter|exclude|get_or_create|update_or_create)\(|\bget_object_or_404\(/;
 const AUTH_ONLY_PERMISSIONS = new Set(['IsAuthenticated', 'SentryIsAuthenticated', 'AllowAny']);
 const SECRET_NAME = /^\w*(?:signature|digest|hmac|mac|token|secret)\w*$/i;
@@ -103,7 +106,7 @@ const RULES: Rule[] = [
       const ids = [...args.matchAll(ID_KWARG)].map((m) => m[1] ?? '');
       if (!ids.some((value) => !RELOADED_ID.test(value))) return undefined;
       // A chained `.filter(organization=...)` on the same line scopes the query too.
-      if (SCOPE_TERM.test(args) || SCOPE_TERM.test(codeOnly(text.slice(match.index)))) return undefined;
+      if (SCOPE_KWARG.test(args) || SCOPE_KWARG.test(codeOnly(text.slice(match.index)))) return undefined;
       const model = match[1] ?? 'Object';
       return `\`${model}\` is looked up by id with no organization, project, or user condition in the query; check how access to this object is enforced.`;
     },
@@ -136,7 +139,7 @@ const RULES: Rule[] = [
     match(text, window, language) {
       const failsOpen = language === 'python'
         ? /^\s*except\b[^:\n]*:\s*(?:#[^\n]*)?\s*return\s+True\b/.test(window)
-        : /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:return\s+true\b|next\(\))/.test(window);
+        : /^[^\n]*\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:return\s+true\b|next\(\))/.test(window);
       if (!failsOpen) return undefined;
       return 'Error path returns success; check this is not an auth, signature, or permission check that fails open.';
     },

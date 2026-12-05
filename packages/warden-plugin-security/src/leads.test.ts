@@ -32,6 +32,9 @@ describe('securityReviewLeads', () => {
   it.each([
     ['multi-line unscoped lookup', ['artifact = PreprodArtifact.objects.get(', '    id=int(artifact_id),', ')']],
     ['get_object_or_404 by pk', ['obj = get_object_or_404(Monitor, pk=monitor_id)']],
+    ['tenant model by id', ['project = Project.objects.get(id=project_id)']],
+    ['user model by id', ['user = User.objects.get(id=user_id)']],
+    ['get_object_or_404 of a tenant model', ['org = get_object_or_404(Organization, pk=org_id)']],
   ])('flags an ORM lookup by id with no tenant condition: %s', (_name, lines) => {
     expect(rulesFor('python', lines)).toContain('orm-lookup-unscoped');
   });
@@ -61,6 +64,7 @@ describe('securityReviewLeads', () => {
   it('flags error paths that return success', () => {
     expect(rulesFor('python', ['    except InvalidSignature:', '        return True'])).toEqual(['fail-open-error-path']);
     expect(rulesFor('typescript', ['  } catch (err) {', '    return true;'])).toEqual(['fail-open-error-path']);
+    expect(securityReviewLeads(hunk('typescript', ['  verify(sig);', '} catch (err) {', '  return true;'])).map((lead) => lead.line)).toEqual([11]);
     expect(rulesFor('python', ['    except InvalidSignature:', '        return False'])).toEqual([]);
   });
 
