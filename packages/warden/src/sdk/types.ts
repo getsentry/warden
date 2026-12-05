@@ -187,6 +187,8 @@ export interface PrepareFilesOptions {
   alwaysScan?: (filename: string) => boolean;
   /** Raw hunk indexes per file to leave out because an earlier run already reviewed them */
   skipHunks?: SkipHunks;
+  /** Leave out hunks that change only comments or insignificant whitespace. */
+  skipInertHunks?: boolean;
 }
 
 /**

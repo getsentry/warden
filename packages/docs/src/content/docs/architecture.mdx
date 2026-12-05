@@ -84,9 +84,11 @@ Before a model sees code, Warden prepares the diff:
 
 1. Parse each changed file patch.
 2. Classify files as per-hunk, whole-file, or skipped by chunking rules.
-3. Split large hunks and coalesce nearby hunks.
-4. Expand each hunk with surrounding file context.
-5. Group hunks by file.
+3. For the built-in `code-review` skill, drop hunks that change only comments
+   or whitespace in TypeScript and Python files.
+4. Split large hunks and coalesce nearby hunks.
+5. Expand each hunk with surrounding file context.
+6. Group hunks by file.
 
 The unit of main analysis is a hunk with context. Hunks are independent queue
 items, so workers may analyze multiple hunks from the same file concurrently.
