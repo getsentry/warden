@@ -64,6 +64,18 @@ describe('findInertHunks', () => {
     expect(inertHunks('statement-regex.ts', body(1), body(2)).inert).toEqual([]);
   });
 
+  it('keeps code after a statement regex that follows a line break', () => {
+    // `break outer` ends at the line break, so `/` starts a regex, not a division.
+    const body = (limit: number) =>
+      `${filler(5)}\nouter: for (;;) {\n  if (stop) break outer\n  /[/*]/.test(source);\n}\nconst limit = ${limit};\n/** Docs. */\nexport { limit };\n`;
+    expect(inertHunks('asi-regex.ts', body(1), body(2)).inert).toEqual([]);
+  });
+
+  it('still skips comment edits after a division on the next line', () => {
+    const body = (note: string) => `${filler(5)}\nconst half = total\n  / 2;\n// ${note}\n`;
+    expect(inertHunks('half-next-line.ts', body('old'), body('new')).inert).toEqual([0]);
+  });
+
   it('still skips comment edits after a plain division following `)`', () => {
     const body = (note: string) => `${filler(5)}\nconst half = (a + b) / 2;\n// ${note}\n`;
     expect(inertHunks('half.ts', body('old'), body('new')).inert).toEqual([0]);

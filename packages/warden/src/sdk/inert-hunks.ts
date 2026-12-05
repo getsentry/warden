@@ -149,13 +149,16 @@ function regexAllowed(previous: Token | undefined): boolean {
 
 /**
  * After `)` or `}`, a `/` can be division (`(a) / b`) or start a regex
- * statement (`if (ok) /re/.test(s)`), and only a parser can tell. The lexer
- * reads division. True when reading the same text as a regex literal would
- * cover characters that division reading drops or misreads: whitespace,
- * quotes, backslashes, or a `/` that could open a comment.
+ * statement (`if (ok) /re/.test(s)`), and only a parser can tell. The same
+ * holds after any token on an earlier line, because automatic semicolon
+ * insertion can end the statement there (`break outer` then `/re/.test(s)`).
+ * The lexer reads division. True when reading the same text as a regex
+ * literal would cover characters that division reading drops or misreads:
+ * whitespace, quotes, backslashes, or a `/` that could open a comment.
  */
-function ambiguousRegex(src: string, slash: number, previous: Token | undefined): boolean {
-  if (!previous || !/[)}]$/.test(previous.text)) return false;
+function ambiguousRegex(src: string, slash: number, line: number, previous: Token | undefined): boolean {
+  if (!previous || regexAllowed(previous)) return false;
+  if (previous.endLine === line && !/[)}]$/.test(previous.text)) return false;
   let inClass = false;
   for (let i = slash + 1; i < src.length; i++) {
     const char = src[i];
@@ -230,7 +233,7 @@ const lexTypeScript: Lexer = (source) => {
       templates.pop();
       s.next();
       if (!templateChunk(start, startLine)) return null;
-    } else if (char === '/' && ambiguousRegex(source, s.pos, s.lastCode)) {
+    } else if (char === '/' && ambiguousRegex(source, s.pos, startLine, s.lastCode)) {
       return null;
     } else if (char === '/' && regexAllowed(s.lastCode)) {
       s.next();
