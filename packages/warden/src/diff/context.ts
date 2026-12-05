@@ -110,6 +110,18 @@ function getCachedFileLines(
   return lines;
 }
 
+/**
+ * Read every line of a file from the diff's new side, or null when it cannot
+ * be read. Shares the context cache.
+ */
+export function readSourceFileLines(
+  repoPath: string,
+  filename: string,
+  source: DiffContextSource = { type: 'working-tree' }
+): string[] | null {
+  return getCachedFileLines(repoPath, filename, source);
+}
+
 export interface HunkWithContext {
   /** File path */
   filename: string;

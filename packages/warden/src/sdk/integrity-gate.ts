@@ -1,5 +1,6 @@
-import { basename, dirname } from 'node:path';
+import { basename } from 'node:path';
 import type { SkillDefinition } from '../config/schema.js';
+import { isBuiltinSkill } from '../skills/builtin.js';
 import { parsePatch, type DiffHunk, type HunkWithContext } from '../diff/index.js';
 import type { EventContext, FileChange } from '../types/index.js';
 import type { PreparedFile } from './types.js';
@@ -241,19 +242,9 @@ function overlapsPush(hunk: HunkWithContext, pushRanges: Map<string, LineRange[]
   return ranges.some(([pushStart, pushEnd]) => start <= pushEnd && pushStart <= end);
 }
 
-/** True when the skill is the package's own `integrity-review`, not a repo-local override with the same name. */
-function isBuiltinIntegrityReview(skill: SkillDefinition): boolean {
-  return (
-    skill.name === 'integrity-review' &&
-    skill.rootDir !== undefined &&
-    basename(skill.rootDir) === 'integrity-review' &&
-    basename(dirname(skill.rootDir)) === 'builtin-skills'
-  );
-}
-
 /** Whether this skill's gate limits `synchronize` runs to recently pushed hunks. */
 export function hasPushScopedGate(skill: SkillDefinition): boolean {
-  return isBuiltinIntegrityReview(skill);
+  return isBuiltinSkill(skill, 'integrity-review');
 }
 
 /**
@@ -262,7 +253,7 @@ export function hasPushScopedGate(skill: SkillDefinition): boolean {
  * the gate keeps routine lockfile churn away from the model.
  */
 export function integrityGateAlwaysScans(skill: SkillDefinition): ((filename: string) => boolean) | undefined {
-  return isBuiltinIntegrityReview(skill) ? (filename) => LOCKFILE_PATH.test(filename) : undefined;
+  return isBuiltinSkill(skill, 'integrity-review') ? (filename) => LOCKFILE_PATH.test(filename) : undefined;
 }
 
 export interface HunkGateResult {
@@ -281,7 +272,7 @@ export function applyIntegrityGate(
   context: EventContext,
   files: PreparedFile[]
 ): HunkGateResult | undefined {
-  if (!isBuiltinIntegrityReview(skill)) return undefined;
+  if (!isBuiltinSkill(skill, 'integrity-review')) return undefined;
 
   const pr = context.pullRequest;
   const push = context.action === 'synchronize' ? pr?.push : undefined;

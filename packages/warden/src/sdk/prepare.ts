@@ -6,11 +6,14 @@ import {
   classifyFile,
   coalesceHunks,
   splitLargeHunks,
+  readSourceFileLines,
   type HunkWithContext,
 } from '../diff/index.js';
+import { isBuiltinSkill } from '../skills/builtin.js';
 import type { PreparedFile, PrepareFilesOptions, PrepareFilesResult } from './types.js';
 import { applyScanPolicy } from './scan-policy.js';
 import { applyIntegrityGate, integrityGateAlwaysScans } from './integrity-gate.js';
+import { findInertHunks } from './inert-hunks.js';
 
 function matchingChunkingSkipPattern(
   filename: string,
@@ -96,13 +99,18 @@ export function prepareFiles(
       continue;
     }
 
-    // Drop hunks an earlier run already reviewed. This runs before split and
-    // coalesce so indexes match parsePatch order. A fully reviewed file is not
-    // a skipped file, so it is left out of skippedFiles.
+    // Drop hunks an earlier run already reviewed, and hunks that cannot change
+    // behavior. This runs before split and coalesce so indexes match parsePatch
+    // order. A fully dropped file is not a skipped file, so it is left out of
+    // skippedFiles.
     const reviewedIndexes = options.skipHunks?.get(file.filename);
-    const rawHunks = reviewedIndexes
-      ? diff.hunks.filter((_, index) => !reviewedIndexes.has(index))
-      : diff.hunks;
+    const newLines = options.skipInertHunks && status !== 'removed'
+      ? readSourceFileLines(context.repoPath, file.filename, context.diffContextSource)
+      : null;
+    const inertIndexes = newLines ? findInertHunks(file.filename, newLines, diff.hunks) : undefined;
+    const rawHunks = diff.hunks.filter(
+      (_, index) => !reviewedIndexes?.has(index) && !inertIndexes?.has(index)
+    );
     if (rawHunks.length === 0) {
       continue;
     }
@@ -141,14 +149,19 @@ export interface PrepareSkillFilesResult extends PrepareFilesResult {
 
 /**
  * Prepare files for one skill: parse the diff, then apply the skill's
- * deterministic hunk gate when it has one.
+ * deterministic hunk gate when it has one. The built-in code-review skill
+ * reports behavior bugs only, so it never sees comment- or whitespace-only hunks.
  */
 export function prepareSkillFiles(
   skill: SkillDefinition,
   context: EventContext,
   options: PrepareFilesOptions = {}
 ): PrepareSkillFilesResult {
-  const prepared = prepareFiles(context, { ...options, alwaysScan: integrityGateAlwaysScans(skill) });
+  const prepared = prepareFiles(context, {
+    ...options,
+    alwaysScan: integrityGateAlwaysScans(skill),
+    skipInertHunks: isBuiltinSkill(skill, 'code-review'),
+  });
   const gate = applyIntegrityGate(skill, context, prepared.files);
   if (!gate) return prepared;
   return {

@@ -538,4 +538,42 @@ describe('prepareSkillFiles', () => {
     expect(result.files.map((f) => f.filename)).toEqual(['package.json', 'src/sum.ts']);
     expect(result.hunkGate).toBeUndefined();
   });
+
+  it('drops comment-only hunks for the built-in code-review skill only', () => {
+    const repoPath = mkdtempSync(join(tmpdir(), 'warden-prepare-inert-'));
+    try {
+      const lines = Array.from({ length: 60 }, (_, i) => `export const v${i} = ${i};`);
+      lines[2] = '// Reworded note.';
+      lines[46] = 'export const v46 = 4600;';
+      mkdirSync(join(repoPath, 'src'));
+      writeFileSync(join(repoPath, 'src/values.ts'), `${lines.join('\n')}\n`);
+      const patch = [
+        '@@ -1,5 +1,5 @@',
+        ' export const v0 = 0;',
+        ' export const v1 = 1;',
+        '-// Old note.',
+        '+// Reworded note.',
+        ' export const v3 = 3;',
+        ' export const v4 = 4;',
+        '@@ -44,7 +44,7 @@',
+        ' export const v43 = 43;',
+        ' export const v44 = 44;',
+        ' export const v45 = 45;',
+        '-export const v46 = 46;',
+        '+export const v46 = 4600;',
+        ' export const v47 = 47;',
+        ' export const v48 = 48;',
+        ' export const v49 = 49;',
+      ].join('\n');
+      const context = makeContext([{ filename: 'src/values.ts', status: 'modified', patch }], repoPath);
+      const hunkStarts = (name: string) =>
+        prepareSkillFiles({ ...skill, name, rootDir: `/pkg/src/builtin-skills/${name}` }, context)
+          .files.flatMap((f) => f.hunks.map((h) => h.hunk.newStart));
+
+      expect(hunkStarts('code-review')).toEqual([44]);
+      expect(hunkStarts('security-review')).toEqual([1, 44]);
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true });
+    }
+  });
 });
