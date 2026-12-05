@@ -50,4 +50,4 @@ See [`packages/evals/README.md`](packages/evals/README.md) for the eval framewor
 
 ## License
 
-FSL-1.1-ALv2
+Apache-2.0

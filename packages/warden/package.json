@@ -39,7 +39,7 @@
     "security"
   ],
   "author": "Sentry",
-  "license": "FSL-1.1-ALv2",
+  "license": "Apache-2.0",
   "repository": "https://github.com/getsentry/warden",
   "bugs": {
     "url": "https://github.com/getsentry/warden/issues"
