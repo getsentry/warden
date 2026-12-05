@@ -3930,7 +3930,7 @@ https://github.com/getsentry/cli/blob/main/LICENSE.md
 
 
 @sentry/warden-service-api
-FSL-1.1-ALv2
+Apache-2.0
 
 @silvia-odwyer/photon-node
 Apache-2.0
