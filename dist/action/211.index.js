@@ -10634,6 +10634,7 @@ __webpack_require__.d(__webpack_exports__, {
   sK: () => (/* reexport */ getHunkLineRange),
   jx: () => (/* reexport */ parseFileDiff),
   iz: () => (/* reexport */ parsePatch),
+  Lh: () => (/* reexport */ readSourceFileLines),
   PQ: () => (/* reexport */ splitLargeHunks)
 });
 
@@ -10821,6 +10822,13 @@ function getCachedFileLines(repoPath, filename, source) {
         : readGitSourceLines(repoPath, filename, source);
     fileCache.set(key, lines);
     return lines;
+}
+/**
+ * Read every line of a file from the diff's new side, or null when it cannot
+ * be read. Shares the context cache.
+ */
+function readSourceFileLines(repoPath, filename, source = { type: 'working-tree' }) {
+    return getCachedFileLines(repoPath, filename, source);
 }
 /**
  * Detect language from filename.
@@ -13471,7 +13479,7 @@ function buildFindingsOutput(reports, context, findingObservations = [], options
 /* harmony import */ var _report_files_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(79418);
 /* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(23473);
 /* harmony import */ var _types_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(88973);
-/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(15507);
+/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(53315);
 /* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(82272);
 /* harmony import */ var _sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(68016);
 
@@ -15200,7 +15208,9 @@ Singletons should not appear. Return [] if no findings describe the same issue.`
 /* unused harmony export matchIntegritySignals */
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(76760);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_0__);
-/* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
+/* harmony import */ var _skills_builtin_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(47734);
+/* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(96497);
+
 
 
 const INSTALL_HOOK_KEY = /"(?:pre|post)?install"\s*:|"prepare"\s*:|"prepublish(?:Only)?"\s*:|"(?:pre|post)pack"\s*:/;
@@ -15387,7 +15397,7 @@ function newSideRange(hunk) {
 function buildPushRanges(files) {
     const ranges = new Map();
     for (const file of files) {
-        ranges.set(file.filename, file.patch ? (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_1__/* .parsePatch */ .iz)(file.patch).map(newSideRange) : 'all');
+        ranges.set(file.filename, file.patch ? (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_2__/* .parsePatch */ .iz)(file.patch).map(newSideRange) : 'all');
     }
     return ranges;
 }
@@ -15400,16 +15410,9 @@ function overlapsPush(hunk, pushRanges) {
     const [start, end] = newSideRange(hunk.hunk);
     return ranges.some(([pushStart, pushEnd]) => start <= pushEnd && pushStart <= end);
 }
-/** True when the skill is the package's own `integrity-review`, not a repo-local override with the same name. */
-function isBuiltinIntegrityReview(skill) {
-    return (skill.name === 'integrity-review' &&
-        skill.rootDir !== undefined &&
-        (0,node_path__WEBPACK_IMPORTED_MODULE_0__.basename)(skill.rootDir) === 'integrity-review' &&
-        (0,node_path__WEBPACK_IMPORTED_MODULE_0__.basename)((0,node_path__WEBPACK_IMPORTED_MODULE_0__.dirname)(skill.rootDir)) === 'builtin-skills');
-}
 /** Whether this skill's gate limits `synchronize` runs to recently pushed hunks. */
 function hasPushScopedGate(skill) {
-    return isBuiltinIntegrityReview(skill);
+    return (0,_skills_builtin_js__WEBPACK_IMPORTED_MODULE_1__/* .isBuiltinSkill */ .Z)(skill, 'integrity-review');
 }
 /**
  * Files the built-in integrity-review skill reads even though the default scan
@@ -15417,7 +15420,7 @@ function hasPushScopedGate(skill) {
  * the gate keeps routine lockfile churn away from the model.
  */
 function integrityGateAlwaysScans(skill) {
-    return isBuiltinIntegrityReview(skill) ? (filename) => LOCKFILE_PATH.test(filename) : undefined;
+    return (0,_skills_builtin_js__WEBPACK_IMPORTED_MODULE_1__/* .isBuiltinSkill */ .Z)(skill, 'integrity-review') ? (filename) => LOCKFILE_PATH.test(filename) : undefined;
 }
 /**
  * Apply the integrity-review gate to prepared files. Returns undefined for
@@ -15425,7 +15428,7 @@ function integrityGateAlwaysScans(skill) {
  * every eligible hunk to the model, because that signal has no hunk of its own.
  */
 function applyIntegrityGate(skill, context, files) {
-    if (!isBuiltinIntegrityReview(skill))
+    if (!(0,_skills_builtin_js__WEBPACK_IMPORTED_MODULE_1__/* .isBuiltinSkill */ .Z)(skill, 'integrity-review'))
         return undefined;
     const pr = context.pullRequest;
     const push = context.action === 'synchronize' ? pr?.push : undefined;
@@ -15767,22 +15770,469 @@ async function postProcessFindings(findings, options) {
 
 /***/ }),
 
-/***/ 15507:
+/***/ 53315:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   kV: () => (/* binding */ prepareSkillFiles),
-/* harmony export */   xc: () => (/* binding */ emptyRunSummary)
-/* harmony export */ });
-/* unused harmony exports groupHunksByFile, prepareFiles */
-/* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(96497);
-/* harmony import */ var _scan_policy_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(47394);
-/* harmony import */ var _integrity_gate_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(46967);
+
+// EXPORTS
+__webpack_require__.d(__webpack_exports__, {
+  xc: () => (/* binding */ emptyRunSummary),
+  kV: () => (/* binding */ prepareSkillFiles)
+});
+
+// UNUSED EXPORTS: groupHunksByFile, prepareFiles
+
+// EXTERNAL MODULE: ./src/diff/index.ts + 4 modules
+var src_diff = __webpack_require__(96497);
+// EXTERNAL MODULE: ./src/skills/builtin.ts
+var builtin = __webpack_require__(47734);
+// EXTERNAL MODULE: ./src/sdk/scan-policy.ts
+var scan_policy = __webpack_require__(47394);
+// EXTERNAL MODULE: ./src/sdk/integrity-gate.ts
+var integrity_gate = __webpack_require__(46967);
+// EXTERNAL MODULE: external "node:path"
+var external_node_path_ = __webpack_require__(76760);
+;// CONCATENATED MODULE: ./src/sdk/inert-hunks.ts
+
+/**
+ * Comments that tools act on: type checker and linter directives, encoding
+ * declarations, bundler hints, shebangs. They count as code.
+ */
+const DIRECTIVE_COMMENT = /@ts-|@jsx|__PURE__|__NO_SIDE_EFFECTS__|<reference|eslint|prettier|istanbul|c8\s|biome-|deno-|webpack|@vite|@flow|noqa|type:|pyright|mypy|pylint|ruff|fmt:|isort|pragma|coding[:=]|^!/i;
+const WORD_CHAR = /[A-Za-z0-9_$\u0080-\uffff]/;
+const WHITESPACE = /[ \t\r\n\f\v]/;
+/** Never part of a multi-character operator, so they stay single tokens. */
+const BRACKET = /[()[\]{};,]/;
+/**
+ * Scanner state shared by the per-language lexers. Positions only move
+ * forward; `line` tracks the 1-indexed line of `pos`.
+ */
+class Scanner {
+    src;
+    pos = 0;
+    line = 1;
+    tokens = [];
+    /** Last token that is not a directive comment. */
+    lastCode;
+    constructor(src) {
+        this.src = src;
+    }
+    get done() {
+        return this.pos >= this.src.length;
+    }
+    peek() {
+        return this.src[this.pos] ?? '';
+    }
+    startsWith(text) {
+        return this.src.startsWith(text, this.pos);
+    }
+    /** Advance one character, tracking newlines. */
+    next() {
+        const char = this.src[this.pos++] ?? '';
+        if (char === '\n')
+            this.line++;
+        return char;
+    }
+    /** Advance past `text`, which must be next in the source and hold no newline. */
+    skip(text) {
+        this.pos += text.length;
+    }
+    /** Record `src[start, pos)` as a token that began on `startLine`. */
+    emit(start, startLine, code = true) {
+        const token = { text: this.src.slice(start, this.pos), line: startLine, endLine: this.line };
+        this.tokens.push(token);
+        if (code)
+            this.lastCode = token;
+    }
+    /** Consume a comment ending at the next newline or at `end`. Returns false when a block comment never closes. */
+    comment(start, end) {
+        const startLine = this.line;
+        if (end) {
+            const close = this.src.indexOf(end, this.pos);
+            if (close === -1)
+                return false;
+            while (this.pos < close + end.length)
+                this.next();
+        }
+        else {
+            while (!this.done && this.peek() !== '\n')
+                this.next();
+        }
+        const body = this.src.slice(start, this.pos).replace(/^(?:\/\/|\/\*|#)/, '');
+        if (DIRECTIVE_COMMENT.test(body))
+            this.emit(start, startLine, false);
+        return true;
+    }
+    /**
+     * Consume a quoted string whose opening quote was already read. Backslash
+     * escapes the next character. Returns false when the string never closes,
+     * or reaches a raw newline and `multiline` is false.
+     */
+    quoted(quote, multiline) {
+        while (!this.done) {
+            if (this.startsWith(quote)) {
+                this.skip(quote);
+                return true;
+            }
+            const char = this.next();
+            if (char === '\\') {
+                this.next();
+            }
+            else if (char === '\n' && !multiline) {
+                return false;
+            }
+        }
+        return false;
+    }
+    /** Consume a word or an operator run. */
+    word() {
+        const start = this.pos;
+        const startLine = this.line;
+        const first = this.next();
+        if (WORD_CHAR.test(first)) {
+            while (!this.done && WORD_CHAR.test(this.peek()))
+                this.next();
+        }
+        else if (!BRACKET.test(first)) {
+            while (!this.done && isOperatorChar(this.peek()))
+                this.next();
+        }
+        this.emit(start, startLine);
+    }
+}
+function isOperatorChar(char) {
+    return char !== '' && !WORD_CHAR.test(char) && !WHITESPACE.test(char) && !BRACKET.test(char) && !/['"`\\#/]/.test(char);
+}
+/** Words after which `/` starts a regular expression rather than a division. */
+const REGEX_KEYWORDS = new Set([
+    'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
+    'throw', 'case', 'do', 'else', 'yield', 'await',
+]);
+function regexAllowed(previous) {
+    if (!previous)
+        return true;
+    const last = previous.text[previous.text.length - 1] ?? '';
+    if (WORD_CHAR.test(last))
+        return REGEX_KEYWORDS.has(previous.text);
+    return !/[)\]}'"`]/.test(last);
+}
+/** Consume a regex literal whose opening `/` was already read. */
+function regexBody(s) {
+    let inClass = false;
+    while (!s.done) {
+        const char = s.next();
+        if (char === '\n')
+            return false;
+        if (char === '\\')
+            s.next();
+        else if (char === '[')
+            inClass = true;
+        else if (char === ']')
+            inClass = false;
+        else if (char === '/' && !inClass) {
+            while (!s.done && WORD_CHAR.test(s.peek()))
+                s.next();
+            return true;
+        }
+    }
+    return false;
+}
+/** TypeScript without JSX. Template literals nest through `${...}`. */
+const lexTypeScript = (source) => {
+    const s = new Scanner(source);
+    // One entry per open `${`: the count of unclosed `{` inside it.
+    const templates = [];
+    const templateChunk = (start, startLine) => {
+        while (!s.done) {
+            const char = s.next();
+            if (char === '\\') {
+                s.next();
+            }
+            else if (char === '`') {
+                s.emit(start, startLine);
+                return true;
+            }
+            else if (char === '$' && s.peek() === '{') {
+                s.next();
+                s.emit(start, startLine);
+                templates.push(0);
+                return true;
+            }
+        }
+        return false;
+    };
+    while (!s.done) {
+        const char = s.peek();
+        const start = s.pos;
+        const startLine = s.line;
+        if (WHITESPACE.test(char)) {
+            s.next();
+        }
+        else if (s.startsWith('//')) {
+            s.comment(start);
+        }
+        else if (s.startsWith('/*')) {
+            if (!s.comment(start, '*/'))
+                return null;
+        }
+        else if (char === '"' || char === "'") {
+            s.next();
+            if (!s.quoted(char, false))
+                return null;
+            s.emit(start, startLine);
+        }
+        else if (char === '`') {
+            s.next();
+            if (!templateChunk(start, startLine))
+                return null;
+        }
+        else if (char === '}' && templates.length > 0 && templates[templates.length - 1] === 0) {
+            templates.pop();
+            s.next();
+            if (!templateChunk(start, startLine))
+                return null;
+        }
+        else if (char === '/' && regexAllowed(s.lastCode)) {
+            s.next();
+            if (!regexBody(s))
+                return null;
+            s.emit(start, startLine);
+        }
+        else if (char === '\\') {
+            // Outside strings and regexes a backslash means the lexer lost track.
+            return null;
+        }
+        else {
+            const depth = templates.length - 1;
+            if (depth >= 0 && char === '{')
+                templates[depth] = (templates[depth] ?? 0) + 1;
+            else if (depth >= 0 && char === '}')
+                templates[depth] = (templates[depth] ?? 0) - 1;
+            s.word();
+        }
+    }
+    return templates.length === 0 ? s.tokens : null;
+};
+const PY_STRING_START = /^(?:[rRbBuUfFtT]{1,2})?("""|'''|"|')/;
+/**
+ * Consume a Python f-string or t-string body. Replacement fields may hold
+ * nested strings with any quote (PEP 701), which must not end the outer one.
+ */
+function pythonFormatBody(s, quote) {
+    let depth = 0;
+    while (!s.done) {
+        if (depth === 0 && s.startsWith(quote)) {
+            s.skip(quote);
+            return true;
+        }
+        const char = s.next();
+        if (char === '\\') {
+            s.next();
+        }
+        else if (char === '{') {
+            if (depth === 0 && s.peek() === '{')
+                s.next();
+            else
+                depth++;
+        }
+        else if (char === '}' && depth > 0) {
+            depth--;
+        }
+        else if (depth > 0 && (char === '"' || char === "'")) {
+            const nested = s.startsWith(char.repeat(2)) ? char.repeat(3) : char;
+            s.skip(nested.slice(1));
+            if (!s.quoted(nested, nested.length === 3))
+                return false;
+        }
+        else if (char === '\n' && depth === 0 && quote.length === 1) {
+            return false;
+        }
+    }
+    return false;
+}
+const lexPython = (source) => {
+    const s = new Scanner(source);
+    while (!s.done) {
+        const char = s.peek();
+        const start = s.pos;
+        const startLine = s.line;
+        const stringStart = WORD_CHAR.test(char) || char === '"' || char === "'"
+            ? PY_STRING_START.exec(source.slice(s.pos, s.pos + 5))
+            : null;
+        if (WHITESPACE.test(char)) {
+            s.next();
+        }
+        else if (char === '#') {
+            s.comment(start);
+        }
+        else if (stringStart) {
+            const [opening, quote = ''] = stringStart;
+            const prefix = opening.slice(0, -quote.length);
+            s.skip(opening);
+            const closed = /[fFtT]/.test(prefix)
+                ? pythonFormatBody(s, quote)
+                : s.quoted(quote, quote.length === 3);
+            if (!closed)
+                return null;
+            s.emit(start, startLine);
+        }
+        else {
+            s.word();
+        }
+    }
+    return s.tokens;
+};
+/**
+ * Lexers by extension. JSX files are left out: JSX text is neither code nor a
+ * string, and a URL in it would read as a `//` comment. Plain `.js` can hold
+ * JSX too. Each lexer's comments match its language's own tokenizer (the
+ * TypeScript scanner, CPython's `tokenize`) on real codebases.
+ */
+const LEXERS = {
+    '.ts': { lex: lexTypeScript, indentation: false },
+    '.mts': { lex: lexTypeScript, indentation: false },
+    '.cts': { lex: lexTypeScript, indentation: false },
+    '.py': { lex: lexPython, indentation: true },
+    '.pyi': { lex: lexPython, indentation: true },
+};
+/**
+ * Insert a marker token before the first token on each line. Line breaks can
+ * end statements (ASI, Python), and Python indentation is syntax, so both stay
+ * part of the comparison.
+ */
+function withLineMarkers(tokens, lines, indentation) {
+    const result = [];
+    let previousEndLine = 0;
+    for (const token of tokens) {
+        if (token.line !== previousEndLine) {
+            const indent = indentation ? (/^[ \t]*/.exec(lines[token.line - 1] ?? '')?.[0] ?? '') : '';
+            result.push({ text: `\n${indent}`, line: token.line, endLine: token.line });
+        }
+        result.push(token);
+        previousEndLine = token.endLine;
+    }
+    return result;
+}
+/**
+ * Rebuild the old file from the new file and every hunk of its patch.
+ * Returns null when the hunks do not line up with the new file, such as when
+ * the checkout is not the patch's new side.
+ */
+function reconstructOldLines(newLines, hunks) {
+    const oldLines = [];
+    let cursor = 1;
+    for (const hunk of hunks) {
+        const start = hunk.newCount === 0 ? hunk.newStart + 1 : hunk.newStart;
+        if (start < cursor)
+            return null;
+        while (cursor < start)
+            oldLines.push(newLines[cursor++ - 1] ?? '');
+        let oldSeen = 0;
+        let newSeen = 0;
+        for (const line of hunk.lines) {
+            if (oldSeen >= hunk.oldCount && newSeen >= hunk.newCount)
+                break;
+            const marker = line[0] ?? ' ';
+            const text = line.slice(1);
+            if (marker === '-') {
+                oldLines.push(text);
+                oldSeen++;
+                continue;
+            }
+            if (newLines[cursor - 1] !== text)
+                return null;
+            cursor++;
+            newSeen++;
+            if (marker !== '+') {
+                oldLines.push(text);
+                oldSeen++;
+            }
+        }
+        if (oldSeen !== hunk.oldCount || newSeen !== hunk.newCount)
+            return null;
+    }
+    while (cursor <= newLines.length)
+        oldLines.push(newLines[cursor++ - 1] ?? '');
+    return oldLines;
+}
+function tokenTextsInRange(tokens, start, end) {
+    if (start > end)
+        return [];
+    return tokens.filter((token) => token.endLine >= start && token.line <= end).map((token) => token.text);
+}
+function sameTexts(a, b) {
+    return a.length === b.length && a.every((text, i) => text === b[i]);
+}
+/** First and last line of a side's hunk range, and the line its following gap starts on. */
+function sideRange(start, count) {
+    // A zero count means the change sits right after line `start`.
+    return count === 0
+        ? { first: start + 1, last: start, next: start + 1 }
+        : { first: start, last: start + count - 1, next: start + count };
+}
+/**
+ * True when the lines between hunks lex the same in both versions. A pair of
+ * hunks that swap `//` for `/*` and back can turn the code between them into a
+ * comment while each hunk alone still looks inert.
+ */
+function unchangedRegionsMatch(oldTokens, newTokens, hunks, oldLength, newLength) {
+    let oldNext = 1;
+    let newNext = 1;
+    for (const hunk of hunks) {
+        const oldSide = sideRange(hunk.oldStart, hunk.oldCount);
+        const newSide = sideRange(hunk.newStart, hunk.newCount);
+        const before = tokenTextsInRange(oldTokens, oldNext, oldSide.first - 1);
+        const after = tokenTextsInRange(newTokens, newNext, newSide.first - 1);
+        if (!sameTexts(before, after))
+            return false;
+        oldNext = oldSide.next;
+        newNext = newSide.next;
+    }
+    return sameTexts(tokenTextsInRange(oldTokens, oldNext, oldLength), tokenTextsInRange(newTokens, newNext, newLength));
+}
+function lexLines(lines, language) {
+    const tokens = language.lex(lines.join('\n'));
+    return tokens ? withLineMarkers(tokens, lines, language.indentation) : null;
+}
+/**
+ * Return the indexes of `hunks` that change only comments or insignificant
+ * whitespace. `hunks` must be every hunk of the file's patch, in patch order,
+ * and `newLines` the full new-side file. Unsupported languages, unreadable
+ * files, and anything the lexer cannot follow return no indexes.
+ */
+function findInertHunks(filename, newLines, hunks) {
+    const inert = new Set();
+    const language = LEXERS[(0,external_node_path_.extname)(filename).toLowerCase()];
+    if (!language || hunks.length === 0)
+        return inert;
+    const oldLines = reconstructOldLines(newLines, hunks);
+    if (!oldLines)
+        return inert;
+    const oldTokens = lexLines(oldLines, language);
+    const newTokens = lexLines(newLines, language);
+    if (!oldTokens || !newTokens)
+        return inert;
+    if (!unchangedRegionsMatch(oldTokens, newTokens, hunks, oldLines.length, newLines.length))
+        return inert;
+    hunks.forEach((hunk, index) => {
+        const oldSide = sideRange(hunk.oldStart, hunk.oldCount);
+        const newSide = sideRange(hunk.newStart, hunk.newCount);
+        const before = tokenTextsInRange(oldTokens, oldSide.first, oldSide.last);
+        const after = tokenTextsInRange(newTokens, newSide.first, newSide.last);
+        if (sameTexts(before, after))
+            inert.add(index);
+    });
+    return inert;
+}
+
+;// CONCATENATED MODULE: ./src/sdk/prepare.ts
+
+
 
 
 
 function matchingChunkingSkipPattern(filename, patterns) {
-    return patterns?.find((pattern) => (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .classifyFile */ .TX)(filename, [pattern]) === 'skip')?.pattern;
+    return patterns?.find((pattern) => (0,src_diff/* classifyFile */.TX)(filename, [pattern]) === 'skip')?.pattern;
 }
 /**
  * Group hunks by filename into PreparedFile entries.
@@ -15812,7 +16262,7 @@ function prepareFiles(context, options = {}) {
     const pr = context.pullRequest;
     const allHunks = [];
     const skippedFiles = [];
-    const scanPolicy = (0,_scan_policy_js__WEBPACK_IMPORTED_MODULE_1__/* .applyScanPolicy */ .oj)(pr.files, {
+    const scanPolicy = (0,scan_policy/* applyScanPolicy */.oj)(pr.files, {
         repoPath: context.repoPath,
         ignore: options.ignore,
         scan: options.scan,
@@ -15823,7 +16273,7 @@ function prepareFiles(context, options = {}) {
     });
     skippedFiles.push(...scanPolicy.skippedFiles);
     for (const file of scanPolicy.files) {
-        const mode = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .classifyFile */ .TX)(file.filename, chunking?.filePatterns);
+        const mode = (0,src_diff/* classifyFile */.TX)(file.filename, chunking?.filePatterns);
         if (mode === 'skip') {
             skippedFiles.push({
                 filename: file.filename,
@@ -15842,35 +16292,38 @@ function prepareFiles(context, options = {}) {
             unchanged: 'modified',
         };
         const status = statusMap[file.status] ?? 'modified';
-        const diff = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .parseFileDiff */ .jx)(file.filename, file.patch, status);
+        const diff = (0,src_diff/* parseFileDiff */.jx)(file.filename, file.patch, status);
         // Skip files with no meaningful diff content (e.g., empty files)
         if (diff.hunks.length === 0 || diff.hunks.every((h) => h.newCount === 0 && h.oldCount === 0)) {
             skippedFiles.push({ filename: file.filename, reason: 'builtin' });
             continue;
         }
-        // Drop hunks an earlier run already reviewed. This runs before split and
-        // coalesce so indexes match parsePatch order. A fully reviewed file is not
-        // a skipped file, so it is left out of skippedFiles.
+        // Drop hunks an earlier run already reviewed, and hunks that cannot change
+        // behavior. This runs before split and coalesce so indexes match parsePatch
+        // order. A fully dropped file is not a skipped file, so it is left out of
+        // skippedFiles.
         const reviewedIndexes = options.skipHunks?.get(file.filename);
-        const rawHunks = reviewedIndexes
-            ? diff.hunks.filter((_, index) => !reviewedIndexes.has(index))
-            : diff.hunks;
+        const newLines = options.skipInertHunks && status !== 'removed'
+            ? (0,src_diff/* readSourceFileLines */.Lh)(context.repoPath, file.filename, context.diffContextSource)
+            : null;
+        const inertIndexes = newLines ? findInertHunks(file.filename, newLines, diff.hunks) : undefined;
+        const rawHunks = diff.hunks.filter((_, index) => !reviewedIndexes?.has(index) && !inertIndexes?.has(index));
         if (rawHunks.length === 0) {
             continue;
         }
         // Split large hunks first (handles large files becoming single hunks)
-        const splitHunks = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .splitLargeHunks */ .PQ)(rawHunks, {
+        const splitHunks = (0,src_diff/* splitLargeHunks */.PQ)(rawHunks, {
             maxChunkSize: chunking?.coalesce?.maxChunkSize,
         });
         // Then coalesce nearby small ones if enabled (default: enabled)
         const coalesceEnabled = chunking?.coalesce?.enabled !== false;
         const hunks = coalesceEnabled
-            ? (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .coalesceHunks */ .x$)(splitHunks, {
+            ? (0,src_diff/* coalesceHunks */.x$)(splitHunks, {
                 maxGapLines: chunking?.coalesce?.maxGapLines,
                 maxChunkSize: chunking?.coalesce?.maxChunkSize,
             })
             : splitHunks;
-        const hunksWithContext = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .expandDiffContext */ .ZC)(context.repoPath, { ...diff, hunks }, {
+        const hunksWithContext = (0,src_diff/* expandDiffContext */.ZC)(context.repoPath, { ...diff, hunks }, {
             contextLines,
             contentSource: context.diffContextSource,
         });
@@ -15883,11 +16336,16 @@ function prepareFiles(context, options = {}) {
 }
 /**
  * Prepare files for one skill: parse the diff, then apply the skill's
- * deterministic hunk gate when it has one.
+ * deterministic hunk gate when it has one. The built-in code-review skill
+ * reports behavior bugs only, so it never sees comment- or whitespace-only hunks.
  */
 function prepareSkillFiles(skill, context, options = {}) {
-    const prepared = prepareFiles(context, { ...options, alwaysScan: (0,_integrity_gate_js__WEBPACK_IMPORTED_MODULE_2__/* .integrityGateAlwaysScans */ .UD)(skill) });
-    const gate = (0,_integrity_gate_js__WEBPACK_IMPORTED_MODULE_2__/* .applyIntegrityGate */ .h0)(skill, context, prepared.files);
+    const prepared = prepareFiles(context, {
+        ...options,
+        alwaysScan: (0,integrity_gate/* integrityGateAlwaysScans */.UD)(skill),
+        skipInertHunks: (0,builtin/* isBuiltinSkill */.Z)(skill, 'code-review'),
+    });
+    const gate = (0,integrity_gate/* applyIntegrityGate */.h0)(skill, context, prepared.files);
     if (!gate)
         return prepared;
     return {
@@ -16265,7 +16723,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _prompt_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(12204);
 /* harmony import */ var _extract_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(29709);
 /* harmony import */ var _json_output_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(81572);
-/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(15507);
+/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(53315);
 /* harmony import */ var _verify_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(69835);
 /* harmony import */ var _post_process_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(10048);
 /* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(97712);
@@ -18036,6 +18494,29 @@ const ServiceDataProfileSchema = (/* unused pure expression or super */ null && 
 
 
 
+
+
+/***/ }),
+
+/***/ 47734:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   Z: () => (/* binding */ isBuiltinSkill)
+/* harmony export */ });
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(76760);
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_0__);
+
+/**
+ * True when a resolved skill is the package's own built-in `name`, not a
+ * repo-local override with the same name.
+ */
+function isBuiltinSkill(skill, name) {
+    return (skill.name === name &&
+        skill.rootDir !== undefined &&
+        (0,node_path__WEBPACK_IMPORTED_MODULE_0__.basename)(skill.rootDir) === name &&
+        (0,node_path__WEBPACK_IMPORTED_MODULE_0__.basename)((0,node_path__WEBPACK_IMPORTED_MODULE_0__.dirname)(skill.rootDir)) === 'builtin-skills');
+}
 
 
 /***/ }),
