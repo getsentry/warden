@@ -3074,7 +3074,7 @@ const SKILL_RESOURCE_DIRECTORIES = ['scripts', 'references', 'assets'];
 /* harmony export */   se: () => (/* binding */ HunkFailureSchema),
 /* harmony export */   xb: () => (/* binding */ AuxiliaryUsageMapSchema)
 /* harmony export */ });
-/* unused harmony exports normalizeSeverity, CONFIDENCE_ORDER, filterFindingsBySeverity, filterFindingsByConfidence, SourceSnippetLineSchema, FileReportSchema, ErrorCodeSchema, TraceSpanSchema, CarriedHunkRangeSchema, PullRequestActionSchema, FileChangeSchema, DiffContextSourceSchema, PullRequestContextSchema, RepositoryContextSchema, RetryConfigSchema */
+/* unused harmony exports normalizeSeverity, CONFIDENCE_ORDER, filterFindingsBySeverity, filterFindingsByConfidence, SourceSnippetLineSchema, FileReportSchema, ErrorCodeSchema, TraceSpanSchema, PluginSelectSchema, CarriedHunkRangeSchema, PullRequestActionSchema, FileChangeSchema, DiffContextSourceSchema, PullRequestContextSchema, RepositoryContextSchema, RetryConfigSchema */
 /* harmony import */ var zod__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(51737);
 
 /**
@@ -3371,6 +3371,15 @@ const HunkGateSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
      */
     pushScoped: zod__WEBPACK_IMPORTED_MODULE_0__/* .boolean */ .zMY(),
 });
+/**
+ * Hunks a plugin's `select` hook kept from the model. The hook sees only the
+ * hunk, so it skips the same hunks on every run, and these skips do not stop
+ * a run from being an incremental baseline.
+ */
+const PluginSelectSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
+    plugin: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(),
+    skippedHunks: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().int().nonnegative(),
+});
 /** New-side line range of a hunk that incremental review carried forward unchanged. */
 const CarriedHunkRangeSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
     path: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(),
@@ -3410,6 +3419,8 @@ const SkillReportSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
     skippedFiles: zod__WEBPACK_IMPORTED_MODULE_0__/* .array */ .YOg(SkippedFileSchema).optional(),
     /** Hunks a skill's deterministic gate kept from the model. */
     hunkGate: HunkGateSchema.optional(),
+    /** Hunks the `select` hook of the plugin that ships the skill kept from the model. */
+    pluginSelect: PluginSelectSchema.optional(),
     /** Number of hunks that failed to analyze (SDK errors, API errors, etc.) */
     failedHunks: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().int().nonnegative().optional(),
     /** Number of hunks where findings extraction failed (JSON parse errors) */
