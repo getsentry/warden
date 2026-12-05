@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { SkillDefinition } from '../config/schema.js';
 import { SKILL_RESOURCE_DIRECTORIES } from '../skills/resources.js';
 import { formatHunkForAnalysis, type HunkWithContext } from '../diff/index.js';
-import type { PluginLead } from '../plugins/index.js';
+import type { PluginLead } from '@sentry/warden-plugin-api';
 import {
   buildChangedFilesSection,
   buildJsonOutputSection,

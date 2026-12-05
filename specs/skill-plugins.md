@@ -10,32 +10,47 @@ remote `remote = "owner/repo"` skills, and built-in skills.
 
 ## Status
 
-This PR builds one hook (`leads`) and one plugin (`security-review`) inside
-`@sentry/warden`, bound with `metadata.warden-plugin`, plus an eval A/B switch.
-The package layout, `@sentry/warden-plugin-api`, and loading plugins from
-`warden.toml` below are the target design. They follow once the A/B shows that
-leads help.
+Built:
+
+- `@sentry/warden-plugin-api`: the contract and `defineWardenPlugin`.
+- `@sentry/warden-plugin-security`: the `security-review` skill and its
+  `leads` hook. It will replace the built-in `security-review` skill. Until
+  then its skill files must match the built-in skill, which a test checks.
+- Registration through the SDK: `runSkill` and `runLocalSkill` take
+  `plugins`. The evals register the security plugin this way.
+
+Not built yet: loading plugins named in `warden.toml`, bundling first-party
+plugins into the action, and the `select` and `findings` hooks.
+
+## Naming
+
+| What | npm package | Directory | Plugin `name` |
+|------|-------------|-----------|---------------|
+| Contract | `@sentry/warden-plugin-api` | `packages/warden-plugin-api` | |
+| First-party plugin | `@sentry/warden-plugin-<name>` | `packages/warden-plugin-<name>` | `<name>` |
+| Third-party plugin | `warden-plugin-<name>` or `@scope/warden-plugin-<name>` | | `<name>` |
+
+`<name>` is the domain, such as `security`. Skill names stay as they are, so
+`@sentry/warden-plugin-security` ships the `security-review` skill.
 
 ## Package
 
 ```text
-@sentry/warden-security-review/
-├── package.json      # peerDependency on @sentry/warden-plugin-api
+packages/warden-plugin-security/
+├── package.json      # depends on @sentry/warden-plugin-api
 ├── skills/
 │   └── security-review/
 │       └── SKILL.md
-└── dist/index.js     # default export: defineWardenPlugin({...})
+└── src/index.ts      # default export: defineWardenPlugin({...})
 ```
 
 ```ts
 import { defineWardenPlugin } from '@sentry/warden-plugin-api';
 
 export default defineWardenPlugin({
-  name: 'security-review',
-  api: 1,
-  hooks: {
-    leads: (hunk) => securityLeads(hunk),
-  },
+  name: 'security',
+  skills: ['security-review'],
+  hooks: { leads: securityReviewLeads },
 });
 ```
 
@@ -43,11 +58,9 @@ export default defineWardenPlugin({
   validation. Plugins depend on it, never on `@sentry/warden`.
 - `defineWardenPlugin` checks the name and hook shapes when the module loads,
   so a bad plugin fails at startup, not mid-run.
-- `api` is the hook contract version. Warden refuses a plugin built for a
-  contract it does not support.
-- Skills come from the package `skills/` directory. A plugin's hooks apply
-  only to its own skills, so one plugin cannot change how another skill
-  reviews code.
+- Skills come from the package `skills/` directory, and `skills` lists them.
+  A plugin's hooks apply only to those skills, so one plugin cannot change
+  how another skill reviews code. Two plugins cannot list the same skill.
 - A package with `skills/` and no code is a valid plugin.
 
 ## Hooks
@@ -102,16 +115,19 @@ Remote git skills (`remote = "owner/repo"`) stay markdown only.
 - The incremental fingerprint (`action/incremental.ts`) already includes the
   Warden version, which covers first-party plugins. Third-party plugins add
   `name@version` to it, so a plugin upgrade invalidates old baselines.
-- Hunk spans carry `warden.plugin.name`, `warden.plugin.enabled`,
-  `warden.plugin.lead_count`, and `warden.plugin.lead_rules`. Third-party
-  plugins add `warden.plugin.version`.
+- Hunk spans carry `warden.plugin.name`, `warden.plugin.lead_count`, and
+  `warden.plugin.lead_rules`. Third-party plugins add
+  `warden.plugin.version`.
 
 ## Measuring
 
-`WARDEN_EVAL_PLUGINS=off` runs the same commit without plugin hooks. The
-Security Review Evals workflow takes a `plugins` input, and Sentry Evals
-records it in run metadata, so two dispatches of the same ref compare
-directly. Hunks without leads send identical requests in both arms, so once
-Roach has recorded them, both arms replay the same responses and differences
-come from hunks with leads. Split results by `warden.plugin.lead_count` to
-read flagged and unflagged hunks separately.
+The security corpus compares the built-in skill with the plugin. With
+`WARDEN_EVAL_PLUGINS=on` (the default), the evals register
+`@sentry/warden-plugin-security` and run its skill. With `off`, they run the
+built-in `security-review` skill with no plugins. The skill files match, so
+only the hooks differ. The Security Review Evals workflow takes a `plugins`
+input, and Sentry Evals records it in run metadata, so two dispatches of the
+same ref compare directly. Hunks without leads send identical requests in
+both arms, so once Roach has recorded them, both arms replay the same
+responses and differences come from hunks with leads. Split results by
+`warden.plugin.lead_count` to read flagged and unflagged hunks separately.

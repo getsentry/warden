@@ -7,12 +7,14 @@ import {
 } from './harness.js';
 import { discoverEvalScenarios } from './index.js';
 import { formatEvalId, formatEvalTestName } from './names.js';
+import { securityReviewArm } from './plugins.js';
 import { resolveEvalProvider } from './provider.js';
 
 const provider = resolveEvalProvider();
+const arm = securityReviewArm(provider.plugins);
 const evals = discoverEvalScenarios({
   category: 'security-review',
-  skill: '../warden/src/builtin-skills/security-review/SKILL.md',
+  skill: arm.skill,
   runtime: 'pi',
   model: 'anthropic/claude-sonnet-4-6',
 });
@@ -27,7 +29,7 @@ describeEval(
       auxiliaryModel: provider.auxiliaryModel,
       effort: provider.effort,
       auxiliaryEffort: provider.auxiliaryEffort,
-      plugins: provider.plugins,
+      plugins: arm.plugins,
       verbose: true,
     }),
     judges: [createWardenEvalJudge({ apiKey: provider.apiKey, model: provider.judgeModel })],

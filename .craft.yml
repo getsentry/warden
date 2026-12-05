@@ -4,6 +4,10 @@ changelog:
 preReleaseCommand: bash bin/bump-version.sh
 targets:
   - name: npm
+    id: "@sentry/warden-plugin-api"
+    includeNames: /^sentry-warden-plugin-api-\d.*\.tgz$/
+    access: public
+  - name: npm
     id: "@sentry/warden-service-api"
     includeNames: /^sentry-warden-service-api-\d.*\.tgz$/
     access: public

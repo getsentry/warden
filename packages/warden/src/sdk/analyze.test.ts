@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from 'vitest';
 import { APIError } from '@anthropic-ai/sdk';
+import { defineWardenPlugin, type PluginHunk } from '@sentry/warden-plugin-api';
 import type { SkillDefinition } from '../config/schema.js';
 import type { HunkWithContext } from '../diff/index.js';
 import type { EventContext, Finding, UsageStats } from '../types/index.js';
@@ -439,9 +440,9 @@ describe('analyzeFile', () => {
   });
 
   it.each([
-    [undefined, true],
-    [false, false],
-  ])('adds plugin leads to the hunk prompt when plugins is %s', async (plugins, expectLeads) => {
+    ['its own skill', 'security-review', true],
+    ['another skill', 'code-review', false],
+  ])('adds a registered plugin\'s leads to the hunk prompt for %s', async (_label, skillName, expectLeads) => {
     const runSkill = vi.fn(async (_request: SkillRunRequest) => ({
       result: { status: 'success', text: '{"findings": []}', errors: [], usage: makeUsage() },
     }));
@@ -451,6 +452,10 @@ describe('analyzeFile', () => {
       runAuxiliary: vi.fn(),
       runSynthesis: vi.fn(),
     } as unknown as Runtime);
+    const leads = vi.fn((hunk: PluginHunk) => [
+      { ruleId: 'orm-lookup-unscoped', line: hunk.newStart + 1, message: 'Check the lookup is scoped.' },
+    ]);
+    const plugin = defineWardenPlugin({ name: 'security', skills: ['security-review'], hooks: { leads } });
     const lines = [' def get_rule(rule_id):', '+    return Rule.objects.get(id=rule_id)'];
     const file: PreparedFile = {
       filename: 'src/rules.py',
@@ -465,15 +470,20 @@ describe('analyzeFile', () => {
     };
 
     await analyzeFile(
-      { name: 'security-review', description: 'Security review.', prompt: 'Return findings as JSON.', plugin: 'security-review' },
+      { name: skillName, description: 'Review.', prompt: 'Return findings as JSON.' },
       file,
       '/tmp/repo',
-      { runtime: 'pi', plugins },
+      { runtime: 'pi', plugins: [plugin] },
     );
 
     const userPrompt = runSkill.mock.calls[0]?.[0].userPrompt ?? '';
     expect(userPrompt.includes('<pattern_leads>')).toBe(expectLeads);
-    expect(userPrompt.includes('- Line 5 (orm-lookup-unscoped): `Rule` is looked up by id')).toBe(expectLeads);
+    expect(userPrompt.includes('- Line 5 (orm-lookup-unscoped): Check the lookup is scoped.')).toBe(expectLeads);
+    if (expectLeads) {
+      expect(leads).toHaveBeenCalledWith({ filename: 'src/rules.py', language: 'python', newStart: 4, lines });
+    } else {
+      expect(leads).not.toHaveBeenCalled();
+    }
   });
 
   it('treats runtime aborts as interruption instead of retry failures', async () => {

@@ -1,24 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { HunkWithContext } from '../diff/index.js';
-import { securityReviewLeads } from './security-review.js';
+import type { PluginHunk } from '@sentry/warden-plugin-api';
+import { securityReviewLeads } from './leads.js';
 
 /** A hunk that adds `lines` starting at new-side line 10, after one unchanged line. */
-function hunk(language: string, lines: string[]): HunkWithContext {
-  const body = [' # unchanged', ...lines.map((line) => `+${line}`)];
+function hunk(language: string, lines: string[]): PluginHunk {
   return {
     filename: language === 'python' ? 'src/app/endpoint.py' : language === 'rust' ? 'src/lib.rs' : 'src/app/route.ts',
-    hunk: {
-      oldStart: 9,
-      oldCount: 1,
-      newStart: 9,
-      newCount: lines.length + 1,
-      content: `@@ -9,1 +9,${lines.length + 1} @@\n${body.join('\n')}`,
-      lines: body,
-    },
-    contextBefore: [],
-    contextAfter: [],
-    contextStartLine: 9,
     language,
+    newStart: 9,
+    lines: [' # unchanged', ...lines.map((line) => `+${line}`)],
   };
 }
 
@@ -145,8 +135,7 @@ describe('securityReviewLeads', () => {
   });
 
   it('reads only added lines', () => {
-    const removed = hunk('python', ['x = 1']);
-    removed.hunk.lines = ['-    return Rule.objects.get(id=rule_id)', '+x = 1'];
+    const removed = { ...hunk('python', []), lines: ['-    return Rule.objects.get(id=rule_id)', '+x = 1'] };
     expect(securityReviewLeads(removed)).toEqual([]);
   });
 

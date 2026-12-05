@@ -1,8 +1,7 @@
-import type { HunkWithContext } from '../diff/index.js';
-import type { PluginLead, SkillPlugin } from './types.js';
+import type { PluginHunk, PluginLead } from '@sentry/warden-plugin-api';
 
 /**
- * Deterministic leads for the built-in `security-review` skill.
+ * Deterministic leads for the `security-review` skill.
  *
  * Each rule is a cheap syntactic check over added lines, in the style of
  * Bandit, Semgrep, and deepsec matchers. A match is a place worth reading,
@@ -274,10 +273,10 @@ const RULES: Rule[] = [
 ];
 
 /** Changed lines of a hunk with their new-side line numbers. */
-function addedLines(hunk: HunkWithContext): AddedLine[] {
+function addedLines(hunk: PluginHunk): AddedLine[] {
   const added: AddedLine[] = [];
-  let line = hunk.hunk.newStart;
-  for (const raw of hunk.hunk.lines) {
+  let line = hunk.newStart;
+  for (const raw of hunk.lines) {
     if (raw.startsWith('+')) added.push({ line: line++, text: raw.slice(1) });
     else if (raw.startsWith(' ')) line++;
   }
@@ -285,7 +284,7 @@ function addedLines(hunk: HunkWithContext): AddedLine[] {
 }
 
 /** Leads for one hunk, at most one per rule and line, capped per hunk. */
-export function securityReviewLeads(hunk: HunkWithContext): PluginLead[] {
+export function securityReviewLeads(hunk: PluginHunk): PluginLead[] {
   const rules = RULES.filter((rule) => rule.languages.includes(hunk.language));
   if (rules.length === 0) return [];
 
@@ -303,8 +302,3 @@ export function securityReviewLeads(hunk: HunkWithContext): PluginLead[] {
   }
   return leads;
 }
-
-export const securityReviewPlugin: SkillPlugin = {
-  name: 'security-review',
-  leads: securityReviewLeads,
-};

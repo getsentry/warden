@@ -55,7 +55,6 @@ Out of scope:
 - `references/javascript-typescript.md` contains JS/TS/Node/React/Next-specific examples and false-positive controls.
 - `references/python.md` contains Python/Django/Flask/FastAPI-specific examples and false-positive controls.
 - `references/github-workflows.md` contains GitHub Actions workflow examples and false-positive controls.
-- `metadata.warden-plugin: security-review` binds the built-in plugin in `src/plugins/security-review.ts`, which adds deterministic `<pattern_leads>` to hunk prompts. Leads are pointers, never findings. See `specs/skill-plugins.md`.
 - `scripts/`, `assets/`, and `references/evidence/` are unused until repeated evidence warrants them.
 
 ## Evaluation

@@ -260,9 +260,8 @@ span context propagation.
 |-----------|------|----------|
 | `code.file.path` | string | Creation |
 | `warden.hunk.line_range` | string | Creation |
-| `warden.plugin.name` | string | Before the prompt, when the skill names a plugin |
-| `warden.plugin.enabled` | boolean | Before the prompt, when the skill names a plugin |
-| `warden.plugin.lead_count` | number | Before the prompt, when the skill names a plugin |
+| `warden.plugin.name` | string | Before the prompt, when a registered plugin ships the skill |
+| `warden.plugin.lead_count` | number | Before the prompt, when a registered plugin ships the skill |
 | `warden.plugin.lead_rules` | string[] | Before the prompt, when the plugin reported leads |
 | `warden.hunk.failed` | boolean | After result |
 | `warden.finding.count` | number | After result |

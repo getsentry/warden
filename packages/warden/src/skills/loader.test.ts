@@ -367,38 +367,6 @@ metadata:
     }
   });
 
-  it('reads a built-in plugin from metadata.warden-plugin', async () => {
-    const tempDir = mkdtempSync(join(tmpdir(), 'warden-plugin-meta-'));
-    const skillPath = join(tempDir, 'SKILL.md');
-    writeFileSync(skillPath, '---\nname: my-security\ndescription: Security checks.\nmetadata:\n  warden-plugin: security-review\n---\n\nBody.\n');
-
-    try {
-      expect((await loadSkillFromMarkdown(skillPath)).plugin).toBe('security-review');
-    } finally {
-      rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
-
-  it('drops an unknown warden-plugin with a warning', async () => {
-    const tempDir = mkdtempSync(join(tmpdir(), 'warden-plugin-unknown-'));
-    const skillPath = join(tempDir, 'SKILL.md');
-    writeFileSync(skillPath, '---\nname: my-security\ndescription: Security checks.\nmetadata:\n  warden-plugin: ./plugin.js\n---\n\nBody.\n');
-    const warnings: string[] = [];
-
-    try {
-      const skill = await loadSkillFromMarkdown(skillPath, { onWarning: (message) => warnings.push(message) });
-      expect(skill.plugin).toBeUndefined();
-      expect(warnings).toEqual([expect.stringContaining('Ignoring unknown warden-plugin "./plugin.js"')]);
-    } finally {
-      rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
-
-  it('binds the built-in security-review skill to its plugin', async () => {
-    const skill = await resolveSkillAsync('security-review', monorepoRoot);
-    expect(skill.plugin).toBe('security-review');
-  });
-
   it('handles single-line description normally', async () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'warden-singleline-'));
     const skillPath = join(tempDir, 'SKILL.md');

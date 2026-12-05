@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       plugins:
-        description: Run skill plugins, for A/B runs of the same commit
+        description: on registers the security plugin, off runs the built-in skill (A/B of the same commit)
         type: choice
         options: ['on', 'off']
         default: 'on'

@@ -3,6 +3,7 @@ import type { HunkWithContext } from '../diff/index.js';
 import type { ChunkingConfig, Effort, IgnoreConfig, ScanConfig } from '../config/schema.js';
 import type { RuntimeName } from './runtimes/index.js';
 import type { ProviderFailureCircuitBreaker } from './circuit-breaker.js';
+import type { WardenPlugin } from '@sentry/warden-plugin-api';
 
 /** A single auxiliary usage entry, keyed by agent name (e.g. 'extraction', 'dedup'). */
 export interface AuxiliaryUsageEntry {
@@ -156,8 +157,8 @@ export interface SkillRunnerOptions {
   captureTraces?: boolean;
   /** Quoted, lower-authority repository history admitted by the optional memory service. */
   historicalEvidence?: string;
-  /** Run the skill's built-in plugin, when it names one. Defaults to true; evals turn it off for A/B runs. */
-  plugins?: boolean;
+  /** Plugins registered for this run. A plugin's hooks apply only to the skills it ships. */
+  plugins?: readonly WardenPlugin[];
 }
 
 /** Raw hunk indexes (in patch order) to leave out of analysis, keyed by filename. */

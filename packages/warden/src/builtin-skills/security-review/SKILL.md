@@ -2,8 +2,6 @@
 name: security-review
 description: Finds exploitable application security vulnerabilities in code changes. Use for Warden security scans, appsec review, OWASP-style checks, authentication or authorization bugs, injection, XSS, SSRF, path traversal, secrets, unsafe crypto, webhook verification, open redirects, or sensitive data exposure.
 allowed-tools: Read Grep Glob
-metadata:
-  warden-plugin: security-review
 ---
 
 You are a senior application security reviewer finding real, exploitable vulnerabilities in code changes for Warden's broad default security skill.

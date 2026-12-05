@@ -15,7 +15,7 @@ const EVAL_EFFORT_ENV = 'WARDEN_EVAL_EFFORT';
 /** Env var for auxiliary call effort, like `[defaults.auxiliary] effort`. */
 const EVAL_AUXILIARY_EFFORT_ENV = 'WARDEN_EVAL_AUXILIARY_EFFORT';
 
-/** Env var that turns skill plugins `on` (default) or `off`, for A/B runs of the same commit. */
+/** Env var for A/B runs of the same commit: `on` (default) registers Warden plugins, `off` runs built-in skills. */
 const EVAL_PLUGINS_ENV = 'WARDEN_EVAL_PLUGINS';
 
 /** Judge model used when no eval model is configured. */
@@ -39,7 +39,7 @@ export interface EvalProviderConfig {
   auxiliaryEffort?: Effort;
   /** Pi model selector for the LLM judge. */
   judgeModel: string;
-  /** Whether skills run their built-in plugins. */
+  /** Whether evals register Warden plugins instead of running built-in skills. */
   plugins: boolean;
   /** Whether live evals have a configured model or Anthropic key to run with. */
   enabled: boolean;
