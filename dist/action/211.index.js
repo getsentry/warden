@@ -15913,8 +15913,8 @@ class Scanner {
         }
         return false;
     }
-    /** Consume a word or an operator run. */
-    word() {
+    /** Consume a word or an operator run, where `operatorChar` decides which characters extend the run. */
+    word(operatorChar = isOperatorChar) {
         const start = this.pos;
         const startLine = this.line;
         const first = this.next();
@@ -15923,7 +15923,7 @@ class Scanner {
                 this.next();
         }
         else if (!BRACKET.test(first)) {
-            while (!this.done && isOperatorChar(this.peek()))
+            while (!this.done && operatorChar(this.peek()))
                 this.next();
         }
         this.emit(start, startLine);
@@ -16071,6 +16071,10 @@ const lexTypeScript = (source) => {
     }
     return templates.length === 0 ? s.tokens : null;
 };
+/** In Python `/` never opens a comment or regex, so `//` and `//=` are single operators. */
+function isPythonOperatorChar(char) {
+    return char === '/' || isOperatorChar(char);
+}
 const PY_STRING_START = /^(?:[rRbBuUfFtT]{1,2})?("""|'''|"|')/;
 /**
  * Consume a Python f-string or t-string body. Replacement fields may hold
@@ -16135,7 +16139,7 @@ const lexPython = (source) => {
             s.emit(start, startLine);
         }
         else {
-            s.word();
+            s.word(isPythonOperatorChar);
         }
     }
     return s.tokens;
