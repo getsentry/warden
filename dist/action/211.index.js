@@ -10317,6 +10317,8 @@ const SkillDefinitionSchema = schemas/* object */.Ikc({
     tools: ToolConfigSchema.optional(),
     /** Directory where the skill was loaded from, for resolving resources (scripts/, references/, assets/) */
     rootDir: schemas/* string */.YjP().optional(),
+    /** Built-in code plugin that runs alongside the skill, from `metadata.warden-plugin` in SKILL.md. */
+    plugin: schemas/* string */.YjP().optional(),
 });
 // Schedule-specific configuration
 const ScheduleConfigSchema = schemas/* object */.Ikc({
@@ -12781,6 +12783,338 @@ async function resolveStaleComments(octokit, staleComments, options = {}) {
 
 /***/ }),
 
+/***/ 86918:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+
+// EXPORTS
+__webpack_require__.d(__webpack_exports__, {
+  R: () => (/* binding */ collectPluginLeads),
+  F: () => (/* binding */ isBuiltinPlugin)
+});
+
+;// CONCATENATED MODULE: ./src/plugins/security-review.ts
+const MAX_LEADS_PER_HUNK = 10;
+/** Added lines joined after the matching line, so multi-line calls can be read whole. */
+const WINDOW_LINES = 8;
+const PY = ['python'];
+const JS = ['javascript', 'typescript'];
+const PY_JS = [...PY, ...JS];
+// Python prefixes (f, r, b, u) and JS template literals keep their interpolations.
+const STRING_LITERAL = /(?<!\w)([fFrRbBuU]{0,2})(`(?:\\[\s\S]|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')/g;
+/** Replace string literal contents with `""`, keeping f-string and template interpolations. */
+function codeOnly(text) {
+    return text.replace(STRING_LITERAL, (_match, prefix, literal) => {
+        const interpolations = literal.startsWith('`')
+            ? literal.match(/\$\{[^}]*\}/g)
+            : /f/i.test(prefix)
+                ? literal.match(/\{[^}]*\}/g)
+                : null;
+        return interpolations ? `${prefix}"" ${interpolations.join(' ')}` : `${prefix}""`;
+    });
+}
+/** Text between the parenthesis at `open` and its match, or the rest of the text when unbalanced. */
+function callArgs(text, open) {
+    let depth = 0;
+    for (let i = open; i < text.length; i++) {
+        if (text[i] === '(')
+            depth++;
+        else if (text[i] === ')' && --depth === 0)
+            return text.slice(open + 1, i);
+    }
+    return text.slice(open + 1);
+}
+/** Arguments of the first call the pattern matches in `window`, with string contents removed. */
+function matchedCallArgs(window, pattern) {
+    const match = pattern.exec(window);
+    if (!match)
+        return undefined;
+    const open = window.indexOf('(', match.index + match[0].length - 1);
+    return open === -1 ? undefined : codeOnly(callArgs(window, open));
+}
+/** True when the first argument is a plain string literal with no interpolation or concatenation. */
+function firstArgIsLiteral(args) {
+    return /^\s*(?:[rRbBuU]{0,2})""\s*(?:,|$)/.test(args);
+}
+const ID_KWARG = /(?:^|[\s(,])(?:id|pk|\w+_id|id__in|pk__in|\w+_id__in|\w+__id)\s*=\s*([^,)]+)/g;
+// `id=obj.id` reloads an object the code already holds, which is not a new access path.
+const RELOADED_ID = /^\s*[\w.]+\.(?:id|pk)\s*$/;
+const SCOPE_TERM = /organization|project|team|\buser\b|user_id|owner|actor|member|installation|tenant|\borg\b|org_id/i;
+const ORM_LOOKUP = /\b([A-Z]\w*)\.objects\.(?:get|filter|exclude|get_or_create|update_or_create)\(|\bget_object_or_404\(/;
+const AUTH_ONLY_PERMISSIONS = new Set(['IsAuthenticated', 'SentryIsAuthenticated', 'AllowAny']);
+const SECRET_NAME = /^\w*(?:signature|digest|hmac|mac|token|secret)\w*$/i;
+const NOT_SECRET_NAME = /type|kind|name|count|length|len$|_?id$|url|prefix|format|scope|status|header|version|expir|tokens$/i;
+const COMPARE = /(\b\w+)\s*(?:===?|!==?)\s*(\b\w+|"")/g;
+const SENSITIVE_NAME = /\b\w*(?:password|passwd|secret|token|api_?key|authorization|cookie|session_?id|email|ip_address|client_ip|remote_addr|query_string|access_key|private_key|credential)\w*\b/gi;
+const NOT_SENSITIVE_NAME = /count|tokens|_type$|_?id$|length|limit|usage|enabled|verified|expir|_at$|is_|has_/i;
+const RAW_REQUEST = /request\.(?:GET|POST|data|body|headers|META|COOKIES)\b|req\.(?:body|headers|query|cookies)\b/;
+const REQUEST_INPUT = /request\.(?:GET|POST|data|query_params|FILES)\b|req\.(?:params|query|body)\b|searchParams\b/;
+function argsMatching(window, call, args) {
+    const found = matchedCallArgs(window, call);
+    return found !== undefined && args.test(found);
+}
+function sensitiveNames(code) {
+    return [...code.matchAll(SENSITIVE_NAME)].map((m) => m[0]).filter((name) => !NOT_SENSITIVE_NAME.test(name));
+}
+const RULES = [
+    {
+        id: 'orm-lookup-unscoped',
+        languages: PY,
+        match(text, window) {
+            const match = ORM_LOOKUP.exec(text);
+            if (!match)
+                return undefined;
+            const args = matchedCallArgs(window, ORM_LOOKUP);
+            if (args === undefined)
+                return undefined;
+            const ids = [...args.matchAll(ID_KWARG)].map((m) => m[1] ?? '');
+            if (!ids.some((value) => !RELOADED_ID.test(value)))
+                return undefined;
+            // A chained `.filter(organization=...)` on the same line scopes the query too.
+            if (SCOPE_TERM.test(args) || SCOPE_TERM.test(codeOnly(text.slice(match.index))))
+                return undefined;
+            const model = match[1] ?? 'Object';
+            return `\`${model}\` is looked up by id with no organization, project, or user condition in the query; check how access to this object is enforced.`;
+        },
+    },
+    {
+        id: 'scope-map-write-read',
+        languages: PY,
+        match(text) {
+            const match = /["'](POST|PUT|PATCH|DELETE)["']\s*:\s*[[(]([^\])]*)[\])]/.exec(text);
+            const scopes = match?.[2]?.match(/["'][^"']+["']/g);
+            if (!match || !scopes || !scopes.every((scope) => scope.includes(':read')))
+                return undefined;
+            return `\`${match[1]}\` is granted to read-only scopes; check whether this method changes data.`;
+        },
+    },
+    {
+        id: 'permission-auth-only',
+        languages: PY,
+        match(text) {
+            const match = /\bpermission_classes\s*=\s*[[(]([^\])]*)[\])]/.exec(text);
+            if (!match)
+                return undefined;
+            const classes = (match[1] ?? '').split(',').map((name) => name.trim()).filter(Boolean);
+            if (classes.length === 0)
+                return 'Endpoint sets empty `permission_classes`; check it is meant to be public.';
+            if (!classes.every((name) => AUTH_ONLY_PERMISSIONS.has(name.split('.').pop() ?? name)))
+                return undefined;
+            return '`permission_classes` only checks that the caller is signed in; check whether this endpoint needs an organization, project, or staff permission.';
+        },
+    },
+    {
+        id: 'fail-open-error-path',
+        languages: PY_JS,
+        match(text, window, language) {
+            const failsOpen = language === 'python'
+                ? /^\s*except\b[^:\n]*:\s*(?:#[^\n]*)?\s*return\s+True\b/.test(window)
+                : /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:return\s+true\b|next\(\))/.test(window);
+            if (!failsOpen)
+                return undefined;
+            return 'Error path returns success; check this is not an auth, signature, or permission check that fails open.';
+        },
+    },
+    {
+        id: 'timing-unsafe-compare',
+        languages: PY_JS,
+        match(text) {
+            for (const [, left = '', right = ''] of codeOnly(text).matchAll(COMPARE)) {
+                const secret = [left, right].find((name) => SECRET_NAME.test(name) && !NOT_SECRET_NAME.test(name));
+                if (!secret)
+                    continue;
+                const other = secret === left ? right : left;
+                if (/^(?:None|null|undefined|True|False|true|false|0)$/.test(other))
+                    continue;
+                return `\`${secret}\` is compared with \`==\`; check whether this is a secret that needs a constant-time comparison.`;
+            }
+            return undefined;
+        },
+    },
+    {
+        id: 'verification-disabled',
+        languages: PY_JS,
+        match(text, window, language) {
+            const disabled = /verify_signature["']?\s*[:=]\s*False|\bverify\s*=\s*False\b|\bignoreExpiration\s*:\s*true/.test(text) ||
+                /algorithms\s*[=:]\s*\[\s*["']none["']/i.test(text);
+            // jsonwebtoken's decode never verifies; PyJWT's decode needs pinned algorithms.
+            const decode = /\bjwt\.decode\(/;
+            const unverifiedDecode = decode.test(codeOnly(text)) && (language !== 'python' || !argsMatching(window, decode, /algorithms/));
+            if (!disabled && !unverifiedDecode)
+                return undefined;
+            return 'Signature, token, or TLS verification may be skipped here; check nothing downstream trusts the unverified result.';
+        },
+    },
+    {
+        id: 'sensitive-data-sink',
+        languages: PY_JS,
+        match(text, window) {
+            const sink = /\b(?:logger|logging|log|_log|console)\.(?:debug|info|warning|warn|error|exception|critical|log)\(|\banalytics\.record\(|\bmetrics\.(?:incr|timing|distribution|gauge)\(|\b(?:set_tag|set_data|set_attribute|set_context|set_extra|capture_message|setTag|setExtra|setContext|setAttribute)\(/;
+            if (!sink.test(text))
+                return undefined;
+            const args = matchedCallArgs(window, sink);
+            if (args === undefined)
+                return undefined;
+            const names = sensitiveNames(args);
+            if (names.length === 0 && !RAW_REQUEST.test(args))
+                return undefined;
+            const what = names[0] ? `\`${names[0]}\`` : 'raw request data';
+            return `${what} is sent to a log, metric, analytics, or telemetry sink; check whether it can carry credentials or personal data.`;
+        },
+    },
+    {
+        id: 'outbound-request',
+        languages: PY_JS,
+        match(text, window) {
+            const call = /(?<![\w.])(?:requests|httpx|urllib3|aiohttp)\.(?:get|post|put|patch|delete|head)\(|(?<![\w.])urlopen\(|(?<![\w.])fetch\(|(?<![\w.])axios(?:\.(?:get|post|put|patch|delete))?\(/;
+            if (!call.test(text))
+                return undefined;
+            const args = matchedCallArgs(window, call);
+            if (args === undefined || args.trim() === '' || firstArgIsLiteral(args))
+                return undefined;
+            return 'Outbound request to a URL built at runtime; check whether a caller can choose the host.';
+        },
+    },
+    {
+        id: 'open-redirect',
+        languages: PY_JS,
+        match(text, window) {
+            const call = /\b(?:HttpResponseRedirect|redirect|res\.redirect|NextResponse\.redirect|Response\.redirect)\(/;
+            if (!call.test(text) || !argsMatching(window, call, REQUEST_INPUT))
+                return undefined;
+            return 'Redirect target comes from the request; check it is limited to trusted paths or hosts.';
+        },
+    },
+    {
+        id: 'command-execution',
+        languages: PY_JS,
+        match(text) {
+            const python = /\bshell\s*=\s*True\b|\bos\.(?:system|popen)\(|\bsubprocess\.\w+\(\s*(?:f["']|["'][^"']*["']\s*(?:%|\+|\.format))/;
+            const js = /(?:(?<![\w.])|child_process\.)exec(?:Sync)?\(\s*(?:`[^`]*\$\{|[^)'"`]*\+)|\bspawn(?:Sync)?\([^)]*shell\s*:\s*true/;
+            if (!python.test(text) && !js.test(text))
+                return undefined;
+            return 'Command runs through a shell or with a built-up string; check whether any part of it comes from a caller.';
+        },
+    },
+    {
+        id: 'dynamic-code',
+        languages: PY_JS,
+        match(text, _window, language) {
+            const dynamic = language === 'python' ? /(?<![\w.])(?:eval|exec)\(/ : /(?<![\w.])eval\(|\bnew Function\(/;
+            if (!dynamic.test(codeOnly(text)))
+                return undefined;
+            return 'Code is evaluated at runtime; check whether any of it comes from a caller.';
+        },
+    },
+    {
+        id: 'unsafe-deserialization',
+        languages: PY,
+        match(text) {
+            const unsafe = /\b(?:pickle|cPickle|dill|marshal)\.loads?\(|\byaml\.unsafe_load\(|\bjsonpickle\.decode\(|\byaml\.load\((?![^)]*Loader\s*=\s*(?:yaml\.)?C?SafeLoader)/;
+            if (!unsafe.test(text))
+                return undefined;
+            return 'Deserializer can run code from its input; check the data cannot come from a caller.';
+        },
+    },
+    {
+        id: 'raw-sql',
+        languages: PY_JS,
+        match(text) {
+            const python = /\.objects\.raw\(|\.extra\(|\bRawSQL\(\s*f["']|\.execute\(\s*(?:f["']|["'][^"']*["']\s*(?:%|\.format|\+))/;
+            const js = /\$(?:queryRawUnsafe|executeRawUnsafe)\(|\.query\(\s*`[^`]*\$\{|\b(?:sql|knex)\.raw\(/;
+            if (!python.test(text) && !js.test(text))
+                return undefined;
+            return 'SQL is built outside the query builder; check every interpolated value is a bound parameter.';
+        },
+    },
+    {
+        id: 'unsafe-html',
+        languages: PY_JS,
+        match(text) {
+            const unsafe = /\bmark_safe\(|\bSafeString\(|\|\s*safe\b|dangerouslySetInnerHTML|\.(?:inner|outer)HTML\s*=|\binsertAdjacentHTML\(|\bdocument\.write\(|\bv-html\b/;
+            if (!unsafe.test(text))
+                return undefined;
+            return 'HTML escaping is bypassed; check whether the content can include caller-controlled text.';
+        },
+    },
+    {
+        id: 'unbounded-decompression',
+        languages: [...PY_JS, 'rust'],
+        match(text) {
+            const python = /\b(?:zlib|gzip|bz2|lzma|brotli|zstd)\.decompress\((?![^)]*max_length)|\bGzipFile\(|\.decompress\((?![^)]*max_(?:length|output_size))[^)]*\)/;
+            const js = /\bzlib\.(?:gunzip|inflate|inflateRaw|brotliDecompress|unzip)(?:Sync)?\((?![^)]*maxOutputLength)/;
+            const rust = /\b(?:Gz|MultiGz|Zlib|Deflate|Zstd|Brotli|Lz4|Xz|Bz)Decoder::new\(|\bzstd::(?:stream::)?decode_all\(|\bbrotli::Decompressor::new\(/;
+            if (/\.take\(/.test(text) || (!python.test(text) && !js.test(text) && !rust.test(text)))
+                return undefined;
+            return 'Data is decompressed; check the output size is capped before it is buffered or parsed.';
+        },
+    },
+    {
+        id: 'path-from-request',
+        languages: PY_JS,
+        match(text, window) {
+            const call = /\b(?:os\.path\.join|open|send_file|FileResponse|Path|path\.(?:join|resolve)|fs\.\w+|readFile(?:Sync)?|createReadStream|sendFile)\(/;
+            if (!call.test(text) || !argsMatching(window, call, REQUEST_INPUT))
+                return undefined;
+            return 'Filesystem path uses request input; check it cannot escape the intended directory.';
+        },
+    },
+];
+/** Changed lines of a hunk with their new-side line numbers. */
+function addedLines(hunk) {
+    const added = [];
+    let line = hunk.hunk.newStart;
+    for (const raw of hunk.hunk.lines) {
+        if (raw.startsWith('+'))
+            added.push({ line: line++, text: raw.slice(1) });
+        else if (raw.startsWith(' '))
+            line++;
+    }
+    return added;
+}
+/** Leads for one hunk, at most one per rule and line, capped per hunk. */
+function securityReviewLeads(hunk) {
+    const rules = RULES.filter((rule) => rule.languages.includes(hunk.language));
+    if (rules.length === 0)
+        return [];
+    const added = addedLines(hunk);
+    const leads = [];
+    for (let i = 0; i < added.length && leads.length < MAX_LEADS_PER_HUNK; i++) {
+        const current = added[i];
+        if (!current)
+            continue;
+        const window = added.slice(i, i + WINDOW_LINES).map((entry) => entry.text).join('\n');
+        for (const rule of rules) {
+            const message = rule.match(current.text, window, hunk.language);
+            if (message)
+                leads.push({ ruleId: rule.id, line: current.line, message });
+            if (leads.length >= MAX_LEADS_PER_HUNK)
+                break;
+        }
+    }
+    return leads;
+}
+const securityReviewPlugin = {
+    name: 'security-review',
+    leads: securityReviewLeads,
+};
+
+;// CONCATENATED MODULE: ./src/plugins/index.ts
+
+const BUILTIN_PLUGINS = new Map([securityReviewPlugin].map((plugin) => [plugin.name, plugin]));
+/** True when `name` is a plugin built into this Warden version. */
+function isBuiltinPlugin(name) {
+    return BUILTIN_PLUGINS.has(name);
+}
+/** Leads the skill's plugin reports for one hunk, or none when the skill has no plugin. */
+function collectPluginLeads(skill, hunk) {
+    const plugin = skill.plugin ? BUILTIN_PLUGINS.get(skill.plugin) : undefined;
+    return plugin ? plugin.leads(hunk) : [];
+}
+
+
+/***/ }),
+
 /***/ 4169:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
@@ -13461,19 +13795,21 @@ function buildFindingsOutput(reports, context, findingObservations = [], options
 /* harmony import */ var _types_index_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(78481);
 /* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
 /* harmony import */ var _sentry_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(30340);
-/* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(98229);
-/* harmony import */ var _otel_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(85884);
-/* harmony import */ var _retry_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(2022);
-/* harmony import */ var _usage_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(44759);
-/* harmony import */ var _prompt_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(12204);
-/* harmony import */ var _extract_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(29709);
-/* harmony import */ var _post_process_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(10048);
-/* harmony import */ var _report_files_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(79418);
-/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(23473);
-/* harmony import */ var _types_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(88973);
-/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(15507);
-/* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(82272);
-/* harmony import */ var _sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(68016);
+/* harmony import */ var _plugins_index_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(86918);
+/* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(98229);
+/* harmony import */ var _otel_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(85884);
+/* harmony import */ var _retry_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(2022);
+/* harmony import */ var _usage_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(44759);
+/* harmony import */ var _prompt_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(12204);
+/* harmony import */ var _extract_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(29709);
+/* harmony import */ var _post_process_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(10048);
+/* harmony import */ var _report_files_js__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(79418);
+/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(23473);
+/* harmony import */ var _types_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(88973);
+/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(15507);
+/* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(82272);
+/* harmony import */ var _sentry_trace_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(68016);
+
 
 
 
@@ -13498,7 +13834,7 @@ function notifyHunkFailed(callbacks, lineRange, message) {
     console.error(`Hunk analysis failed for ${lineRange}.`);
 }
 function isAbortRequested(error, abortController) {
-    return (abortController?.signal.aborted ?? false) || (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .classifyError */ .fe)(error).code === 'aborted';
+    return (abortController?.signal.aborted ?? false) || (0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .classifyError */ .fe)(error).code === 'aborted';
 }
 function isCircuitBreakerCode(code) {
     return code === 'auth_failed' || code === 'provider_unavailable' || code === 'invalid_model_selector';
@@ -13506,7 +13842,7 @@ function isCircuitBreakerCode(code) {
 function hunkFailureFromCircuit(reason, usage, attempts, trace, responseModel) {
     return {
         findings: [],
-        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(usage),
+        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(usage),
         failed: true,
         extractionFailed: false,
         failureCode: reason.code,
@@ -13527,11 +13863,11 @@ function providerErrorContext(options, result, message) {
     const runtime = options.runtime ?? 'pi';
     return {
         runtime,
-        provider: (0,_otel_js__WEBPACK_IMPORTED_MODULE_4__/* .genAiProviderName */ .Jo)(runtime, model, result.responseProvider),
+        provider: (0,_otel_js__WEBPACK_IMPORTED_MODULE_5__/* .genAiProviderName */ .Jo)(runtime, model, result.responseProvider),
         model,
         status: result.status,
         responseId: result.responseId,
-        message: (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(message),
+        message: (0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .sanitizeErrorMessage */ .$w)(message),
     };
 }
 function allHunksFailedGuidance(runtime) {
@@ -13543,7 +13879,7 @@ function allHunksFailedGuidance(runtime) {
 function buildHunkTrace(args) {
     if (!args.enabled)
         return undefined;
-    const spanContext = (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .getSpanContext */ .w8)(args.span);
+    const spanContext = (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_13__/* .getSpanContext */ .w8)(args.span);
     const spans = args.traceRecorder?.snapshot();
     const childTraceId = spans?.find((span) => span.traceId)?.traceId;
     const trace = {
@@ -13575,16 +13911,16 @@ async function parseHunkOutput(result, filename, skillName, options) {
         return { findings: [], extractionFailed: false, extractionMethod: 'none' };
     }
     // Tier 1: Try regex-based extraction first (fast)
-    const extracted = (0,_extract_js__WEBPACK_IMPORTED_MODULE_7__/* .extractFindingsJson */ .Kz)(result.text);
+    const extracted = (0,_extract_js__WEBPACK_IMPORTED_MODULE_8__/* .extractFindingsJson */ .Kz)(result.text);
     if (extracted.success) {
-        return { findings: (0,_extract_js__WEBPACK_IMPORTED_MODULE_7__/* .validateFindings */ .Fk)(extracted.findings, filename), extractionFailed: false, extractionMethod: 'regex' };
+        return { findings: (0,_extract_js__WEBPACK_IMPORTED_MODULE_8__/* .validateFindings */ .Fk)(extracted.findings, filename), extractionFailed: false, extractionMethod: 'regex' };
     }
     // Tier 2: Try LLM fallback for malformed output, then retry once because
     // structured extraction failures can be transient even when analysis succeeded.
     const extractionUsage = [];
     let lastFailure;
     for (let attempt = 0; attempt < 2; attempt++) {
-        const fallback = await (0,_extract_js__WEBPACK_IMPORTED_MODULE_7__/* .extractFindingsWithLLM */ .l1)(result.text, {
+        const fallback = await (0,_extract_js__WEBPACK_IMPORTED_MODULE_8__/* .extractFindingsWithLLM */ .l1)(result.text, {
             apiKey: options.apiKey,
             runtime: options.runtime,
             model: options.auxiliaryModel,
@@ -13596,10 +13932,10 @@ async function parseHunkOutput(result, filename, skillName, options) {
             extractionUsage.push(fallback.usage);
         if (fallback.success) {
             return {
-                findings: (0,_extract_js__WEBPACK_IMPORTED_MODULE_7__/* .validateFindings */ .Fk)(fallback.findings, filename),
+                findings: (0,_extract_js__WEBPACK_IMPORTED_MODULE_8__/* .validateFindings */ .Fk)(fallback.findings, filename),
                 extractionFailed: false,
                 extractionMethod: 'llm',
-                extractionUsage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(extractionUsage),
+                extractionUsage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(extractionUsage),
             };
         }
         lastFailure = fallback;
@@ -13610,7 +13946,7 @@ async function parseHunkOutput(result, filename, skillName, options) {
         extractionMethod: 'none',
         extractionError: lastFailure?.error ?? extracted.error,
         extractionPreview: lastFailure?.preview ?? extracted.preview,
-        extractionUsage: extractionUsage.length > 0 ? (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(extractionUsage) : undefined,
+        extractionUsage: extractionUsage.length > 0 ? (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(extractionUsage) : undefined,
     };
 }
 /**
@@ -13714,23 +14050,31 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
     }, async (span) => {
         const { abortController, retry } = options;
         const runtimeName = options.runtime ?? 'pi';
-        const traceRecorder = options.captureTraces ? (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .startTraceRecorder */ .qr)(span) : undefined;
-        const systemPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkSystemPrompt */ .qE)(skill, options.historicalEvidence);
-        const userPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkUserPrompt */ ._R)(skill, hunkCtx, prContext);
+        const traceRecorder = options.captureTraces ? (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_13__/* .startTraceRecorder */ .qr)(span) : undefined;
+        const leads = options.plugins === false ? [] : (0,_plugins_index_js__WEBPACK_IMPORTED_MODULE_3__/* .collectPluginLeads */ .R)(skill, hunkCtx);
+        if (skill.plugin) {
+            span.setAttribute('warden.plugin.name', skill.plugin);
+            span.setAttribute('warden.plugin.enabled', options.plugins !== false);
+            span.setAttribute('warden.plugin.lead_count', leads.length);
+            if (leads.length > 0)
+                span.setAttribute('warden.plugin.lead_rules', [...new Set(leads.map((lead) => lead.ruleId))]);
+        }
+        const systemPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_7__/* .buildHunkSystemPrompt */ .qE)(skill, options.historicalEvidence);
+        const userPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_7__/* .buildHunkUserPrompt */ ._R)(skill, hunkCtx, prContext, leads);
         // Report prompt size information
         const systemChars = systemPrompt.length;
         const userChars = userPrompt.length;
         const totalChars = systemChars + userChars;
-        const estimatedTokensCount = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .estimateTokens */ .bP)(totalChars);
+        const estimatedTokensCount = (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .estimateTokens */ .bP)(totalChars);
         // Always call onPromptSize if provided (for debug mode)
         callbacks?.onPromptSize?.(callbacks.lineRange, systemChars, userChars, totalChars, estimatedTokensCount);
         // Warn about large prompts
-        if (totalChars > _types_js__WEBPACK_IMPORTED_MODULE_14__/* .LARGE_PROMPT_THRESHOLD_CHARS */ .j) {
+        if (totalChars > _types_js__WEBPACK_IMPORTED_MODULE_15__/* .LARGE_PROMPT_THRESHOLD_CHARS */ .j) {
             callbacks?.onLargePrompt?.(callbacks.lineRange, totalChars, estimatedTokensCount);
         }
         // Merge retry config with defaults
         const retryConfig = {
-            ..._retry_js__WEBPACK_IMPORTED_MODULE_5__/* .DEFAULT_RETRY_CONFIG */ .cI,
+            ..._retry_js__WEBPACK_IMPORTED_MODULE_6__/* .DEFAULT_RETRY_CONFIG */ .cI,
             ...retry,
         };
         let lastError;
@@ -13754,7 +14098,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted');
                 return {
                     findings: [],
-                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                     failed: true,
                     extractionFailed: false,
                     failureCode: 'aborted',
@@ -13772,8 +14116,8 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 };
             }
             try {
-                const runtime = (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_9__/* .getRuntime */ .fr)(runtimeName);
-                const { result: resultMessage, authError } = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .withTraceRecorder */ .gP)(traceRecorder, () => runtime.runSkill({
+                const runtime = (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_10__/* .getRuntime */ .fr)(runtimeName);
+                const { result: resultMessage, authError } = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_13__/* .withTraceRecorder */ .gP)(traceRecorder, () => runtime.runSkill({
                     apiKey: options.apiKey,
                     systemPrompt,
                     userPrompt,
@@ -13789,20 +14133,20 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                         effort: options.effort,
                         abortController: options.abortController,
                     },
-                    providerOptions: (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_9__/* .getRuntimeProviderOptions */ .g_)(runtimeName, {
+                    providerOptions: (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_10__/* .getRuntimeProviderOptions */ .g_)(runtimeName, {
                         pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
                     }),
                 }));
                 // Check for authentication errors from auth_status messages
                 // auth_status errors are always auth-related - throw immediately
                 if (authError) {
-                    throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq(authError, { runtime: runtimeName });
+                    throw new _errors_js__WEBPACK_IMPORTED_MODULE_4__/* .WardenAuthenticationError */ .Aq(authError, { runtime: runtimeName });
                 }
                 if (!resultMessage) {
                     notifyHunkFailed(callbacks, callbacks?.lineRange ?? lineRange, 'SDK returned no result');
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode: 'sdk_error',
@@ -13829,13 +14173,13 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     const errorMessages = resultMessage.errors;
                     // Check if any error indicates authentication failure
                     for (const err of errorMessages) {
-                        if ((0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .isAuthenticationErrorMessage */ .Ip)(err)) {
-                            throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq(undefined, { runtime: runtimeName });
+                        if ((0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .isAuthenticationErrorMessage */ .Ip)(err)) {
+                            throw new _errors_js__WEBPACK_IMPORTED_MODULE_4__/* .WardenAuthenticationError */ .Aq(undefined, { runtime: runtimeName });
                         }
                     }
                     // SDK error - log and return failure with error details
                     const errorSummary = errorMessages.length > 0
-                        ? (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(errorMessages.join('; '))
+                        ? (0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .sanitizeErrorMessage */ .$w)(errorMessages.join('; '))
                         : `Runtime error: ${resultMessage.status}`;
                     const failureCode = resultMessage.status === 'turn_limit'
                         ? 'max_turns'
@@ -13846,7 +14190,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     // Provider errors are often transient. Retry them like thrown API errors;
                     // the last attempt falls through and reports the failure.
                     if (failureCode === 'provider_unavailable' && attempt < retryConfig.maxRetries) {
-                        throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .ProviderResultError */ .z3(failureMessage);
+                        throw new _errors_js__WEBPACK_IMPORTED_MODULE_4__/* .ProviderResultError */ .z3(failureMessage);
                     }
                     const openReason = recordCircuitFailure(options, failureCode, failureMessage, failureCode === 'provider_unavailable'
                         ? providerErrorContext(options, resultMessage, errorSummary)
@@ -13866,7 +14210,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     }
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode,
@@ -13886,7 +14230,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     };
                 }
                 options.circuitBreaker?.recordSuccess();
-                const parseResult = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .withTraceRecorder */ .gP)(traceRecorder, () => parseHunkOutput(resultMessage, hunkCtx.filename, skill.name, options));
+                const parseResult = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_13__/* .withTraceRecorder */ .gP)(traceRecorder, () => parseHunkOutput(resultMessage, hunkCtx.filename, skill.name, options));
                 // Filter findings outside hunk line range (defense-in-depth)
                 const hunkRange = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_1__/* .getHunkLineRange */ .sK)(hunkCtx.hunk);
                 const { filtered, dropped } = filterOutOfRangeFindings(parseResult.findings, hunkRange);
@@ -13916,7 +14260,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 span.setAttribute('warden.finding.count', filteredFindings.length);
                 return {
                     findings: filteredFindings,
-                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                     failed: false,
                     extractionFailed: parseResult.extractionFailed,
                     extractionError: parseResult.extractionError,
@@ -13948,7 +14292,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted');
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode: 'aborted',
@@ -13966,33 +14310,33 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     };
                 }
                 // Re-throw authentication errors (they shouldn't be retried)
-                if (error instanceof _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq) {
-                    const message = (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(error.message);
+                if (error instanceof _errors_js__WEBPACK_IMPORTED_MODULE_4__/* .WardenAuthenticationError */ .Aq) {
+                    const message = (0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .sanitizeErrorMessage */ .$w)(error.message);
                     options.circuitBreaker?.recordFailure('auth_failed', message);
                     throw error;
                 }
                 // Subprocess IPC failures (EPIPE, ECONNRESET, etc.) indicate the Claude CLI
                 // can't communicate — surface as an auth error with actionable guidance
-                if ((0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .isSubprocessError */ .mu)(error)) {
+                if ((0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .isSubprocessError */ .mu)(error)) {
                     const errorMessage = error instanceof Error ? error.message : String(error);
-                    options.circuitBreaker?.recordFailure('auth_failed', (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(errorMessage));
-                    throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq(`Claude Code subprocess failed (${errorMessage}).\n` +
+                    options.circuitBreaker?.recordFailure('auth_failed', (0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .sanitizeErrorMessage */ .$w)(errorMessage));
+                    throw new _errors_js__WEBPACK_IMPORTED_MODULE_4__/* .WardenAuthenticationError */ .Aq(`Claude Code subprocess failed (${errorMessage}).\n` +
                         `This usually means the claude CLI cannot run in this environment.`, { cause: error });
                 }
                 // Authentication errors should surface immediately with helpful guidance
-                if ((0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .isAuthenticationError */ .HD)(error)) {
+                if ((0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .isAuthenticationError */ .HD)(error)) {
                     const errorMessage = error instanceof Error ? error.message : String(error);
-                    options.circuitBreaker?.recordFailure('auth_failed', (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(errorMessage));
-                    throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq(undefined, { runtime: options.runtime ?? 'pi', cause: error });
+                    options.circuitBreaker?.recordFailure('auth_failed', (0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .sanitizeErrorMessage */ .$w)(errorMessage));
+                    throw new _errors_js__WEBPACK_IMPORTED_MODULE_4__/* .WardenAuthenticationError */ .Aq(undefined, { runtime: options.runtime ?? 'pi', cause: error });
                 }
                 // Don't retry if not a retryable error or we've exhausted retries
-                const shouldRetry = (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .isRetryableError */ .$d)(error) && attempt < retryConfig.maxRetries;
+                const shouldRetry = (0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .isRetryableError */ .$d)(error) && attempt < retryConfig.maxRetries;
                 if (!shouldRetry) {
                     break;
                 }
                 // Calculate delay and wait before retry
-                const delayMs = (0,_retry_js__WEBPACK_IMPORTED_MODULE_5__/* .calculateRetryDelay */ .gE)(attempt, retryConfig);
-                const errorMessage = (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(error instanceof Error ? error.message : String(error));
+                const delayMs = (0,_retry_js__WEBPACK_IMPORTED_MODULE_6__/* .calculateRetryDelay */ .gE)(attempt, retryConfig);
+                const errorMessage = (0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .sanitizeErrorMessage */ .$w)(error instanceof Error ? error.message : String(error));
                 _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.addBreadcrumb */ .sQ.addBreadcrumb({
                     category: 'retry',
                     message: `Retrying hunk analysis`,
@@ -14003,14 +14347,14 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 // Notify about retry in verbose mode
                 callbacks?.onRetry?.(callbacks.lineRange, attempt + 1, retryConfig.maxRetries, errorMessage, delayMs);
                 try {
-                    await (0,_retry_js__WEBPACK_IMPORTED_MODULE_5__/* .sleep */ .yy)(delayMs, abortController?.signal);
+                    await (0,_retry_js__WEBPACK_IMPORTED_MODULE_6__/* .sleep */ .yy)(delayMs, abortController?.signal);
                 }
                 catch {
                     // Aborted during sleep
                     callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted during retry delay');
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode: 'aborted',
@@ -14030,7 +14374,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
             }
         }
         // All attempts failed - return failure with any accumulated usage
-        const finalError = (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(lastError instanceof Error ? lastError.message : String(lastError));
+        const finalError = (0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .sanitizeErrorMessage */ .$w)(lastError instanceof Error ? lastError.message : String(lastError));
         // Log the final error
         if (lastError) {
             notifyHunkFailed(callbacks, callbacks?.lineRange ?? lineRange, `All retry attempts failed: ${finalError}`);
@@ -14041,12 +14385,12 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
         }
         span.setAttribute('warden.hunk.failed', true);
         span.setAttribute('warden.finding.count', 0);
-        const { code: retryCode, message } = (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .classifyError */ .fe)(lastError);
-        const retryMsg = (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .sanitizeErrorMessage */ .$w)(message);
+        const { code: retryCode, message } = (0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .classifyError */ .fe)(lastError);
+        const retryMsg = (0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .sanitizeErrorMessage */ .$w)(message);
         const openReason = recordCircuitFailure(options, retryCode, retryMsg, retryCode === 'provider_unavailable'
             ? {
                 runtime: runtimeName,
-                provider: (0,_otel_js__WEBPACK_IMPORTED_MODULE_4__/* .genAiProviderName */ .Jo)(runtimeName, options.model),
+                provider: (0,_otel_js__WEBPACK_IMPORTED_MODULE_5__/* .genAiProviderName */ .Jo)(runtimeName, options.model),
                 model: options.model,
                 status: 'provider_error',
                 attempts: retryConfig.maxRetries + 1,
@@ -14066,7 +14410,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
         }
         return {
             findings: [],
-            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
             failed: true,
             extractionFailed: false,
             failureCode: retryCode,
@@ -14130,8 +14474,8 @@ async function analyzeFile(skill, file, repoPath, options = {}, callbacks, prCon
         let failedExtractions = 0;
         const concurrency = options.parallel === false
             ? 1
-            : options.concurrency ?? _types_js__WEBPACK_IMPORTED_MODULE_14__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R;
-        const queue = analysisQueue ?? new _utils_index_js__WEBPACK_IMPORTED_MODULE_11__/* .AsyncWorkQueue */ .Z_(concurrency);
+            : options.concurrency ?? _types_js__WEBPACK_IMPORTED_MODULE_15__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R;
+        const queue = analysisQueue ?? new _utils_index_js__WEBPACK_IMPORTED_MODULE_12__/* .AsyncWorkQueue */ .Z_(concurrency);
         const batchDelayMs = options.parallel === false ? 0 : options.batchDelayMs;
         const completedHunks = await Promise.all(file.hunks.map((hunk, hunkIndex) => queue.run(async () => {
             if (abortController?.signal.aborted)
@@ -14205,7 +14549,7 @@ async function analyzeFile(skill, file, repoPath, options = {}, callbacks, prCon
                     type: 'extraction',
                     filename: file.filename,
                     lineRange,
-                    code: (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .mapExtractionErrorCode */ .bk)(result.extractionError),
+                    code: (0,_errors_js__WEBPACK_IMPORTED_MODULE_4__/* .mapExtractionErrorCode */ .bk)(result.extractionError),
                     message: result.extractionError ?? 'unknown extraction error',
                     ...(result.extractionPreview !== undefined ? { preview: result.extractionPreview } : {}),
                 });
@@ -14228,7 +14572,7 @@ async function analyzeFile(skill, file, repoPath, options = {}, callbacks, prCon
         return {
             filename: file.filename,
             findings: fileFindings,
-            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(fileUsage),
+            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(fileUsage),
             failedHunks,
             failedExtractions,
             hunkFailures,
@@ -14296,9 +14640,9 @@ async function runSkillAnalysis(skill, context, options = {}) {
     const { parallel = true, callbacks, abortController } = options;
     const startTime = Date.now();
     if (!context.pullRequest) {
-        throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy('Pull request context required for skill execution');
+        throw new _errors_js__WEBPACK_IMPORTED_MODULE_4__/* .SkillRunnerError */ .cy('Pull request context required for skill execution');
     }
-    const { files: fileHunks, skippedFiles, hunkGate } = (0,_prepare_js__WEBPACK_IMPORTED_MODULE_10__/* .prepareSkillFiles */ .kV)(skill, context, {
+    const { files: fileHunks, skippedFiles, hunkGate } = (0,_prepare_js__WEBPACK_IMPORTED_MODULE_11__/* .prepareSkillFiles */ .kV)(skill, context, {
         contextLines: options.contextLines,
         ignore: options.ignore,
         scan: options.scan,
@@ -14308,9 +14652,9 @@ async function runSkillAnalysis(skill, context, options = {}) {
     if (fileHunks.length === 0) {
         const report = {
             skill: skill.name,
-            summary: (0,_prepare_js__WEBPACK_IMPORTED_MODULE_10__/* .emptyRunSummary */ .xc)(hunkGate),
+            summary: (0,_prepare_js__WEBPACK_IMPORTED_MODULE_11__/* .emptyRunSummary */ .xc)(hunkGate),
             findings: [],
-            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .emptyUsage */ .ly)(),
+            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .emptyUsage */ .ly)(),
             durationMs: Date.now() - startTime,
             model: options.model,
             runtime: options.runtime ?? 'pi',
@@ -14403,9 +14747,9 @@ async function runSkillAnalysis(skill, context, options = {}) {
         };
     }
     const concurrency = parallel
-        ? options.concurrency ?? _types_js__WEBPACK_IMPORTED_MODULE_14__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R
+        ? options.concurrency ?? _types_js__WEBPACK_IMPORTED_MODULE_15__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R
         : 1;
-    const analysisQueue = new _utils_index_js__WEBPACK_IMPORTED_MODULE_11__/* .AsyncWorkQueue */ .Z_(concurrency);
+    const analysisQueue = new _utils_index_js__WEBPACK_IMPORTED_MODULE_12__/* .AsyncWorkQueue */ .Z_(concurrency);
     // Collect results in input order (Promise.all preserves order)
     const fileResults = [];
     // Process files - parallel or sequential based on options
@@ -14451,7 +14795,7 @@ async function runSkillAnalysis(skill, context, options = {}) {
     const totalAttemptFailures = totalFailedHunks + totalFailedExtractions;
     const circuitReason = options.circuitBreaker?.reason;
     if (circuitReason && totalAttemptFailures > 0 && allFindings.length === 0) {
-        throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(circuitReason.message, {
+        throw new _errors_js__WEBPACK_IMPORTED_MODULE_4__/* .SkillRunnerError */ .cy(circuitReason.message, {
             code: circuitReason.code,
             providerContext: options.circuitBreaker?.providerContextFor(options),
         });
@@ -14463,28 +14807,28 @@ async function runSkillAnalysis(skill, context, options = {}) {
             const extractionCodes = [...new Set(extractionFailures.map((failure) => failure.code))];
             const primaryCode = extractionCodes[0];
             if (primaryCode) {
-                throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`Findings extraction failed for all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} (${extractionCodes.join(', ')}).`, { code: primaryCode, hunkFailures: allHunkFailures });
+                throw new _errors_js__WEBPACK_IMPORTED_MODULE_4__/* .SkillRunnerError */ .cy(`Findings extraction failed for all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} (${extractionCodes.join(', ')}).`, { code: primaryCode, hunkFailures: allHunkFailures });
             }
         }
         const analysisFailures = allHunkFailures.filter((failure) => failure.type === 'analysis');
         const traces = allTraces.length > 0 ? allTraces : undefined;
         if (analysisFailures.length > 0
             && analysisFailures.every((failure) => failure.code === 'invalid_model_selector')) {
-            throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(analysisFailures[0]?.message ?? 'Invalid Pi model selector.', { code: 'invalid_model_selector' });
+            throw new _errors_js__WEBPACK_IMPORTED_MODULE_4__/* .SkillRunnerError */ .cy(analysisFailures[0]?.message ?? 'Invalid Pi model selector.', { code: 'invalid_model_selector' });
         }
         if (analysisFailures.length > 0
             && analysisFailures.every((failure) => failure.code === 'provider_unavailable')) {
-            throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`Provider unavailable: all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze. Warden stopped early.`, { code: 'provider_unavailable', traces });
+            throw new _errors_js__WEBPACK_IMPORTED_MODULE_4__/* .SkillRunnerError */ .cy(`Provider unavailable: all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze. Warden stopped early.`, { code: 'provider_unavailable', traces });
         }
         const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
-        throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`All ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze` +
+        throw new _errors_js__WEBPACK_IMPORTED_MODULE_4__/* .SkillRunnerError */ .cy(`All ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze` +
             `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
             `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`, { code: 'all_hunks_failed', traces });
     }
     let finalFindings = allFindings;
     let verifierRejections;
     if (options.postProcessFindings !== false) {
-        const processed = await (0,_post_process_js__WEBPACK_IMPORTED_MODULE_8__/* .postProcessFindings */ .y)(allFindings, {
+        const processed = await (0,_post_process_js__WEBPACK_IMPORTED_MODULE_9__/* .postProcessFindings */ .y)(allFindings, {
             skill,
             repoPath: context.repoPath,
             apiKey: options.apiKey,
@@ -14507,15 +14851,15 @@ async function runSkillAnalysis(skill, context, options = {}) {
     // Generate summary
     const summary = generateSummary(skill.name, finalFindings);
     // Aggregate usage across all hunks
-    const totalUsage = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(allUsage);
+    const totalUsage = (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(allUsage);
     const report = {
         skill: skill.name,
         summary,
         findings: finalFindings,
         usage: totalUsage,
         durationMs: Date.now() - startTime,
-        model: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .resolveResponseModel */ .X5)(allResponseModels, options.model),
-        files: (0,_report_files_js__WEBPACK_IMPORTED_MODULE_15__/* .buildFileReports */ .K)(fileResults.map((fr) => ({
+        model: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .resolveResponseModel */ .X5)(allResponseModels, options.model),
+        files: (0,_report_files_js__WEBPACK_IMPORTED_MODULE_16__/* .buildFileReports */ .K)(fileResults.map((fr) => ({
             filename: fr.filename,
             durationMs: fr.durationMs,
             usage: fr.result.usage,
@@ -14540,11 +14884,11 @@ async function runSkillAnalysis(skill, context, options = {}) {
     if (options.captureTraces && allTraces.length > 0) {
         report.traces = allTraces;
     }
-    const auxUsage = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateAuxiliaryUsage */ .RL)(allAuxiliaryUsage);
+    const auxUsage = (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateAuxiliaryUsage */ .RL)(allAuxiliaryUsage);
     if (auxUsage) {
         report.auxiliaryUsage = auxUsage;
     }
-    const auxAttribution = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateAuxiliaryUsageAttribution */ .UN)(allAuxiliaryUsage);
+    const auxAttribution = (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateAuxiliaryUsageAttribution */ .UN)(allAuxiliaryUsage);
     if (auxAttribution) {
         report.auxiliaryUsageAttribution = auxAttribution;
     }
@@ -16151,9 +16495,21 @@ You can read files from ${dirList} subdirectories using the Read tool with the f
 </skill_resources>`;
 }
 /**
+ * Render plugin leads. The framing keeps them pointers, not evidence, so they
+ * do not lower the skill's bar for lines they name or raise it for lines they skip.
+ */
+function buildPluginLeadsSection(leads) {
+    if (leads.length === 0)
+        return undefined;
+    return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .buildTaggedSection */ .sG)('pattern_leads', [
+        'Deterministic pattern checks matched these changed lines. A lead is a place to read, not evidence: most leads are safe code, and code without a lead is not cleared. Apply the same evidence bar to every line.',
+        ...leads.map((lead) => `- Line ${lead.line} (${lead.ruleId}): ${lead.message}`),
+    ]);
+}
+/**
  * Builds the user prompt for a single hunk.
  */
-function buildHunkUserPrompt(skill, hunkCtx, prContext) {
+function buildHunkUserPrompt(skill, hunkCtx, prContext, leads = []) {
     return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .joinPromptSections */ .hZ)([
         `<task>
 Analyze this code change according to the "${skill.name}" skill criteria.
@@ -16161,6 +16517,7 @@ Analyze this code change according to the "${skill.name}" skill criteria.
         (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .buildPullRequestContextSection */ .Dg)(prContext),
         (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .buildChangedFilesSection */ .Pq)(prContext, hunkCtx.filename),
         (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_2__/* .formatHunkForAnalysis */ .xP)(hunkCtx),
+        buildPluginLeadsSection(leads),
         `<scope_reminder>
 Only report findings that are explicitly covered by the skill instructions. Do not report general code quality issues, bugs, or improvements unless the skill specifically asks for them. Return an empty findings array if no issues match the skill's criteria.
 </scope_reminder>`,
@@ -18060,7 +18417,9 @@ const ServiceDataProfileSchema = (/* unused pure expression or super */ null && 
 /* harmony import */ var node_url__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(73136);
 /* harmony import */ var node_url__WEBPACK_IMPORTED_MODULE_3___default = /*#__PURE__*/__webpack_require__.n(node_url__WEBPACK_IMPORTED_MODULE_3__);
 /* harmony import */ var _sentry_dotagents_lib__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(9263);
-/* harmony import */ var _utils_path_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(60702);
+/* harmony import */ var _plugins_index_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(86918);
+/* harmony import */ var _utils_path_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(60702);
+
 
 
 
@@ -18130,7 +18489,7 @@ const AGENT_MARKER_FILE = 'AGENT.md';
  * Resolve a skill path, handling absolute paths, tilde expansion, and relative paths.
  */
 function resolveSkillPath(nameOrPath, repoRoot) {
-    return (0,_utils_path_js__WEBPACK_IMPORTED_MODULE_5__/* .resolvePathTarget */ .BI)(nameOrPath, repoRoot);
+    return (0,_utils_path_js__WEBPACK_IMPORTED_MODULE_6__/* .resolvePathTarget */ .BI)(nameOrPath, repoRoot);
 }
 /**
  * Resolve likely package roots from source, compiled package, or ncc action bundle locations.
@@ -18162,7 +18521,7 @@ function builtinSkillPath(root, name, dir, markerFile = 'SKILL.md') {
  * Return true when a skill name resolves to a package-native built-in skill.
  */
 function isBuiltinSkillName(name) {
-    if ((0,_utils_path_js__WEBPACK_IMPORTED_MODULE_5__/* .isPathLike */ .RA)(name) || !BUILTIN_SKILL_NAME_SET.has(name)) {
+    if ((0,_utils_path_js__WEBPACK_IMPORTED_MODULE_6__/* .isPathLike */ .RA)(name) || !BUILTIN_SKILL_NAME_SET.has(name)) {
         return false;
     }
     for (const root of resolvePackageRootCandidates()) {
@@ -18217,7 +18576,24 @@ async function loadSkillFromMarkdown(filePath, options) {
         prompt: body.trim(),
         tools: meta.allowedTools !== undefined ? { allowed: meta.allowedTools } : undefined,
         rootDir: (0,node_path__WEBPACK_IMPORTED_MODULE_1__.dirname)(filePath),
+        plugin: readPluginName(meta['metadata'], filePath, options?.onWarning),
     };
+}
+/**
+ * Read `metadata.warden-plugin`. Only built-in plugins can be named; an
+ * unknown name is dropped with a warning so a skill written for a newer
+ * Warden still loads.
+ */
+function readPluginName(metadata, filePath, onWarning) {
+    if (typeof metadata !== 'object' || metadata === null)
+        return undefined;
+    const name = metadata['warden-plugin'];
+    if (name === undefined)
+        return undefined;
+    if (typeof name === 'string' && (0,_plugins_index_js__WEBPACK_IMPORTED_MODULE_5__/* .isBuiltinPlugin */ .F)(name))
+        return name;
+    onWarning?.(`Ignoring unknown warden-plugin ${JSON.stringify(name)} in ${filePath}`);
+    return undefined;
 }
 /**
  * Load a skill from a file (agentskills.io format .md files).
@@ -18381,7 +18757,7 @@ async function resolveEntry(nameOrPath, repoRoot, options, config) {
         return resolver(remote, nameOrPath, { offline });
     }
     // 2. Direct path resolution
-    if ((0,_utils_path_js__WEBPACK_IMPORTED_MODULE_5__/* .isPathLike */ .RA)(nameOrPath)) {
+    if ((0,_utils_path_js__WEBPACK_IMPORTED_MODULE_6__/* .isPathLike */ .RA)(nameOrPath)) {
         const resolvedPath = resolveSkillPath(nameOrPath, repoRoot);
         const markerPath = (0,node_path__WEBPACK_IMPORTED_MODULE_1__.join)(resolvedPath, config.markerFile);
         if ((0,node_fs__WEBPACK_IMPORTED_MODULE_2__.existsSync)(markerPath)) {
