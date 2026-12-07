@@ -318,7 +318,8 @@ function attachSourceSnippets(findings: Finding[], hunkCtx: HunkWithContext): Fi
 /**
  * Analyze a single hunk with retry logic for transient failures.
  */
-async function analyzeHunk(
+/** Review one hunk with a skill's agent: prompt, retries, findings extraction, and trace. */
+export async function analyzeHunk(
   skill: SkillDefinition,
   hunkCtx: HunkWithContext,
   repoPath: string,
@@ -810,7 +811,8 @@ async function analyzeHunk(
 /**
  * Format a hunk's line range as a display string (e.g. "10-20" or "10").
  */
-function formatHunkLineRange(hunk: HunkWithContext): string {
+/** The new-side line range of a hunk, such as `10-14`. */
+export function formatHunkLineRange(hunk: HunkWithContext): string {
   const start = hunk.hunk.newStart;
   const end = start + hunk.hunk.newCount - 1;
   return start === end ? `${start}` : `${start}-${end}`;
@@ -819,7 +821,7 @@ function formatHunkLineRange(hunk: HunkWithContext): string {
 /**
  * Attach elapsed time to findings if skill start time is available.
  */
-function attachElapsedTime(findings: Finding[], skillStartTime: number | undefined): void {
+export function attachElapsedTime(findings: Finding[], skillStartTime: number | undefined): void {
   if (skillStartTime === undefined) return;
   const elapsedMs = Date.now() - skillStartTime;
   for (const finding of findings) {
@@ -994,6 +996,69 @@ export async function analyzeFile(
 }
 
 /**
+ * The error for a run where the agent could not review anything: every chunk
+ * failed and no finding came back, or the stop switch tripped. Undefined when
+ * the run is fine. Callers that throw keep their exception-based contract;
+ * the CLI turns the same facts into a failure record instead.
+ */
+export function allChunksFailedError(args: {
+  chunks: number;
+  failures: number;
+  findings: number;
+  hunkFailures: HunkFailure[];
+  traces: HunkTrace[];
+  options: SkillRunnerOptions;
+}): SkillRunnerError | undefined {
+  const { chunks, failures, findings, hunkFailures, options } = args;
+  const circuitReason = options.circuitBreaker?.reason;
+  if (circuitReason && failures > 0 && findings === 0) {
+    return new SkillRunnerError(circuitReason.message, {
+      code: circuitReason.code,
+      providerContext: options.circuitBreaker?.providerContextFor(options),
+    });
+  }
+  if (failures === 0 || failures !== chunks || findings > 0) return undefined;
+
+  const plural = chunks === 1 ? '' : 's';
+  const extractionFailures = hunkFailures.filter((failure) => failure.type === 'extraction');
+  if (
+    extractionFailures.length === hunkFailures.length
+    && extractionFailures.every((failure) => isExtractionErrorCode(failure.code))
+  ) {
+    const extractionCodes = [...new Set(extractionFailures.map((failure) => failure.code))];
+    const primaryCode = extractionCodes[0];
+    if (primaryCode) {
+      return new SkillRunnerError(
+        `Findings extraction failed for all ${chunks} chunk${plural} (${extractionCodes.join(', ')}).`,
+        { code: primaryCode, hunkFailures },
+      );
+    }
+  }
+
+  const analysisFailures = hunkFailures.filter((failure) => failure.type === 'analysis');
+  const traces = args.traces.length > 0 ? args.traces : undefined;
+  if (analysisFailures.length > 0 && analysisFailures.every((failure) => failure.code === 'invalid_model_selector')) {
+    return new SkillRunnerError(
+      analysisFailures[0]?.message ?? 'Invalid Pi model selector.',
+      { code: 'invalid_model_selector' },
+    );
+  }
+  if (analysisFailures.length > 0 && analysisFailures.every((failure) => failure.code === 'provider_unavailable')) {
+    return new SkillRunnerError(
+      `Provider unavailable: all ${chunks} chunk${plural} failed to analyze. Warden stopped early.`,
+      { code: 'provider_unavailable', traces },
+    );
+  }
+  const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
+  return new SkillRunnerError(
+    `All ${chunks} chunk${plural} failed to analyze` +
+    `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
+    `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`,
+    { code: 'all_hunks_failed', traces },
+  );
+}
+
+/**
  * Generate a summary of findings.
  */
 export function generateSummary(skillName: string, findings: Finding[]): string {
@@ -1039,7 +1104,6 @@ export async function runSkill(
         'gen_ai.agent.name': skill.name,
         ...(options.triggerName ? { 'warden.trigger.name': options.triggerName } : {}),
         'warden.file.count': context.pullRequest?.files.length ?? 0,
-        ...(options.reviewer ? { 'warden.plugin.name': options.reviewer } : {}),
       },
     },
     async (span) => {
@@ -1050,8 +1114,7 @@ export async function runSkill(
           span.setAttribute('warden.plugin.name', report.pluginSelect.plugin);
           span.setAttribute('warden.plugin.skipped_hunks', report.pluginSelect.skippedHunks);
         }
-        // A reviewer's report carries this run's usage, so emit metrics once there.
-        if (!options.reviewer) emitSkillMetrics(report);
+        emitSkillMetrics(report);
         return report;
       } catch (error) {
         span.setAttribute('warden.finding.count', 0);
@@ -1253,58 +1316,15 @@ async function runSkillAnalysis(
   // Count both analysis and extraction failures: each hunk contributes to
   // at most one (analyzeFile makes them mutually exclusive), and an
   // extraction-only failure scenario would otherwise slip through silently.
-  const totalAttemptFailures = totalFailedHunks + totalFailedExtractions;
-  const circuitReason = options.circuitBreaker?.reason;
-  if (circuitReason && totalAttemptFailures > 0 && allFindings.length === 0) {
-    throw new SkillRunnerError(circuitReason.message, {
-      code: circuitReason.code,
-      providerContext: options.circuitBreaker?.providerContextFor(options),
-    });
-  }
-  if (totalAttemptFailures > 0 && totalAttemptFailures === totalHunks && allFindings.length === 0) {
-    const extractionFailures = allHunkFailures.filter((failure) => failure.type === 'extraction');
-    if (
-      extractionFailures.length === allHunkFailures.length
-      && extractionFailures.every((failure) => isExtractionErrorCode(failure.code))
-    ) {
-      const extractionCodes = [...new Set(extractionFailures.map((failure) => failure.code))];
-      const primaryCode = extractionCodes[0];
-      if (primaryCode) {
-        throw new SkillRunnerError(
-          `Findings extraction failed for all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} (${extractionCodes.join(', ')}).`,
-          { code: primaryCode, hunkFailures: allHunkFailures },
-        );
-      }
-    }
-
-    const analysisFailures = allHunkFailures.filter((failure) => failure.type === 'analysis');
-    const traces = allTraces.length > 0 ? allTraces : undefined;
-    if (
-      analysisFailures.length > 0
-      && analysisFailures.every((failure) => failure.code === 'invalid_model_selector')
-    ) {
-      throw new SkillRunnerError(
-        analysisFailures[0]?.message ?? 'Invalid Pi model selector.',
-        { code: 'invalid_model_selector' },
-      );
-    }
-    if (
-      analysisFailures.length > 0
-      && analysisFailures.every((failure) => failure.code === 'provider_unavailable')
-    ) {
-      throw new SkillRunnerError(
-        `Provider unavailable: all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze. Warden stopped early.`,
-        { code: 'provider_unavailable', traces },
-      );
-    }
-    const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
-    throw new SkillRunnerError(
-      `All ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze` +
-      `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
-      `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`,
-      { code: 'all_hunks_failed', traces },
-    );
-  }
+  const failure = allChunksFailedError({
+    chunks: totalHunks,
+    failures: totalFailedHunks + totalFailedExtractions,
+    findings: allFindings.length,
+    hunkFailures: allHunkFailures,
+    traces: allTraces,
+    options,
+  });
+  if (failure) throw failure;
 
   let finalFindings = allFindings;
   let verifierRejections: VerifierRejections | undefined;

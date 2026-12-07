@@ -2,17 +2,19 @@
 
 Warden gives you two ways to build a reviewer:
 
-- **A skill** (`SKILL.md`). You write what to look for, and Warden's built-in
-  review loop does the rest: it picks hunks, groups them, runs the skill as an
+- **A skill** (`SKILL.md`). You write what to look for, and Warden's default
+  review does the rest: it picks hunks, groups them, runs the skill as an
   agent on each group, then checks the findings. Use a skill unless you need
   to change how the review runs.
-- **A plugin**. Code that owns the whole review. Warden hands it the pull
-  request and a set of tools, and the plugin returns findings. How it gets
-  there is up to the plugin: a quick check first, one pass per file, several
-  concerns in one pass, plain rules, or anything else.
+- **A plugin**. Code that changes how the review runs. A review is a few
+  steps, and each one is a hook with a default: `select` picks hunks,
+  `chunk` groups them, `reviewChunk` reviews one group, and `review` runs
+  the whole thing. A plugin sets the hooks it wants to change and keeps the
+  rest. It can change one step, such as which hunks to skip, or write its
+  own `review` and do anything: a quick check first, one pass per file,
+  several concerns in one pass, or plain rules.
 
-So a plugin is not a way to tweak a skill. If the built-in loop does what you
-want, write a skill. A plugin is for building a different kind of reviewer.
+If the default review does what you want, write a skill.
 
 Warden's job for a plugin is the parts every reviewer needs: a clean view of
 the pull request, code tools, model access with a budget, and checking,
@@ -22,22 +24,24 @@ deduping, and posting the findings.
 
 Built:
 
-- `@sentry/warden-plugin-api`: the contract and `defineWardenPlugin`.
+- `@sentry/warden-plugin-api`: the contract, the default hooks, and
+  `defineWardenPlugin`.
 - `@sentry/warden-plugin-security` and `@sentry/warden-plugin-code-review`:
-  each ships its skill and a `select` hook that skips hunks the skill would
-  never report on. Until a plugin replaces the built-in skill of the same name,
-  its skill files must match the built-in skill, which a test checks.
+  each ships its skill and an old-style `select` hook that skips hunks the
+  skill would never report on. Until a plugin replaces the built-in skill of
+  the same name, its skill files must match the built-in skill, which a test
+  checks.
 - Registration through the SDK: `runSkill` and `runLocalSkill` take
   `plugins`. The evals register the plugins this way.
-- The reviewer entry point: `review(pr, warden)` and the `warden` toolkit.
-  The SDK runs a reviewer with `runReviewer` and `runLocalReviewer`, and
-  turns its result into the same report a skill produces, so comments,
-  check runs, dedupe, and incremental review work the same way.
+- The reviewer hooks and the `warden` toolkit. The SDK runs a reviewer with
+  `runReviewer` and `runLocalReviewer`, and turns its result into the same
+  report a skill produces, so comments, check runs, dedupe, and incremental
+  review work the same way.
 
-`select` is a stopgap. It changes one step of the built-in loop, which is
-what this spec says plugins are not for. It stays until the reviewer entry
-point below lands, then becomes the first line of the security and
-code-review reviewers. See [Build order](#build-order).
+The old `select` hook (`hooks.select` next to a `skills` list) is a stopgap.
+It reaches into the skill loop instead of being a step of the plugin's own
+review. It goes away when the two plugins set the new `select` hook and keep
+the default `review`. See [Build order](#build-order).
 
 Not built yet: the `[plugins.<name>]` section in `warden.toml` with
 per-plugin `options`, and bundling first-party plugins into the action.
@@ -56,41 +60,92 @@ and traces.
 
 ## What a plugin looks like
 
+Most plugins change one step. This one skips hunks that only touch comments
+or tests, and keeps the default review for everything else:
+
+```ts
+import { defineWardenPlugin } from '@sentry/warden-plugin-api';
+
+export default defineWardenPlugin({
+  name: 'security',
+  // The package directory, where the plugin's own skills/ live.
+  root: import.meta.url,
+  // The skill the default reviewChunk runs on each chunk.
+  skill: 'security-review',
+
+  select(hunk, file) {
+    if (hunk.reviewedBefore || hunk.commentOnly) return false;
+    return !file.path.includes('/test/');
+  },
+});
+```
+
+A plugin that needs its own flow writes `review`. It can still call the
+other hooks, so the flow stays easy to follow:
+
 ```ts
 import { defineWardenPlugin } from '@sentry/warden-plugin-api';
 import { z } from 'zod';
 
 export default defineWardenPlugin({
-  name: 'security',
-  // The package directory, where the plugin's own skills/ live.
-  root: new URL('..', import.meta.url),
+  name: 'security-quick',
+  root: import.meta.url,
+  skill: 'security-review',
   // The plugin's own settings. Any object with a `parse` method works, such
   // as a zod schema.
-  options: z.object({ quickCheck: z.boolean().default(false) }),
+  options: z.object({ quickCheck: z.boolean().default(true) }),
 
   async review(pr, warden) {
     const findings = [];
     for (const file of pr.files) {
-      // Anything goes here: rules, a quick check, one agent per file,
-      // or the built-in loop on the files you pick.
       if (warden.options.quickCheck) {
-        // warden.ask uses the models from warden.toml unless told otherwise.
+        const answer = await warden.ask(`Could ${file.path} have a security bug? Answer yes or no.`);
+        if (!answer.toLowerCase().startsWith('yes')) continue;
+      }
+      const hunks = file.hunks.filter((hunk) => this.select(hunk, file));
+      for (const chunk of await this.chunk(file, hunks, warden)) {
+        findings.push(...(await this.reviewChunk(chunk, warden)));
       }
     }
-    return { findings };
+    return { findings: await warden.verify(findings) };
   },
 });
 ```
 
+The default `review` is this loop, from
+`packages/warden-plugin-api/src/review.ts`:
+
+```ts
+async function review(this: WardenPlugin, pr: ReviewPullRequest, warden: WardenToolkit<unknown>): Promise<ReviewResult> {
+  const chunks: ReviewChunk[] = [];
+  for (const file of pr.files) {
+    const hunks = file.hunks.filter((hunk) => this.select(hunk, file));
+    chunks.push(...(await this.chunk(file, hunks, warden)));
+  }
+  const found = await Promise.all(chunks.map((chunk) => this.reviewChunk(chunk, warden)));
+  return { findings: await warden.verify(found.flat()) };
+}
+```
+
+A test keeps this copy the same as the code.
+
+| Hook | Does | Default |
+|------|------|---------|
+| `select(hunk, file)` | keep or skip a hunk | skip hunks an earlier run already reviewed |
+| `chunk(file, hunks, warden)` | group a file's kept hunks into chunks | `warden.chunk(file, hunks)`: split big hunks, join nearby small ones |
+| `reviewChunk(chunk, warden)` | review one chunk and return findings | `warden.runSkill(this.skill, chunk)`: run the plugin's skill as an agent |
+| `review(pr, warden)` | review the pull request and return findings | the loop above |
+
 - A plugin is one reviewer. A `[plugins.<name>]` section in `warden.toml`
   loads it and turns it on. See [Configuration](#configuration).
-- `review` gets the pull request and the `warden` toolkit, and returns
-  findings. It runs once per run, not once per hunk.
+- `review` runs once per run, not once per hunk. The default reviews all
+  chunks at the same time; Warden limits how many model calls run at once.
+- Write hooks as methods, not arrow functions, so `this` is the plugin.
 - A plugin can ship `SKILL.md` files and other prompt files in its package.
-  They are just files it reads; Warden does not run them unless the plugin
-  asks it to.
-- `@sentry/warden-plugin-api` holds only types, `defineWardenPlugin`, and
-  validation. Plugins depend on it, never on `@sentry/warden`.
+  `skill` and `warden.runSkill` look in its `skills/` directory first.
+- `@sentry/warden-plugin-api` holds only types, the default hooks,
+  `defineWardenPlugin`, and validation. Plugins depend on it, never on
+  `@sentry/warden`.
 - `defineWardenPlugin` checks the name and shape when the module loads, so a
   bad plugin fails at startup, not mid-run. Two loaded plugins cannot share a
   name.
@@ -108,15 +163,18 @@ size limits. A reviewer never sees a file the config excludes.
 |-------|----|
 | `pr.title`, `pr.body`, `pr.base`, `pr.head` | the pull request and its two commits |
 | `pr.files` | changed files: path, status, language, and hunks |
-| `file.hunks` | diff hunks, each with line numbers, lines, and `commentOnly` |
+| `file.hunks` | diff hunks, each with line numbers, lines, `commentOnly`, and `reviewedBefore` |
 | `file.before()`, `file.after()` | the whole file on each side, read when asked. `before()` is rebuilt from `after()` and the diff, so it needs no git history and follows renames |
-| `pr.reviewedBefore(file, hunk)` | true when an earlier run already reviewed this hunk with this reviewer |
 
 `commentOnly` is true when a hunk changes only comments or whitespace. Warden
 sets it by parsing the old and new file, because code that sees only the hunk
 cannot tell a comment from a string that looks like one. Line breaks, Python
 indentation, and tool comments such as `@ts-expect-error` or `# noqa` count as
 code. Warden parses TypeScript and Python. Other languages are never flagged.
+Warden parses a file only when a reviewer reads `commentOnly`.
+
+`reviewedBefore` is true when an earlier run already reviewed the hunk with
+this reviewer. The default `select` skips those hunks.
 
 ### The toolkit (`warden`)
 
@@ -126,33 +184,32 @@ code. Warden parses TypeScript and Python. Other languages are never flagged.
 | `warden.search(text)` | finds lines with `text` at the head commit, within the ignore rules: `{ matches, truncated }` |
 | `warden.ask(question, options)` | asks a model one question, with no tools |
 | `warden.runAgent(prompt, options)` | runs a prompt as an agent that can read the repo |
-| `warden.runSkill(skill, files)` | runs the built-in review loop for a skill on the files or hunks you pass |
-| `warden.chunk(file)` | the built-in way to split and merge a file's hunks |
-| `warden.verify(findings, skill)` | the built-in second look that drops weak findings |
+| `warden.chunk(file, hunks)` | splits big hunks and joins nearby small ones, the way Warden does for skills |
+| `warden.runSkill(skill, chunk)` | reviews one chunk with a skill's agent, the way Warden does for skills |
+| `warden.verify(findings, skill)` | Warden's check of a reviewer's findings: merge duplicates, drop the ones a second look does not confirm, and join one problem found in several places |
 | `warden.log(...)` | adds a line to the reviewer's trace |
 | `warden.options` | the plugin's own settings from `warden.toml`, already checked |
 | `warden.models` | the model settings that apply to this reviewer: `agent` (model, turns, effort) and `auxiliary` (the cheaper model for one-off questions) |
 | `warden.settings` | the shared settings that apply to this reviewer, such as `paths`, `failOn`, `minConfidence`, and `verification` |
 
-`warden.runSkill` is the built-in loop as a function. A plugin can start as
-"the built-in loop on fewer files" and change one piece at a time, while
-staying a full reviewer.
-
-- To review fewer hunks, pass files from `pr.files` with fewer hunks, such
-  as `{ ...file, hunks: file.hunks.filter(keep) }`. Warden matches hunks by
-  identity, so they must come from `pr.files`.
-- `runSkill` leaves out hunks that `pr.reviewedBefore` reports, like the
-  built-in loop does.
+- `warden.chunk` and `warden.runSkill` are the default `chunk` and
+  `reviewChunk`. Hunks passed to `warden.chunk` must come from `file.hunks`.
+  `warden.runSkill` takes any chunk for a file in `pr.files`, including one
+  a plugin built itself.
 - `skill` is looked up in the plugin's own `skills/` directory first (the
   plugin passes its package directory as `root`), then as a built-in skill
   name or a path.
-- `warden.verify` checks findings against the skill you name, or a generic
-  "is this a real problem" bar when you name none. It does nothing when
-  `verification` is off.
+- `warden.runSkill` records a chunk the agent could not review as failed and
+  returns no findings for it, like the default review always has. When every
+  chunk the agent tried failed, the run fails.
+- `warden.verify` checks findings against the skill you name, the plugin's
+  `skill` when you name none, or a generic "is this a real problem" bar when
+  the plugin has no skill. The second look is skipped when `verification` is
+  off; merging duplicates still runs.
 - `warden.ask` returns the model's answer as text. `warden.runAgent` returns
   the agent's final answer as text. Both throw when the model call fails,
   after Warden's retries. Auth and provider failures also count toward the
-  run's stop switch, the same as in the built-in loop.
+  run's stop switch, the same as for skills.
 - Errors are loud. A tool returns a result with a reason for normal outcomes,
   such as a missing file, and throws for real failures, such as git failing
   or hunks that did not come from `pr.files`. Warden logs findings it drops
@@ -173,7 +230,7 @@ just the hunks left out. Warden logs this, with the count.
 
 ## What stays in Warden
 
-Whatever a reviewer does:
+Whatever a reviewer does, these run outside its hooks:
 
 - **Before it runs:** triggers, ignore rules, size limits, and the config
   that turns it on.
@@ -183,29 +240,42 @@ Whatever a reviewer does:
   turn limit, the run's shared limit on model calls at once, and the run's
   stop switch (abort and the provider circuit breaker). There is no cost cap
   per reviewer yet.
-- **After it returns:** Warden drops and counts any finding that points
-  outside the pull request's changed files. It dedupes against existing
-  comments, posts comments and the check run, and records what was covered so
-  the next push can skip it.
+- **After it returns:** Warden checks the findings' shape, drops and counts
+  any finding that points outside the pull request's changed files, and
+  fails the run when every chunk the agent tried failed. It applies
+  `reportOn`, `minConfidence`, and `maxFindings`, dedupes against other
+  reviewers and existing comments, posts comments and the check run, and
+  records what was covered so the next push can skip it.
 - **Traces:** the reviewer gets a span with the plugin name, and
   every model call inside it is a child span.
 
-Verification is a tool, not a fixed step. The built-in loop calls
-`warden.verify`, and a plugin reviewer calls it when it wants to.
+Two steps sit inside the default `review` instead, because they need the
+reviewer's findings before Warden sees them:
+
+- `warden.verify` merges a reviewer's own duplicate findings before the
+  second look, so Warden does not pay to check the same finding twice.
+  Dedupe across reviewers still happens after.
+- The second look itself is a tool, not a fixed step. The default `review`
+  calls `warden.verify`, and a plugin with its own `review` calls it when it
+  wants to.
 
 ## Build order
 
-1. **Reviewer entry point.** `review(pr, warden)` with `warden.runSkill`,
-   `warden.ask`, `warden.runAgent`, and file access. Move the built-in loop
-   behind `warden.runSkill` so plugins and skills share it.
-2. **Port the two plugins.** The security and code-review reviewers become
-   `warden.runSkill` on the hunks their `select` rules keep. Behavior and
-   evals should not change. Then remove the `select` hook. Their check runs
+1. **Reviewer hooks.** `review`, `select`, `chunk`, and `reviewChunk`, each
+   with a default, and the `warden` toolkit: `runSkill`, `chunk`, `verify`,
+   `ask`, `runAgent`, and file access. The default `review` is a short loop
+   over the other hooks.
+2. **Skills run as reviewers.** A `SKILL.md` skill runs through a built-in
+   reviewer whose hooks are all defaults, so plugins and skills share one
+   code path.
+3. **Port the two plugins.** The security and code-review plugins set
+   `select` to their current rules and keep the default `review`. Behavior
+   and evals should not change. Then remove the old `select` hook. Their check runs
    change from `security-review` and `code-review` to the plugin names, so
    the first run after the switch reviews everything again.
-3. **Experiments.** Each is a variant of one of those reviewers (see
+4. **Experiments.** Each is a variant of one of those reviewers (see
    [Planned experiments](#planned-experiments)).
-4. **Load from `warden.toml`**: the `[plugins.<name>]` section, shared
+5. **Load from `warden.toml`**: the `[plugins.<name>]` section, shared
    settings, and `options`. Bundle first-party plugins into the action.
 
 ## Configuration
@@ -320,8 +390,8 @@ experiment is a reviewer variant that targets one of these:
 
 | Experiment | How the reviewer does it |
 |------------|--------------------------|
-| Skip what can never matter | drop tests, fixtures, vendored code, migrations, and comment-only hunks, then `warden.runSkill` on the rest (today's `select` rules) |
-| Quick check before review | `warden.ask` whether each file could contain what the reviewer looks for, then `warden.runSkill` on the yes files |
+| Skip what can never matter | drop tests, fixtures, vendored code, migrations, and comment-only hunks, as a `select` hook (today's rules), with the default `review` |
+| Quick check before review | `warden.ask` whether each file could contain what the reviewer looks for, then the default steps on the yes files |
 | One pass per file | one `warden.runAgent` per file, with all of its hunks, instead of one per hunk |
 | Several concerns in one pass | one reviewer that reads each file once and checks it for several concerns, such as security and bugs |
 | Findings a rule can prove | rule findings added to the reviewer's own |

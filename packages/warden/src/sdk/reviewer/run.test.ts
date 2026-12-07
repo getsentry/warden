@@ -4,18 +4,20 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { defineWardenPlugin, type ReviewFile, type WardenToolkit } from '@sentry/warden-plugin-api';
-import type { EventContext, FileChange, SkillReport } from '../../types/index.js';
+import type { EventContext, FileChange } from '../../types/index.js';
+import type { HunkWithContext } from '../../diff/index.js';
+import type { HunkAnalysisResult } from '../types.js';
 import { clearFileCache } from '../../diff/index.js';
 import { incompleteReason } from '../../action/incremental.js';
 import type { Runtime } from '../runtimes/index.js';
-import { runReviewer } from './run.js';
+import { reviewWith, runReviewer } from './run.js';
 
-const runSkillMock = vi.hoisted(() => vi.fn());
+const analyzeHunkMock = vi.hoisted(() => vi.fn());
 const runtimeMock = vi.hoisted(() => ({ runSkill: vi.fn(), runAuxiliary: vi.fn(), runSynthesis: vi.fn() }));
 
 vi.mock('../analyze.js', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  runSkill: runSkillMock,
+  analyzeHunk: analyzeHunkMock,
 }));
 vi.mock('../runtimes/index.js', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -97,19 +99,18 @@ afterEach(() => {
   clearFileCache();
 });
 
-function skillReport(overrides: Partial<SkillReport> = {}): SkillReport {
-  return { skill: 'security-review', summary: '', findings: [], usage: usage(0.5), ...overrides };
+function hunkResult(overrides: Partial<HunkAnalysisResult> = {}): HunkAnalysisResult {
+  return { findings: [], usage: usage(0.5), failed: false, extractionFailed: false, ...overrides };
 }
 
 describe('runReviewer', () => {
   it('hands the reviewer the filtered pull request', async () => {
-    const seen: { files: string[]; app?: ReviewFile; reviewed: boolean[] } = { files: [], reviewed: [] };
+    const seen: { files: string[]; app?: ReviewFile } = { files: [] };
     const plugin = defineWardenPlugin({
       name: 'probe',
       async review(pr) {
         seen.files = pr.files.map((file) => file.path);
         seen.app = pr.files.find((file) => file.path === 'src/app.ts');
-        seen.reviewed = seen.app?.hunks.map((hunk) => pr.reviewedBefore(seen.app!, hunk)) ?? [];
         expect(pr.title).toBe('Change limits');
         expect(pr.base.ref).toBe('main');
         return { findings: [] };
@@ -120,7 +121,7 @@ describe('runReviewer', () => {
 
     expect(seen.files).toEqual(['src/app.ts', 'src/other.ts']);
     expect(seen.app?.hunks.map((hunk) => hunk.commentOnly)).toEqual([true, false]);
-    expect(seen.reviewed).toEqual([false, true]);
+    expect(seen.app?.hunks.map((hunk) => hunk.reviewedBefore)).toEqual([false, true]);
     expect(await seen.app?.before()).toContain('// old note');
     expect(await seen.app?.after()).toContain('// new note');
     expect(report.skill).toBe('probe');
@@ -128,30 +129,85 @@ describe('runReviewer', () => {
     expect(report.plugin).toEqual({ name: 'probe', droppedFindings: 0, uncoveredHunks: 0 });
   });
 
-  it('runs the built-in loop on the hunks the reviewer passes', async () => {
-    runSkillMock.mockResolvedValue(skillReport({
-      findings: [{ id: 'a', severity: 'high', title: 'Bug', description: 'd', location: { path: 'src/app.ts', startLine: 24 } }],
-      failedHunks: 1,
-    }));
+  it('runs the default loop: select, chunk, reviewChunk, then verify', async () => {
+    const reviewed: HunkWithContext[] = [];
+    analyzeHunkMock.mockImplementation(async (_skill, hunk: HunkWithContext) => {
+      reviewed.push(hunk);
+      return hunkResult({
+        findings: [{ id: 'a', severity: 'high', title: 'Bug', description: 'd', location: { path: 'src/app.ts', startLine: 24 } }],
+      });
+    });
     const plugin = defineWardenPlugin({
       name: 'security',
-      async review(pr, warden) {
-        const files = pr.files.map((file) => ({ ...file, hunks: file.hunks.filter((hunk) => !hunk.commentOnly) }));
-        return { findings: await warden.runSkill('security-review', files) };
+      skill: 'security-review',
+      select(hunk) {
+        return !hunk.commentOnly && !hunk.reviewedBefore;
       },
     });
 
-    const report = await runReviewer(plugin, context, { skipHunks: new Map([['src/other.ts', new Set([0])]]) });
+    const report = await runReviewer(plugin, context, {
+      skipHunks: new Map([['src/other.ts', new Set([0])]]),
+      verifyFindings: false,
+    });
 
-    const [skill, innerContext, options] = runSkillMock.mock.calls[0]!;
-    expect(skill.name).toBe('security-review');
-    expect(innerContext.pullRequest.files.map((f: FileChange) => f.filename)).toEqual(['src/app.ts', 'src/other.ts']);
-    expect(options.skipHunks).toEqual(new Map([['src/app.ts', new Set([0])], ['src/other.ts', new Set([0])]]));
-    expect(options.reviewer).toBe('security');
+    expect(reviewed.map((hunk) => [hunk.filename, hunk.hunk.newStart])).toEqual([['src/app.ts', 20]]);
+    expect(analyzeHunkMock.mock.calls[0]![0].name).toBe('security-review');
     expect(report.findings.map((f) => f.title)).toEqual(['Bug']);
     expect(report.usage?.costUSD).toBe(0.5);
+    expect(report.files?.map((file) => file.filename)).toEqual(['src/app.ts', 'src/other.ts']);
+  });
+
+  it('records failed chunks and fails the run when every chunk fails', async () => {
+    analyzeHunkMock
+      .mockResolvedValueOnce(hunkResult({ failed: true, failureCode: 'provider_unavailable', failureMessage: 'down' }))
+      .mockResolvedValueOnce(hunkResult({ findings: [{ id: 'b', severity: 'low', title: 'Nit', description: 'd', location: { path: 'src/other.ts', startLine: 1 } }] }));
+    const plugin = defineWardenPlugin({ name: 'two', skill: 'security-review' });
+
+    const report = await runReviewer(plugin, context, { verifyFindings: false });
+
     expect(report.failedHunks).toBe(1);
+    expect(report.hunkFailures?.[0]).toMatchObject({ type: 'analysis', code: 'provider_unavailable' });
     expect(incompleteReason(report)).toBe('1 hunk failed to analyze');
+
+    analyzeHunkMock.mockResolvedValue(hunkResult({ failed: true, failureCode: 'provider_unavailable', failureMessage: 'down' }));
+    const outcome = await reviewWith(plugin, context, { verifyFindings: false });
+    expect(outcome.failure?.chunks).toBe(2);
+    await expect(runReviewer(plugin, context, { verifyFindings: false })).rejects.toThrow('Provider unavailable: all 2 chunks failed');
+  });
+
+  it('lets a custom review call the same hooks', async () => {
+    const seen: string[] = [];
+    const plugin = defineWardenPlugin({
+      name: 'custom',
+      select(hunk) {
+        return !hunk.commentOnly;
+      },
+      async reviewChunk(chunk) {
+        seen.push(`${chunk.path}:${chunk.newStart}`);
+        return [{ severity: 'low', title: `Looked at ${chunk.path}`, description: 'd', location: { path: chunk.path, startLine: chunk.newStart } }];
+      },
+      async review(pr, warden) {
+        const findings = [];
+        for (const file of pr.files) {
+          const hunks = file.hunks.filter((hunk) => this.select(hunk, file));
+          for (const chunk of await this.chunk(file, hunks, warden)) {
+            findings.push(...(await this.reviewChunk(chunk, warden)));
+          }
+        }
+        return { findings };
+      },
+    });
+
+    const report = await runReviewer(plugin, context);
+
+    expect(seen).toEqual(['src/app.ts:20', 'src/other.ts:1']);
+    expect(report.findings).toHaveLength(2);
+    expect(analyzeHunkMock).not.toHaveBeenCalled();
+  });
+
+  it('asks for a skill when the default reviewChunk has none', async () => {
+    const plugin = defineWardenPlugin({ name: 'empty' });
+    await expect(runReviewer(plugin, context)).rejects.toThrow('needs a skill, or its own reviewChunk or review');
   });
 
   it('drops findings outside the reviewed files and fills in ids', async () => {

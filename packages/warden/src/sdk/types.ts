@@ -162,8 +162,6 @@ export interface SkillRunnerOptions {
   plugins?: readonly WardenPlugin[];
   /** Queue shared with other work in the run, which limits concurrent model calls. Defaults to a queue of `concurrency`. */
   analysisQueue?: AsyncWorkQueue;
-  /** Set when a plugin reviewer runs this skill through `warden.runSkill`. Its name tags the trace. */
-  reviewer?: string;
 }
 
 /** Raw hunk indexes (in patch order) to leave out of analysis, keyed by filename. */

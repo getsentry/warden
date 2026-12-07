@@ -1,11 +1,15 @@
 /**
  * Contract between Warden and its plugins. A plugin is exactly one reviewer:
- * Warden hands its `review` function the pull request and a toolkit, and the
- * reviewer returns findings. Plugins depend on this package, never on
+ * Warden hands its `review` hook the pull request and a toolkit, and the
+ * reviewer returns findings. Every hook has a default, so a plugin sets only
+ * the hooks it wants to change. Plugins depend on this package, never on
  * `@sentry/warden`, and this package depends on nothing.
  */
 
 import { fileURLToPath } from 'node:url';
+import { defaultHooks } from './review.js';
+
+export { defaultHooks } from './review.js';
 
 /** How bad a finding is. */
 export type Severity = 'high' | 'medium' | 'low';
@@ -53,6 +57,8 @@ export interface ReviewHunk {
    * cannot tell, such as for a language it does not parse.
    */
   commentOnly: boolean;
+  /** True when an earlier run already reviewed this hunk with this reviewer. */
+  reviewedBefore: boolean;
 }
 
 /** A changed file, as the reviewer sees it after Warden's filters. */
@@ -88,8 +94,6 @@ export interface ReviewPullRequest {
   base: ReviewCommit;
   head: ReviewCommit;
   files: readonly ReviewFile[];
-  /** True when an earlier run already reviewed this hunk with this reviewer. */
-  reviewedBefore(file: ReviewFile, hunk: ReviewHunk): boolean;
 }
 
 /** One match from `warden.search`. */
@@ -114,11 +118,17 @@ export type ReadFileResult =
   | { ok: true; text: string }
   | { ok: false; reason: ReadFileSkipReason };
 
-/** A piece of a file's diff as the built-in loop would send it to a model. */
+/**
+ * A piece of one file's diff that is reviewed in one go: one hunk, part of a
+ * big hunk, or nearby hunks joined together.
+ */
 export interface ReviewChunk {
   path: string;
+  oldStart: number;
+  oldCount: number;
   newStart: number;
   newCount: number;
+  header?: string;
   /** Unified diff lines, each with its ` `, `+`, or `-` prefix. */
   lines: readonly string[];
 }
@@ -173,17 +183,25 @@ export interface WardenToolkit<Options = undefined> {
   /** Run a prompt as an agent that can read the repo, and get its final answer as text. */
   runAgent(prompt: string, options?: AgentOptions): Promise<string>;
   /**
-   * Run the built-in review loop for a skill on these files. Pass files from
-   * `pr.files`, with fewer hunks to review fewer. The loop leaves out hunks
-   * `pr.reviewedBefore` reports. `skill` is a skill the plugin ships in its
-   * `skills/` directory, a built-in skill name, or a path to a skill.
+   * Review one chunk with a skill's agent, the way Warden reviews a SKILL.md
+   * skill, and get its findings. `skill` is a skill the plugin ships in its
+   * `skills/` directory, a built-in skill name, or a path to a skill. A chunk
+   * the agent could not review is recorded as failed and returns no findings.
+   * Throws when the run must stop, such as when the model login is wrong.
    */
-  runSkill(skill: string, files: readonly ReviewFile[]): Promise<ReviewFinding[]>;
-  /** Split and merge a file's hunks the way the built-in loop does. */
-  chunk(file: ReviewFile): ReviewChunk[];
+  runSkill(skill: string, chunk: ReviewChunk): Promise<ReviewFinding[]>;
   /**
-   * The built-in second look that drops weak findings. `skill` names the
-   * criteria to check against, as in `runSkill`. Returns the findings it kept.
+   * Split big hunks and join nearby small ones into chunks, the way Warden
+   * does for skills. `hunks` defaults to all of the file's hunks and must
+   * come from `file.hunks`.
+   */
+  chunk(file: ReviewFile, hunks?: readonly ReviewHunk[]): ReviewChunk[];
+  /**
+   * Warden's check of a reviewer's findings: merge duplicates, drop the ones
+   * a second look does not confirm, and join one problem found in several
+   * places. `skill` names the criteria to check against, as in `runSkill`,
+   * and defaults to the plugin's `skill`. The second look is skipped when
+   * `verification` is off. Returns the findings that are left.
    */
   verify(findings: readonly ReviewFinding[], skill?: string): Promise<ReviewFinding[]>;
   /** Add a line to the reviewer's trace. */
@@ -230,34 +248,55 @@ export interface PluginHunk {
   commentOnly: boolean;
 }
 
-/** A validated plugin, as `defineWardenPlugin` returns it. */
-export interface WardenPlugin<Options = unknown> {
+/**
+ * The steps of a review. `review` is the main hook and runs once per run.
+ * The default `review` is a short loop over the other three, so a plugin can
+ * change one step and keep the rest. A plugin that writes its own `review`
+ * can still call `this.select`, `this.chunk`, and `this.reviewChunk`. Write
+ * hooks as methods, not arrow functions, so `this` is the plugin.
+ */
+export interface ReviewHooks<Options = unknown> {
+  /** Keep or skip a hunk. The default skips hunks an earlier run already reviewed. */
+  select(hunk: ReviewHunk, file: ReviewFile): boolean;
+  /** Group a file's kept hunks into chunks. The default is `warden.chunk(file, hunks)`. */
+  chunk(file: ReviewFile, hunks: readonly ReviewHunk[], warden: WardenToolkit<Options>): ReviewChunk[] | Promise<ReviewChunk[]>;
+  /** Review one chunk. The default runs the plugin's `skill` with `warden.runSkill`. */
+  reviewChunk(chunk: ReviewChunk, warden: WardenToolkit<Options>): Promise<ReviewFinding[]>;
+  /** Review the pull request and return findings. The default is the loop in `review.ts`. */
+  review(pr: ReviewPullRequest, warden: WardenToolkit<Options>): Promise<ReviewResult>;
+}
+
+/** A validated plugin, as `defineWardenPlugin` returns it. Every hook is set, to the plugin's own or the default. */
+export interface WardenPlugin<Options = unknown> extends ReviewHooks<Options> {
   /** Lowercase id, such as `security`. Also the reviewer's name in config, check runs, and findings. */
   name: string;
   /** Filesystem path of the plugin package, where its `skills/` directory lives. */
   root?: string;
   options?: OptionsSchema<Options>;
-  /** Review the pull request and return findings. Runs once per run. */
-  review?(pr: ReviewPullRequest, warden: WardenToolkit<Options>): Promise<ReviewResult>;
+  /** The skill the default `reviewChunk` runs and `warden.verify` checks against. */
+  skill?: string;
   /** @deprecated Skills whose hunks the `select` hook filters. */
   skills: readonly string[];
   /** @deprecated */
   hooks: WardenPluginHooks;
 }
 
-/** Input to `defineWardenPlugin`. */
-export interface WardenPluginInput<Options = undefined> {
+/** Input to `defineWardenPlugin`. Hooks left out use the defaults. */
+export type WardenPluginInput<Options = undefined> = Partial<ReviewHooks<Options>> & ThisType<WardenPlugin<Options>> & {
   name: string;
   /** The plugin package directory, such as `new URL('..', import.meta.url)`. Needed to run shipped skills. */
   root?: string | URL;
   /** Schema for `[plugins.<name>.options]`. Without one, the plugin takes no options. */
   options?: OptionsSchema<Options>;
-  review?(pr: ReviewPullRequest, warden: WardenToolkit<Options>): Promise<ReviewResult>;
+  /** The skill the default `reviewChunk` runs, such as one in the plugin's `skills/` directory. */
+  skill?: string;
   /** @deprecated */
   skills?: readonly string[];
   /** @deprecated */
   hooks?: WardenPluginHooks;
-}
+};
+
+const HOOKS = ['select', 'chunk', 'reviewChunk', 'review'] as const;
 
 const NAME_RE = /^[a-z][a-z0-9-]*$/;
 
@@ -273,16 +312,18 @@ export function defineWardenPlugin<Options = undefined>(input: WardenPluginInput
   if (!NAME_RE.test(input.name)) {
     throw new Error(`Warden plugin name ${JSON.stringify(input.name)} must be a lowercase identifier.`);
   }
-  if (input.review !== undefined && typeof input.review !== 'function') {
-    throw new Error(`${label} review must be a function.`);
+  for (const hook of HOOKS) {
+    if (input[hook] !== undefined && typeof input[hook] !== 'function') {
+      throw new Error(`${label} ${hook} must be a function.`);
+    }
   }
   if (input.options !== undefined && typeof input.options?.parse !== 'function') {
     throw new Error(`${label} options must have a parse method.`);
   }
-  const skills = input.skills ?? [];
-  if (!input.review && skills.length === 0) {
-    throw new Error(`${label} must define review.`);
+  if (input.skill !== undefined && (typeof input.skill !== 'string' || input.skill.length === 0)) {
+    throw new Error(`${label} skill must be a skill name or path.`);
   }
+  const skills = input.skills ?? [];
   for (const skill of skills) {
     if (!NAME_RE.test(skill)) {
       throw new Error(`${label} skill name ${JSON.stringify(skill)} must be a lowercase identifier.`);
@@ -300,10 +341,14 @@ export function defineWardenPlugin<Options = undefined>(input: WardenPluginInput
     name: input.name,
     ...(root !== undefined && { root }),
     ...(input.options && { options: input.options }),
-    ...(input.review && { review: input.review }),
+    ...(input.skill !== undefined && { skill: input.skill }),
+    select: input.select ?? defaultHooks.select,
+    chunk: input.chunk ?? defaultHooks.chunk,
+    reviewChunk: input.reviewChunk ?? defaultHooks.reviewChunk,
+    review: input.review ?? defaultHooks.review,
     skills: [...skills],
     hooks: { ...hooks },
-  };
+  } as WardenPlugin<Options>;
 }
 
 /**

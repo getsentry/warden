@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defineWardenPlugin, parseWardenPluginOptions } from './index.js';
+import { defaultHooks, defineWardenPlugin, parseWardenPluginOptions } from './index.js';
 
 const review = async () => ({ findings: [] });
 
@@ -11,9 +11,27 @@ describe('defineWardenPlugin', () => {
     expect(plugin.review).toBe(review);
   });
 
-  it('still accepts the select hook until the plugins become reviewers', () => {
+  it('fills in the default hooks a plugin leaves out', () => {
     const select = () => true;
-    expect(defineWardenPlugin({ name: 'security', skills: ['security-review'], hooks: { select } })).toEqual({
+    const plugin = defineWardenPlugin({ name: 'security', skill: 'security-review', select });
+    expect(plugin.select).toBe(select);
+    expect(plugin.skill).toBe('security-review');
+    expect(plugin.chunk).toBe(defaultHooks.chunk);
+    expect(plugin.reviewChunk).toBe(defaultHooks.reviewChunk);
+    expect(plugin.review).toBe(defaultHooks.review);
+  });
+
+  it('skips hunks reviewed before by default', () => {
+    const hunk = { oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, lines: [], commentOnly: false };
+    const plugin = defineWardenPlugin({ name: 'plain', skill: 'x' });
+    const file = { path: 'a.ts', status: 'modified', language: 'typescript', hunks: [], before: async () => '', after: async () => '' } as const;
+    expect(plugin.select({ ...hunk, reviewedBefore: false }, file)).toBe(true);
+    expect(plugin.select({ ...hunk, reviewedBefore: true }, file)).toBe(false);
+  });
+
+  it('still accepts the old select hook until the plugins become reviewers', () => {
+    const select = () => true;
+    expect(defineWardenPlugin({ name: 'security', skills: ['security-review'], hooks: { select } })).toMatchObject({
       name: 'security',
       skills: ['security-review'],
       hooks: { select },
@@ -22,8 +40,9 @@ describe('defineWardenPlugin', () => {
 
   it.each([
     [{ name: 'Security', review }, 'must be a lowercase identifier'],
-    [{ name: 'security' }, 'must define review'],
     [{ name: 'security', review: 'nope' }, 'review must be a function'],
+    [{ name: 'security', select: 'nope' }, 'select must be a function'],
+    [{ name: 'security', skill: '' }, 'skill must be a skill name or path'],
     [{ name: 'security', review, options: {} }, 'options must have a parse method'],
     [{ name: 'security', skills: ['Security Review'] }, 'must be a lowercase identifier'],
     [{ name: 'security', skills: ['a', 'a'] }, 'more than once'],

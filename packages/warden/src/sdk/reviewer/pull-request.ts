@@ -29,6 +29,8 @@ export interface PreparePullRequestOptions {
   chunking?: AnalysisChunkingConfig;
   /** Raw hunk indexes per file an earlier run already reviewed with this reviewer. */
   skipHunks?: SkipHunks;
+  /** Files the size limits never skip, such as lockfiles for integrity-review. */
+  alwaysScan?: (filename: string) => boolean;
 }
 
 const STATUS: Record<string, ReviewFile['status']> = {
@@ -76,8 +78,8 @@ function rebuildOldFile(path: string, newLines: readonly string[], hunks: readon
 
 /**
  * Build the pull request a reviewer sees. Applies the same ignore rules,
- * size limits, and chunking skip patterns as the built-in loop, marks
- * comment-only hunks, and answers `reviewedBefore` from `skipHunks`.
+ * size limits, and chunking skip patterns as Warden does for skills, marks
+ * comment-only hunks, and marks hunks `skipHunks` says were reviewed before.
  * The caller has already applied the trigger's path filters to `context`.
  */
 export function preparePullRequest(
@@ -96,6 +98,7 @@ export function preparePullRequest(
       scan: options.scan,
       diffContextSource: context.diffContextSource,
       enforceChangedLineBudget: context.explicitFileTargets !== true,
+      alwaysScan: options.alwaysScan,
       skipHunks: options.skipHunks,
     });
     skippedFiles.push(...scanned.skippedFiles);
@@ -115,10 +118,22 @@ export function preparePullRequest(
         continue;
       }
 
-      const newLines = status === 'removed'
-        ? null
-        : readSourceFileLines(context.repoPath, change.filename, context.diffContextSource);
-      const inert = newLines ? findInertHunks(change.filename, newLines, diff.hunks) : new Set<number>();
+      const path = change.filename;
+      // Reading and parsing the file costs time, so do it only when a reviewer asks.
+      let newLines: string[] | null | undefined;
+      const loadNewLines = (): string[] | null =>
+        newLines === undefined
+          ? (newLines = status === 'removed' ? null : readSourceFileLines(context.repoPath, path, context.diffContextSource))
+          : newLines;
+      let inert: Set<number> | undefined;
+      const inertHunks = (): Set<number> => {
+        if (!inert) {
+          const lines = loadNewLines();
+          inert = lines ? findInertHunks(path, lines, diff.hunks) : new Set<number>();
+        }
+        return inert;
+      };
+      const reviewed = options.skipHunks?.get(path);
       const hunks = diff.hunks.map((hunk, index): ReviewHunk => {
         const view: ReviewHunk = {
           oldStart: hunk.oldStart,
@@ -127,17 +142,20 @@ export function preparePullRequest(
           newCount: hunk.newCount,
           ...(hunk.header ? { header: hunk.header } : {}),
           lines: hunk.lines,
-          commentOnly: inert.has(index),
+          get commentOnly() {
+            return inertHunks().has(index);
+          },
+          reviewedBefore: reviewed?.has(index) ?? false,
         };
-        origins.set(view, { path: change.filename, index, hunk });
+        origins.set(view, { path, index, hunk });
         return view;
       });
 
-      const path = change.filename;
       const readNewLines = (): readonly string[] => {
         if (status === 'removed') return [];
-        if (!newLines) throw new Error(`Warden cannot read ${path} at the head commit`);
-        return newLines;
+        const lines = loadNewLines();
+        if (!lines) throw new Error(`Warden cannot read ${path} at the head commit`);
+        return lines;
       };
       files.push({
         path,
@@ -150,17 +168,12 @@ export function preparePullRequest(
     }
   }
 
-  const reviewed = options.skipHunks;
   const pr: ReviewPullRequest = {
     title: source?.title ?? '',
     body: source?.body ?? null,
     base: { ref: source?.baseBranch ?? '', sha: source?.baseSha ?? '' },
     head: { ref: source?.headBranch ?? '', sha: source?.headSha ?? '' },
     files,
-    reviewedBefore(_file, hunk) {
-      const origin = origins.get(hunk);
-      return origin !== undefined && (reviewed?.get(origin.path)?.has(origin.index) ?? false);
-    },
   };
 
   return { pr, skippedFiles, origins };

@@ -16,34 +16,64 @@ import type {
   WardenToolkit,
 } from '@sentry/warden-plugin-api';
 import type { SkillDefinition } from '../../config/schema.js';
-import { coalesceHunks, parsePatch, splitLargeHunks } from '../../diff/index.js';
+import { coalesceHunks, expandHunkContext, splitLargeHunks, type DiffHunk } from '../../diff/index.js';
 import { Sentry, logger } from '../../sentry.js';
 import { resolveSkillAsync } from '../../skills/loader.js';
 import { matchGlob } from '../../triggers/matcher.js';
-import type { ErrorCode, EventContext, Finding, SkillReport, UsageStats, VerifierRejections } from '../../types/index.js';
+import type { ErrorCode, EventContext, Finding, UsageStats, VerifierRejections } from '../../types/index.js';
+import { AsyncWorkQueue } from '../../utils/index.js';
 import { GIT_NON_INTERACTIVE_ENV } from '../../utils/exec.js';
 import { isRepoRelativePath, normalizePath } from '../../utils/path.js';
-import { runSkill } from '../analyze.js';
+import { analyzeHunk, attachElapsedTime, formatHunkLineRange } from '../analyze.js';
+import { createIntegrityGate } from '../integrity-gate.js';
+import { postProcessFindings } from '../post-process.js';
 import { SkillRunnerError, WardenAuthenticationError, classifyError, isAuthenticationErrorMessage, isRetryableError, sanitizeErrorMessage } from '../errors.js';
 import { generateShortId } from '../extract.js';
 import { DEFAULT_RETRY_CONFIG, calculateRetryDelay, sleep } from '../retry.js';
 import { getRuntime, getRuntimeProviderOptions } from '../runtimes/index.js';
 import type { SkillRunStatus } from '../runtimes/types.js';
 import { isIgnoredPath } from '../scan-policy.js';
-import type { AuxiliaryUsageEntry, SkillRunnerOptions, SkipHunks } from '../types.js';
-import { verifyFindings } from '../verify.js';
+import { DEFAULT_ANALYSIS_CONCURRENCY, type AuxiliaryUsageEntry, type HunkAnalysisResult, type SkillRunnerOptions } from '../types.js';
 import type { HunkOrigin } from './pull-request.js';
+
+/** One chunk a skill's agent reviewed through `warden.runSkill`. */
+export interface ChunkRecord {
+  /** Call order, so the report lists chunks the way the reviewer asked for them. */
+  order: number;
+  filename: string;
+  lineRange: string;
+  result: HunkAnalysisResult;
+  startedAt: number;
+  durationMs: number;
+}
 
 /** Everything a reviewer spent and produced through the toolkit, for its report. */
 export interface ReviewerLedger {
   /** Usage from `runAgent`, which counts as the reviewer's main model use. */
   agentUsage: UsageStats[];
-  /** Usage from `ask` and `verify`. */
+  /** Usage from `ask`, `verify`, and extraction repair. */
   auxiliaryUsage: AuxiliaryUsageEntry[];
-  /** Reports from each `runSkill` call. */
-  skillReports: SkillReport[];
+  /** Chunks reviewed with `runSkill`. Aborted chunks are left out. */
+  chunks: ChunkRecord[];
+  /** Chunks a skill's own gate skipped before any model call. */
+  gate: { ran: boolean; skippedChunks: number; pushScoped: boolean };
+  /** Chunks `warden.chunk` made, per file. */
+  plannedChunks: Map<string, number>;
   verifierRejections: VerifierRejections[];
   responseModels: string[];
+}
+
+/** An empty ledger for one reviewer run. */
+export function emptyLedger(): ReviewerLedger {
+  return {
+    agentUsage: [],
+    auxiliaryUsage: [],
+    chunks: [],
+    gate: { ran: false, skippedChunks: 0, pushScoped: false },
+    plannedChunks: new Map(),
+    verifierRejections: [],
+    responseModels: [],
+  };
 }
 
 export interface ToolkitOptions {
@@ -51,15 +81,16 @@ export interface ToolkitOptions {
   /** Checked plugin options. */
   options: unknown;
   context: EventContext;
+  files: readonly ReviewFile[];
   origins: WeakMap<ReviewHunk, HunkOrigin>;
-  /** Hunks an earlier run already reviewed. `runSkill` leaves them out. */
-  skipHunks?: SkipHunks;
   /** Trigger path filters; `readFile` and `search` skip `ignorePaths`. */
   filters?: { paths?: string[]; ignorePaths?: string[] };
   settings: ReviewerSettings;
   /** Runner options. Its `analysisQueue` limits concurrent model calls across the run. */
   runner: SkillRunnerOptions;
   ledger: ReviewerLedger;
+  /** Skills already loaded by name, such as the skill a built-in skill reviewer runs. */
+  skills?: ReadonlyMap<string, SkillDefinition>;
   /** Called for each `warden.log` line. Defaults to Sentry logs only. */
   onLog?: (line: string) => void;
 }
@@ -117,12 +148,27 @@ const AGENT_SYSTEM_PROMPT = `<role>
 You are a Warden reviewer agent. Use read-only tools to inspect the repository. Never change files.
 </role>`;
 
-/** Fallback criteria for `warden.verify` when the plugin names no skill. */
+/** Fallback criteria for `warden.verify` when no skill is named. */
 function genericVerificationSkill(plugin: WardenPlugin): SkillDefinition {
   return {
     name: plugin.name,
     description: `Findings from the ${plugin.name} reviewer`,
     prompt: 'Keep findings that describe a real, concrete problem in the changed code.',
+  };
+}
+
+/** Rebuild a raw diff hunk for a chunk a plugin made itself. */
+function diffHunkOf(chunk: ReviewChunk): DiffHunk {
+  const header = chunk.header ? ` ${chunk.header}` : '';
+  const range = `@@ -${chunk.oldStart},${chunk.oldCount} +${chunk.newStart},${chunk.newCount} @@${header}`;
+  return {
+    oldStart: chunk.oldStart,
+    oldCount: chunk.oldCount,
+    newStart: chunk.newStart,
+    newCount: chunk.newCount,
+    ...(chunk.header ? { header: chunk.header } : {}),
+    content: [range, ...chunk.lines].join('\n'),
+    lines: [...chunk.lines],
   };
 }
 
@@ -139,10 +185,21 @@ export function withFindingIds(findings: readonly ReviewFinding[]): Finding[] {
 export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
   const { plugin, context, runner, ledger } = input;
   const runtimeName = runner.runtime ?? 'pi';
-  const skills = new Map<string, Promise<SkillDefinition>>();
+  const skills = new Map<string, Promise<SkillDefinition>>(
+    [...(input.skills ?? [])].map(([name, skill]) => [name, Promise.resolve(skill)]),
+  );
+  const filesByPath = new Map(input.files.map((file) => [file.path, file]));
+  const chunkHunks = new WeakMap<ReviewChunk, DiffHunk>();
+  const gates = new Map<string, ReturnType<typeof createIntegrityGate>>();
+  let chunkOrder = 0;
+  const progress = new Map<string, { started: number; finished: number }>();
+  // Chunks a plugin made itself are not planned, so count at least the ones started.
+  const plannedFor = (path: string, started: number): number => Math.max(ledger.plannedChunks.get(path) ?? 0, started);
 
+  const concurrency = runner.parallel === false ? 1 : runner.concurrency ?? DEFAULT_ANALYSIS_CONCURRENCY;
+  const queue = runner.analysisQueue ?? new AsyncWorkQueue(concurrency);
   const queued = <T>(work: () => Promise<T>): Promise<T> =>
-    runner.analysisQueue ? runner.analysisQueue.run(work, { signal: runner.abortController?.signal }) : work();
+    queue.run(work, { signal: runner.abortController?.signal });
 
   const ignored = (path: string): boolean =>
     isIgnoredPath(path, runner.ignore)
@@ -335,70 +392,114 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
       );
     },
 
-    async runSkill(name, files) {
+    async runSkill(name, chunk) {
       const skill = await resolveSkill(name);
-      const keep = new Map<string, Set<number>>();
-      for (const file of files) {
-        for (const hunk of file.hunks) {
-          const origin = originOf(file, hunk, 'runSkill');
-          let indexes = keep.get(origin.path);
-          if (!indexes) keep.set(origin.path, (indexes = new Set()));
-          if (!input.skipHunks?.get(origin.path)?.has(origin.index)) indexes.add(origin.index);
-        }
-      }
-      const source = context.pullRequest;
-      if (!source || keep.size === 0) return [];
-      const changes = source.files.filter((file) => keep.has(file.filename));
-      const skipHunks = new Map<string, Set<number>>();
-      for (const change of changes) {
-        const indexes = keep.get(change.filename) ?? new Set<number>();
-        const total = change.patch ? parsePatch(change.patch).length : 0;
-        const skip = new Set<number>();
-        for (let i = 0; i < total; i++) if (!indexes.has(i)) skip.add(i);
-        if (skip.size > 0) skipHunks.set(change.filename, skip);
-      }
-      const report = await runSkill(skill, { ...context, pullRequest: { ...source, files: changes } }, {
-        ...runner,
-        skipHunks,
-        verifyFindings: input.settings.verification.enabled,
-        reviewer: plugin.name,
+      const file = filesByPath.get(chunk.path);
+      if (!file) throw new Error(`warden.runSkill: ${chunk.path} is not a file in pr.files`);
+      const hunk = chunkHunks.get(chunk) ?? diffHunkOf(chunk);
+      const hunkCtx = expandHunkContext(context.repoPath, file.path, hunk, {
+        contextLines: runner.contextLines,
+        contentSource: context.diffContextSource,
       });
-      ledger.skillReports.push(report);
-      return report.findings;
+
+      let gate = gates.get(skill.name);
+      if (!gates.has(skill.name)) gates.set(skill.name, (gate = createIntegrityGate(skill, context)));
+      if (gate) {
+        ledger.gate.ran = true;
+        ledger.gate.pushScoped ||= gate.pushScoped;
+      }
+      if (gate && !gate.keep(hunkCtx)) {
+        ledger.gate.skippedChunks++;
+        // A skipped chunk is not reviewed, so it does not count toward the file's progress.
+        const planned = ledger.plannedChunks.get(file.path);
+        if (planned !== undefined) ledger.plannedChunks.set(file.path, planned - 1);
+        return [];
+      }
+
+      const order = chunkOrder++;
+      const lineRange = formatHunkLineRange(hunkCtx);
+      const abortController = runner.abortController;
+      const callbacks = runner.callbacks;
+      const fileIndex = input.files.indexOf(file);
+      const findings = await queue.run(async () => {
+        if (abortController?.signal.aborted) return [];
+        const done = progress.get(file.path) ?? { started: 0, finished: 0 };
+        progress.set(file.path, done);
+        const number = ++done.started;
+        if (number === 1) callbacks?.onFileStart?.(file.path, fileIndex, input.files.length);
+        callbacks?.onHunkStart?.(file.path, number, plannedFor(file.path, number), lineRange);
+        const startedAt = Date.now();
+        const result = await analyzeHunk(skill, hunkCtx, context.repoPath, runner, {
+          lineRange,
+          onLargePrompt: callbacks?.onLargePrompt && ((range, chars, tokens) => callbacks.onLargePrompt?.(file.path, range, chars, tokens)),
+          onPromptSize: callbacks?.onPromptSize && ((range, system, user, total, tokens) => callbacks.onPromptSize?.(file.path, range, system, user, total, tokens)),
+          onRetry: callbacks?.onRetry && ((range, attempt, max, error, delay) => callbacks.onRetry?.(file.path, range, attempt, max, error, delay)),
+          onExtractionFailure: callbacks?.onExtractionFailure && ((range, error, preview) => callbacks.onExtractionFailure?.(file.path, range, error, preview)),
+          onExtractionResult: callbacks?.onExtractionResult && ((range, count, method) => callbacks.onExtractionResult?.(file.path, range, count, method)),
+          onHunkFailed: callbacks?.onHunkFailed && ((range, error) => callbacks.onHunkFailed?.(file.path, range, error)),
+        }, prContext).catch((error: unknown) => {
+          // A thrown error ends the whole run, so stop the other chunks too.
+          abortController?.abort();
+          throw error;
+        });
+        attachElapsedTime(result.findings, callbacks?.skillStartTime);
+        ledger.chunks.push({ order, filename: file.path, lineRange, result, startedAt, durationMs: Date.now() - startedAt });
+        if (result.auxiliaryUsage) ledger.auxiliaryUsage.push(...result.auxiliaryUsage);
+        if (result.responseModel) ledger.responseModels.push(result.responseModel);
+        callbacks?.onHunkComplete?.(file.path, number, result.findings, result.usage);
+        done.finished++;
+        if (done.finished === plannedFor(file.path, number)) callbacks?.onFileComplete?.(file.path, fileIndex, input.files.length);
+        return result.findings;
+      }, { delayMs: runner.parallel === false ? 0 : runner.batchDelayMs, signal: abortController?.signal });
+      return findings;
     },
 
-    chunk(file: ReviewFile): ReviewChunk[] {
-      const raw = file.hunks.map((hunk) => originOf(file, hunk, 'chunk').hunk);
+    chunk(file, hunks = file.hunks) {
+      const raw = hunks.map((hunk) => originOf(file, hunk, 'chunk').hunk);
       const coalesce = runner.chunking?.coalesce;
       const split = splitLargeHunks(raw, { maxChunkSize: coalesce?.maxChunkSize });
-      const chunks = coalesce?.enabled === false
+      const merged = coalesce?.enabled === false
         ? split
         : coalesceHunks(split, { maxGapLines: coalesce?.maxGapLines, maxChunkSize: coalesce?.maxChunkSize });
-      return chunks.map((hunk) => ({ path: file.path, newStart: hunk.newStart, newCount: hunk.newCount, lines: hunk.lines }));
+      ledger.plannedChunks.set(file.path, (ledger.plannedChunks.get(file.path) ?? 0) + merged.length);
+      return merged.map((hunk) => {
+        const chunk: ReviewChunk = {
+          path: file.path,
+          oldStart: hunk.oldStart,
+          oldCount: hunk.oldCount,
+          newStart: hunk.newStart,
+          newCount: hunk.newCount,
+          ...(hunk.header ? { header: hunk.header } : {}),
+          lines: hunk.lines,
+        };
+        chunkHunks.set(chunk, hunk);
+        return chunk;
+      });
     },
 
-    async verify(findings, skillName) {
+    async verify(findings, skillName = plugin.skill) {
       const candidates = withFindingIds(findings);
-      if (!input.settings.verification.enabled || candidates.length === 0) return candidates;
+      if (runner.postProcessFindings === false || candidates.length === 0) return candidates;
       const skill = skillName ? await resolveSkill(skillName) : genericVerificationSkill(plugin);
-      const result = await verifyFindings(candidates, {
-        repoPath: context.repoPath,
+      const processed = await postProcessFindings(candidates, {
         skill,
+        repoPath: context.repoPath,
         apiKey: runner.apiKey,
-        runtime: runtimeName,
-        model: runner.auxiliaryModel,
+        runtime: runner.runtime,
+        auxiliaryModel: runner.auxiliaryModel,
+        auxiliaryEffort: runner.auxiliaryEffort,
+        synthesisModel: runner.synthesisModel,
+        auxiliaryMaxRetries: runner.auxiliaryMaxRetries,
+        verifyFindings: input.settings.verification.enabled,
         maxTurns: runner.maxTurns,
-        effort: runner.auxiliaryEffort,
         abortController: runner.abortController,
         pathToClaudeCodeExecutable: runner.pathToClaudeCodeExecutable,
         prContext,
         onFindingProcessing: runner.callbacks?.onFindingProcessing,
       });
-      if (result.usage) {
-        ledger.auxiliaryUsage.push({ agent: 'verification', usage: result.usage, model: runner.auxiliaryModel, runtime: runtimeName });
-      }
-      if (result.verifierRejections) ledger.verifierRejections.push(result.verifierRejections);
-      return result.findings;
+      ledger.auxiliaryUsage.push(...processed.auxiliaryUsage);
+      if (processed.verifierRejections) ledger.verifierRejections.push(processed.verifierRejections);
+      return processed.findings;
     },
 
     log(...parts) {
