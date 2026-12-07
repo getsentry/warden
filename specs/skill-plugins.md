@@ -36,8 +36,8 @@ point below lands, then becomes the first line of the security and
 code-review reviewers. See [Build order](#build-order).
 
 Not built yet: the reviewer entry point (`review`), the `warden` toolkit,
-loading plugins named in `warden.toml`, and bundling first-party plugins into
-the action.
+the `[plugins.<name>]` section in `warden.toml` with per-plugin `options`,
+and bundling first-party plugins into the action.
 
 ## Naming
 
@@ -54,9 +54,13 @@ the action.
 
 ```ts
 import { defineWardenPlugin } from '@sentry/warden-plugin-api';
+import { z } from 'zod';
 
 export default defineWardenPlugin({
   name: 'security',
+  // The plugin's own settings. Any object with a `parse` method works, such
+  // as a zod schema.
+  options: z.object({ quickCheck: z.boolean().default(false) }),
   reviewers: {
     'security-review': {
       async review(pr, warden) {
@@ -64,6 +68,9 @@ export default defineWardenPlugin({
         for (const file of pr.files) {
           // Anything goes here: rules, a quick check, one agent per file,
           // or the built-in loop on the files you pick.
+          if (warden.options.quickCheck) {
+            // warden.ask uses the models from warden.toml unless told otherwise.
+          }
         }
         return { findings };
       },
@@ -72,8 +79,9 @@ export default defineWardenPlugin({
 });
 ```
 
-- A plugin provides one or more reviewers. `warden.toml` turns a reviewer on
-  by name, with triggers, the same way it turns on a skill today.
+- A plugin provides one or more reviewers. A `[plugins.<name>]` section in
+  `warden.toml` loads the plugin and turns its reviewers on. See
+  [Configuration](#configuration).
 - `review` gets the pull request and the `warden` toolkit, and returns
   findings. It runs once per reviewer per run, not once per hunk.
 - A plugin can ship `SKILL.md` files and other prompt files in its package.
@@ -117,6 +125,9 @@ code. Warden parses TypeScript and Python. Other languages are never flagged.
 | `warden.chunk(file)` | the built-in way to split and merge a file's hunks |
 | `warden.verify(findings)` | the built-in second look that drops weak findings |
 | `warden.log(...)` | adds a line to the reviewer's trace |
+| `warden.options` | the plugin's own settings from `warden.toml`, already checked |
+| `warden.models` | the model settings that apply to this reviewer: `agent` (model, turns, effort) and `auxiliary` (the cheaper model for one-off questions) |
+| `warden.settings` | the shared settings that apply to this reviewer, such as `paths`, `failOn`, `minConfidence`, and `verification` |
 
 `warden.runSkill` is the built-in loop as a function. A plugin can start as
 "the built-in loop on fewer files" and change one piece at a time, while
@@ -159,26 +170,65 @@ Verification is a tool, not a fixed step. The built-in loop calls
    evals should not change. Then remove the `select` hook.
 3. **Experiments.** Each is a variant of one of those reviewers (see
    [Planned experiments](#planned-experiments)).
-4. **Load from `warden.toml`** and bundle first-party plugins into the
-   action.
+4. **Load from `warden.toml`**: the `[plugins.<name>]` section, shared
+   settings, and `options`. Bundle first-party plugins into the action.
+
+## Configuration
+
+Each plugin gets its own section in `warden.toml`. The section loads the
+plugin, holds the settings every reviewer shares, and holds the plugin's own
+settings under `options`:
+
+```toml
+[plugins.security]
+package = "@sentry/warden-plugin-security"
+
+# Shared settings. Same names and meaning as on [[skills]] today.
+paths = ["src/**"]
+ignorePaths = ["src/vendor/**"]
+failOn = "high"
+reportOn = "medium"
+minConfidence = "medium"
+
+[plugins.security.agent]
+model = "anthropic/claude-sonnet-4-6"
+
+[[plugins.security.triggers]]
+type = "pull_request"
+actions = ["opened", "synchronize"]
+
+# The plugin's own settings. Checked by the plugin's `options` schema.
+[plugins.security.options]
+quickCheck = true
+```
+
+- **Shared settings are Warden's job.** Triggers, `paths`, `ignorePaths`,
+  `failOn`, `reportOn`, `minConfidence`, `maxFindings`, `incremental`,
+  `verification`, and the `agent` and `auxiliary` model settings mean the
+  same thing for a plugin as for a skill. Warden reads them, applies the
+  ones it owns (paths before the reviewer runs, the output settings after),
+  and hands the rest to the reviewer as `warden.settings` and
+  `warden.models`. No plugin parses or enforces these itself.
+- **Model settings fall back like they do today:** the trigger, then the
+  plugin section, then `[defaults]`. `warden.ask` and `warden.runAgent` use
+  them unless the reviewer asks for something else, so a plugin works with
+  whatever provider and model the repo already set up.
+- **Plugin settings are the plugin's job.** Everything under `options` goes
+  to the plugin's `options` schema when the config loads. A bad value fails
+  the run at startup with the plugin name and the key, not mid-review. The
+  reviewer reads the checked result as `warden.options`. A plugin with no
+  `options` schema rejects an `options` section.
+- **Reviewers.** Loading a plugin turns on all of its reviewers.
+  `reviewers = ["security-review"]` turns on only some of them. Settings in
+  `[plugins.<name>.reviewers.<reviewer>]` apply to one reviewer and win over
+  the plugin section.
 
 ## Registration and trust
 
-`warden.toml` names the plugins to load, the same way it names skills today:
-
-```toml
-[[plugins]]
-package = "@acme/warden-plugin-secrets"
-version = "1.4.2"
-
-[[skills]]
-name = "secrets-review"   # a reviewer from the plugin, turned on like a skill
-```
-
 - First-party `@sentry/warden-plugin-*` plugins are bundled into
   `@sentry/warden` and the action. Their version is the Warden version.
-- Third-party plugins need an exact version, because the action has no
-  lockfile. The action installs them with `npm install --ignore-scripts` into
+- Third-party plugins need an exact version in their section, such as
+  `version = "1.4.2"`, because the action has no lockfile. The action installs them with `npm install --ignore-scripts` into
   a cache keyed by `name@version`.
 - The CLI uses the project's `node_modules` when the package is there, so the
   project's lockfile pins it. Otherwise it uses the same install cache.
@@ -189,8 +239,9 @@ also change the workflow, and fork pull requests get no secrets. An
 org-required workflow with a base config is different: the repo cannot
 change the workflow, but its `warden.toml` comes from the pull request head.
 So with a base config, only plugins that the base config names run code. A
-plugin named only in the repo `warden.toml` does not load. This matches the
-existing rule that repo config cannot weaken org-enforced base skills.
+plugin named only in the repo `warden.toml` does not load, and the plugin's
+`options` come from the base config. This matches the existing rule that
+repo config cannot weaken org-enforced base skills.
 
 Remote git skills (`remote = "owner/repo"`) stay markdown only.
 
