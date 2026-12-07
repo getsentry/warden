@@ -1694,21 +1694,29 @@ function normalizePiResult(run, maxTokens) {
         sessionId: run.sessionId,
         durationMs: run.durationMs,
         numTurns: run.numTurns,
-        ...(run.turnBudget ? { turnBudget: run.turnBudget } : {}),
+        ...(run.wrapUp ? { wrapUp: run.wrapUp } : {}),
     };
 }
 /**
- * Turns of warning before the limit: a fifth of the budget, between 1 and
- * MAX_WRAP_UP_WARNING_TURNS, so short budgets still leave room to explore.
+ * Find the limit with the least headroom. Only turns exist today; a cost or
+ * token limit would project its turnsLeft from per-turn usage here.
  */
-function wrapUpWarningTurns(maxTurns) {
-    return Math.max(1, Math.min(MAX_WRAP_UP_WARNING_TURNS, Math.floor(maxTurns / 5)));
+function limitHeadroom(numTurns, maxTurns) {
+    return {
+        limit: 'turns',
+        turnsLeft: maxTurns - numTurns,
+        // A fifth of the budget, between 1 and MAX_WRAP_UP_WARNING_TURNS, so
+        // short budgets still leave room to explore.
+        warnAt: Math.max(1, Math.min(MAX_WRAP_UP_WARNING_TURNS, Math.floor(maxTurns / 5))),
+        describe: `${maxTurns}-turn budget`,
+    };
 }
-function wrapUpWarningMessage(turnsLeft, maxTurns) {
-    return `You have ${turnsLeft} of your ${maxTurns} turns left. Stop exploring: run only the checks a finding you already have depends on, then return your final answer in the required format.`;
+function wrapUpWarningMessage(headroom) {
+    const turns = headroom.turnsLeft === 1 ? 'turn' : 'turns';
+    return `You have about ${headroom.turnsLeft} ${turns} left in your ${headroom.describe}. Stop exploring: run only the checks a finding you already have depends on, then return your final answer in the required format.`;
 }
-function finalTurnMessage(maxTurns) {
-    return `You have used all ${maxTurns} turns, and tools are now disabled. Return your final answer in the required format now, using only the evidence you already gathered. Leave out anything you could not confirm.`;
+function finalTurnMessage(headroom) {
+    return `You have reached your ${headroom.describe}. Do not call any more tools. Return your final answer in the required format now, using only the evidence you already gathered. Leave out anything you could not confirm.`;
 }
 function buildSettingsManager(timeout, maxRetries) {
     const providerMaxRetries = maxRetries ?? DEFAULT_PI_PROVIDER_MAX_RETRIES;
@@ -1785,11 +1793,8 @@ async function runPiPrompt(options) {
     let lastAssistant;
     let numTurns = 0;
     let hitMaxTurns = false;
-    let turnBudget;
+    let wrapUp;
     const maxTurns = options.maxTurns;
-    const warningTurn = options.wrapUpAtTurnLimit && maxTurns !== undefined
-        ? maxTurns - wrapUpWarningTurns(maxTurns)
-        : undefined;
     const startedAt = Date.now();
     const activeToolSpans = new Map();
     const conversationMessages = [{ role: 'user', content: options.userPrompt }];
@@ -1920,24 +1925,22 @@ async function runPiPrompt(options) {
             settingsManager,
         });
         session = result.session;
-        if (options.maxTokens !== undefined || options.wrapUpAtTurnLimit) {
+        if (options.maxTokens !== undefined) {
             // Preserve Pi's provider/auth wrapper while forwarding the caller's cap.
             // Otherwise structured calls silently use the model's full output limit.
-            // The final budget turn keeps the tool list, so the prompt cache still
-            // hits, and blocks calls with tool_choice instead.
             const stream = session.agent.streamFunction.bind(session.agent);
             session.agent.streamFunction = (model, context, streamOptions) => stream(model, context, {
                 ...streamOptions,
-                ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
-                ...(turnBudget === 'final_turn' ? { toolChoice: 'none' } : {}),
+                maxTokens: options.maxTokens,
             });
         }
         if (result.modelFallbackMessage) {
             warnings.push(result.modelFallbackMessage);
         }
         const agent = session.agent;
-        // Pi delivers steering before the next model call. Queue it on the agent
-        // directly: session.steer() is async, and this listener must finish first.
+        // Pi delivers steering before the next model call, appended after the
+        // cached prefix. Queue it on the agent directly: session.steer() is async,
+        // and this listener must finish first.
         const steer = (text) => {
             agent.steer({ role: 'user', content: [{ type: 'text', text }], timestamp: Date.now() });
         };
@@ -1975,18 +1978,26 @@ async function runPiPrompt(options) {
                     || event.message.stopReason !== 'toolUse') {
                     return;
                 }
-                if (options.wrapUpAtTurnLimit && numTurns === maxTurns) {
-                    turnBudget = 'final_turn';
-                    steer(finalTurnMessage(maxTurns));
-                }
-                else if (numTurns >= maxTurns) {
+                // The final turn already ran and still called tools: hard stop.
+                if (wrapUp?.stage === 'final_turn' || (!options.wrapUpAtLimits && numTurns >= maxTurns)) {
                     hitMaxTurns = true;
                     lastAssistant = event.message;
                     void session?.abort();
+                    return;
                 }
-                else if (numTurns === warningTurn) {
-                    turnBudget = 'warned';
-                    steer(wrapUpWarningMessage(maxTurns - numTurns, maxTurns));
+                if (!options.wrapUpAtLimits) {
+                    return;
+                }
+                const headroom = limitHeadroom(numTurns, maxTurns);
+                if (headroom.turnsLeft <= 0) {
+                    // Tools stay defined and tool_choice stays unchanged: changing either
+                    // invalidates the provider's cached message prefix.
+                    wrapUp = { stage: 'final_turn', limit: headroom.limit };
+                    steer(finalTurnMessage(headroom));
+                }
+                else if (headroom.turnsLeft <= headroom.warnAt && !wrapUp) {
+                    wrapUp = { stage: 'warned', limit: headroom.limit };
+                    steer(wrapUpWarningMessage(headroom));
                 }
             }
         });
@@ -2014,7 +2025,7 @@ async function runPiPrompt(options) {
     }
     // A final turn that answers with nothing leaves no findings to keep, so it
     // fails like a run that never got the final turn.
-    if (turnBudget === 'final_turn'
+    if (wrapUp?.stage === 'final_turn'
         && lastAssistant?.stopReason === 'stop'
         && textFromAssistant(lastAssistant).trim() === '') {
         hitMaxTurns = true;
@@ -2035,7 +2046,7 @@ async function runPiPrompt(options) {
         durationMs: Date.now() - startedAt,
         numTurns,
         hitMaxTurns,
-        ...(turnBudget ? { turnBudget } : {}),
+        ...(wrapUp ? { wrapUp } : {}),
         warnings,
     };
 }
@@ -2187,7 +2198,7 @@ const piRuntime = {
                     legacyAnthropicApiKey: apiKey,
                     toolNames: skillTools.toolNames,
                     maxTurns,
-                    wrapUpAtTurnLimit: true,
+                    wrapUpAtLimits: true,
                     effort,
                     maxRetries: PI_SKILL_PROVIDER_MAX_RETRIES,
                     abortController,
@@ -2224,8 +2235,9 @@ const piRuntime = {
                     if (result.numTurns !== undefined) {
                         span.setAttribute('warden.sdk.num_turns', result.numTurns);
                     }
-                    if (result.turnBudget) {
-                        span.setAttribute('warden.sdk.turn_budget', result.turnBudget);
+                    if (result.wrapUp) {
+                        span.setAttribute('warden.sdk.wrap_up', result.wrapUp.stage);
+                        span.setAttribute('warden.sdk.wrap_up.limit', result.wrapUp.limit);
                     }
                 }
                 return {

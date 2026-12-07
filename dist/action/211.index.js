@@ -13799,10 +13799,10 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 // Extract usage from the result, regardless of success/error status
                 const usage = resultMessage.usage;
                 accumulatedUsage.push(usage);
-                // Shows how often the turn cap, not the agent, ended a review.
-                const turnBudget = resultMessage.status === 'turn_limit' ? 'exhausted' : resultMessage.turnBudget;
-                if (turnBudget) {
-                    span.setAttribute('warden.hunk.turn_budget', turnBudget);
+                // Shows how often a run limit, not the agent, ended a review.
+                const wrapUp = resultMessage.status === 'turn_limit' ? 'exhausted' : resultMessage.wrapUp?.stage;
+                if (wrapUp) {
+                    span.setAttribute('warden.hunk.wrap_up', wrapUp);
                 }
                 // Check if the SDK returned an error result (e.g., max turns, budget exceeded)
                 const isError = resultMessage.status !== 'success';
@@ -13871,8 +13871,8 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 const parseResult = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_13__/* .withTraceRecorder */ .gP)(traceRecorder, () => parseHunkOutput(resultMessage, hunkCtx.filename, skill.name, options));
                 // The extra turn after the limit exists to salvage findings. When it
                 // returns nothing usable, fail like a run cut off at the limit.
-                if (resultMessage.turnBudget === 'final_turn' && parseResult.extractionFailed) {
-                    span.setAttribute('warden.hunk.turn_budget', 'exhausted');
+                if (resultMessage.wrapUp?.stage === 'final_turn' && parseResult.extractionFailed) {
+                    span.setAttribute('warden.hunk.wrap_up', 'exhausted');
                     const failureMessage = 'Runtime execution failed: the final turn after the turn limit returned no usable findings';
                     notifyHunkFailed(callbacks, callbacks?.lineRange ?? lineRange, failureMessage);
                     return {
