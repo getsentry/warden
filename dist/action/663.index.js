@@ -1709,17 +1709,25 @@ function limitHeadroom(numTurns, maxTurns) {
         // short budgets still leave room to explore.
         warnAt: Math.max(1, Math.min(MAX_WRAP_UP_WARNING_TURNS, Math.floor(maxTurns / 5))),
         describe: `${maxTurns}-turn budget`,
-        status: `Turns used: ${numTurns} of ${maxTurns}. Remaining: ${Math.max(0, maxTurns - numTurns)}.`,
+        remaining: [turnsRemaining(maxTurns - numTurns)],
     };
 }
+function turnsRemaining(turnsLeft) {
+    if (turnsLeft <= 0)
+        return 'no tool turns';
+    return `${turnsLeft} ${turnsLeft === 1 ? 'turn' : 'turns'} including this one`;
+}
 /**
- * Message appended after each tool turn's results. A running budget count, as
- * in Google's Budget Tracker (arXiv 2511.17006), plus the wrap-up notice when
- * one is due. It is one message because Pi delivers one steering message per turn.
+ * Status appended after each tool turn's results, before the next model
+ * request, modeled on Anthropic's task budget countdown and Pydantic AI's
+ * ReportRemainingBudget. It is plain status: limits are enforced separately.
+ * Each status is a new message and earlier ones are never rewritten, so the
+ * cached prefix stays intact. A wrap-up notice rides in the same message
+ * because Pi delivers one steering message per turn.
  */
 function budgetMessage(headroom, notice) {
-    const line = `<budget>${headroom.status}</budget>`;
-    return notice ? `${line}\n${notice}` : line;
+    const status = `Budget remaining:\n- this run: ${headroom.remaining.join(', ')}`;
+    return notice ? `${status}\n\n${notice}` : status;
 }
 function wrapUpWarningMessage(headroom) {
     return `You are close to your ${headroom.describe}. Stop exploring: run only the checks a finding you already have depends on, then return your final answer in the required format.`;
@@ -2195,7 +2203,7 @@ const piRuntime = {
                 'gen_ai.agent.name': skillName,
                 ...(model ? { 'gen_ai.request.model': model } : {}),
                 'warden.request.max_turns': maxTurns,
-                'warden.sdk.budget_tracker': true,
+                'warden.sdk.budget_report': true,
             },
         }, async (span) => {
             (0,otel/* setGenAiSystemInstructionsAttr */.kq)(span, systemPrompt);
