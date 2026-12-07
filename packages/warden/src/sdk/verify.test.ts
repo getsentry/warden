@@ -425,7 +425,7 @@ describe('verifyFindings', () => {
     await verifyFindings([makeFinding()], { repoPath: '/repo', skill: makeSkill(), maxTurns: 30 });
 
     expect(runtime.runSkill).toHaveBeenCalledWith(expect.objectContaining({
-      userPrompt: expect.stringContaining('<turn_budget>\nYou have 30 turns.'),
+      userPrompt: expect.stringMatching(/<turn_budget>\nYou have 30 turns\..*\nAfter your tool results you may get a `Budget remaining:` status/),
       options: expect.objectContaining({ maxTurns: 30 }),
     }));
   });

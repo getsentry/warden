@@ -938,7 +938,7 @@ describe('analyzeFile', () => {
       await analyzeFile(skill, makePreparedFile(), '/tmp/repo', { maxTurns: 30 });
 
       expect(runSkill).toHaveBeenCalledWith(expect.objectContaining({
-        userPrompt: expect.stringContaining('<turn_budget>\nYou have 30 turns.'),
+        userPrompt: expect.stringMatching(/<turn_budget>\nYou have 30 turns\..*\nAfter your tool results you may get a `Budget remaining:` status/),
         options: expect.objectContaining({ maxTurns: 30 }),
       }));
     });
