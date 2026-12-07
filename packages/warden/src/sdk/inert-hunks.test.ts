@@ -113,6 +113,12 @@ describe('findInertHunks', () => {
     expect(inertHunks('half.py', body('//='), body('/ /=')).inert).toEqual([]);
   });
 
+  it('keeps lines added after a Python backslash continuation', () => {
+    const before = `${filler(5)}\ntotal = first + \\\n    second\n${filler(5)}\n`;
+    expect(inertHunks('join.py', before, before.replace('\\\n', '\\\n\n')).inert).toEqual([]);
+    expect(inertHunks('join.py', before, before.replace('\\\n', '\\\n# why\n')).inert).toEqual([]);
+  });
+
   it('leaves unsupported languages alone', () => {
     const before = `${filler(5)}\n// old\nexport const A = <div />;\n`;
     const after = `${filler(5)}\n// new\nexport const A = <div />;\n`;
