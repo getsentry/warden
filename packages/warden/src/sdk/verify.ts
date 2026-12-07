@@ -17,6 +17,7 @@ import {
   type RuntimeName,
   type SkillRunResult,
 } from './runtimes/index.js';
+import { DEFAULT_MAX_TURNS } from './runtimes/types.js';
 import type { FindingProcessingEvent } from './types.js';
 import { runPool } from '../utils/index.js';
 import {
@@ -24,6 +25,7 @@ import {
   buildJsonOutputSection,
   buildPullRequestContextSection,
   buildTaggedSection,
+  buildTurnBudgetSection,
   joinPromptSections,
   type PromptPRContext,
 } from './prompt-sections.js';
@@ -121,7 +123,11 @@ function withFindingFileFirst(
   };
 }
 
-function buildVerificationUserPrompt(finding: Finding, prContext?: PromptPRContext): string {
+function buildVerificationUserPrompt(
+  finding: Finding,
+  maxTurns: number,
+  prContext?: PromptPRContext
+): string {
   return joinPromptSections([
     buildPullRequestContextSection(prContext),
     buildChangedFilesSection(withFindingFileFirst(prContext, finding.location?.path)),
@@ -129,6 +135,7 @@ function buildVerificationUserPrompt(finding: Finding, prContext?: PromptPRConte
     `<task>
 Verify this candidate. Return keep, revise, or reject.
 </task>`,
+    buildTurnBudgetSection(maxTurns),
   ]);
 }
 
@@ -262,6 +269,7 @@ export async function verifyFindings(
   const runtimeName = options.runtime ?? 'pi';
   const runtime = getRuntime(runtimeName);
   const systemPrompt = buildVerificationSystemPrompt(options.skill);
+  const maxTurns = options.maxTurns ?? DEFAULT_MAX_TURNS;
 
   const results = await runPool<Finding, VerificationTaskResult>(
     findings,
@@ -275,13 +283,13 @@ export async function verifyFindings(
         const { result, authError } = await runtime.runSkill({
           apiKey: options.apiKey,
           systemPrompt,
-          userPrompt: buildVerificationUserPrompt(finding, options.prContext),
+          userPrompt: buildVerificationUserPrompt(finding, maxTurns, options.prContext),
           repoPath: options.repoPath,
           skillName: `${options.skill.name}:verification`,
           skillRoot: options.skill.rootDir,
           options: {
             model: options.model,
-            maxTurns: options.maxTurns,
+            maxTurns,
             effort: options.effort,
             abortController: options.abortController,
           },

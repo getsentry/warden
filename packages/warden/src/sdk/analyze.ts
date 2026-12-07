@@ -15,6 +15,7 @@ import type { ExtractFindingsResult } from './extract.js';
 import { postProcessFindings } from './post-process.js';
 import { buildFileReports } from './report-files.js';
 import { getRuntime, getRuntimeProviderOptions } from './runtimes/index.js';
+import { DEFAULT_MAX_TURNS } from './runtimes/types.js';
 import type { SkillRunResult } from './runtimes/index.js';
 import {
   LARGE_PROMPT_THRESHOLD_CHARS,
@@ -350,7 +351,8 @@ async function analyzeHunk(
       const traceRecorder = options.captureTraces ? startTraceRecorder(span) : undefined;
 
       const systemPrompt = buildHunkSystemPrompt(skill, options.historicalEvidence);
-      const userPrompt = buildHunkUserPrompt(skill, hunkCtx, prContext);
+      const maxTurns = options.maxTurns ?? DEFAULT_MAX_TURNS;
+      const userPrompt = buildHunkUserPrompt(skill, hunkCtx, prContext, maxTurns);
 
       // Report prompt size information
       const systemChars = systemPrompt.length;
@@ -431,7 +433,7 @@ async function analyzeHunk(
             parentSpan: span,
             traceRecorder,
             options: {
-              maxTurns: options.maxTurns,
+              maxTurns,
               model: options.model,
               effort: options.effort,
               abortController: options.abortController,
@@ -472,6 +474,12 @@ async function analyzeHunk(
           // Extract usage from the result, regardless of success/error status
           const usage = resultMessage.usage;
           accumulatedUsage.push(usage);
+
+          // Shows how often the turn cap, not the agent, ended a review.
+          const turnBudget = resultMessage.status === 'turn_limit' ? 'exhausted' : resultMessage.turnBudget;
+          if (turnBudget) {
+            span.setAttribute('warden.hunk.turn_budget', turnBudget);
+          }
 
           // Check if the SDK returned an error result (e.g., max turns, budget exceeded)
           const isError = resultMessage.status !== 'success';
@@ -557,6 +565,42 @@ async function analyzeHunk(
             traceRecorder,
             () => parseHunkOutput(resultMessage, hunkCtx.filename, skill.name, options),
           );
+
+          // The extra turn after the limit exists to salvage findings. When it
+          // returns nothing usable, fail like a run cut off at the limit.
+          if (resultMessage.turnBudget === 'final_turn' && parseResult.extractionFailed) {
+            span.setAttribute('warden.hunk.turn_budget', 'exhausted');
+            const failureMessage = 'Runtime execution failed: the final turn after the turn limit returned no usable findings';
+            notifyHunkFailed(callbacks, callbacks?.lineRange ?? lineRange, failureMessage);
+            return {
+              findings: [],
+              usage: aggregateUsage(accumulatedUsage),
+              failed: true,
+              extractionFailed: false,
+              failureCode: 'max_turns',
+              failureMessage,
+              attempts: attempt + 1,
+              auxiliaryUsage: parseResult.extractionUsage
+                ? [{
+                    agent: 'extraction',
+                    usage: parseResult.extractionUsage,
+                    model: options.auxiliaryModel,
+                    runtime: runtimeName,
+                  }]
+                : undefined,
+              responseModel: resultMessage.responseModel,
+              trace: buildHunkTrace({
+                enabled: options.captureTraces,
+                span,
+                filename: hunkCtx.filename,
+                lineRange,
+                runtime: runtimeName,
+                status: 'turn_limit',
+                result: resultMessage,
+                traceRecorder,
+              }),
+            };
+          }
 
           // Filter findings outside hunk line range (defense-in-depth)
           const hunkRange = getHunkLineRange(hunkCtx.hunk);

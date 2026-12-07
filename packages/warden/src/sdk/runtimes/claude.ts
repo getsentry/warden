@@ -46,6 +46,7 @@ import type {
   SkillRunResult,
   SkillRunStatus,
 } from './types.js';
+import { DEFAULT_MAX_TURNS } from './types.js';
 
 /** Buffered data for a single SDK turn, flushed into gen_ai.chat child spans. */
 interface TurnData {
@@ -366,7 +367,7 @@ export const claudeRuntime: Runtime = {
       tools,
       allowMutatingTools,
     } = request;
-    const { maxTurns = 50, model, effort, abortController } = options;
+    const { maxTurns = DEFAULT_MAX_TURNS, model, effort, abortController } = options;
     const { pathToClaudeCodeExecutable } = getClaudeProviderOptions(providerOptions);
     const skillTools = resolveClaudeSkillTools(tools, allowMutatingTools);
 

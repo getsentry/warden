@@ -65,7 +65,9 @@ import type {
   SkillRunStatus,
   SynthesisRunRequest,
   SynthesisTask,
+  TurnBudgetOutcome,
 } from './types.js';
+import { DEFAULT_MAX_TURNS } from './types.js';
 
 const READ_ONLY_TOOLS: ToolName[] = ['Read', 'Grep', 'Glob'];
 const MUTATING_TOOLS: ToolName[] = ['Write', 'Edit', 'Bash'];
@@ -73,6 +75,8 @@ const UNSUPPORTED_TOOLS: ToolName[] = ['WebFetch', 'WebSearch'];
 const DEFAULT_PI_PROVIDER_MAX_RETRIES = 2;
 const PI_SKILL_PROVIDER_MAX_RETRIES = 0;
 const PI_MODEL_REFRESH_TIMEOUT_MS = 15_000;
+/** Most turns of warning a skill run gets before its budget runs out. */
+const MAX_WRAP_UP_WARNING_TURNS = 5;
 /**
  * Share one network catalog refresh per provider across concurrent Pi prompts.
  * Waiters can stop waiting via their own abort signal without cancelling shared
@@ -107,6 +111,7 @@ interface PiPromptResult {
   durationMs: number;
   numTurns: number;
   hitMaxTurns: boolean;
+  turnBudget?: TurnBudgetOutcome;
   warnings: string[];
 }
 
@@ -121,6 +126,11 @@ interface PiPromptOptions {
   toolNames: string[];
   customTools?: ToolDefinition[];
   maxTurns?: number;
+  /**
+   * Warn the agent before maxTurns and, at the limit, give it one extra turn
+   * without tools to return its answer instead of aborting the session.
+   */
+  wrapUpAtTurnLimit?: boolean;
   maxTokens?: number;
   effort?: Effort;
   maxRetries?: number;
@@ -513,7 +523,24 @@ function normalizePiResult(run: PiPromptResult, maxTokens?: number): SkillRunRes
     sessionId: run.sessionId,
     durationMs: run.durationMs,
     numTurns: run.numTurns,
+    ...(run.turnBudget ? { turnBudget: run.turnBudget } : {}),
   };
+}
+
+/**
+ * Turns of warning before the limit: a fifth of the budget, between 1 and
+ * MAX_WRAP_UP_WARNING_TURNS, so short budgets still leave room to explore.
+ */
+function wrapUpWarningTurns(maxTurns: number): number {
+  return Math.max(1, Math.min(MAX_WRAP_UP_WARNING_TURNS, Math.floor(maxTurns / 5)));
+}
+
+function wrapUpWarningMessage(turnsLeft: number, maxTurns: number): string {
+  return `You have ${turnsLeft} of your ${maxTurns} turns left. Stop exploring: run only the checks a finding you already have depends on, then return your final answer in the required format.`;
+}
+
+function finalTurnMessage(maxTurns: number): string {
+  return `You have used all ${maxTurns} turns, and tools are now disabled. Return your final answer in the required format now, using only the evidence you already gathered. Leave out anything you could not confirm.`;
 }
 
 function buildSettingsManager(timeout: number | undefined, maxRetries: number | undefined): SettingsManager {
@@ -605,6 +632,11 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
   let lastAssistant: AssistantMessage | undefined;
   let numTurns = 0;
   let hitMaxTurns = false;
+  let turnBudget: TurnBudgetOutcome | undefined;
+  const maxTurns = options.maxTurns;
+  const warningTurn = options.wrapUpAtTurnLimit && maxTurns !== undefined
+    ? maxTurns - wrapUpWarningTurns(maxTurns)
+    : undefined;
   const startedAt = Date.now();
   const activeToolSpans = new Map<string, PiToolSpan>();
   const conversationMessages: GenAiMessage[] = [{ role: 'user', content: options.userPrompt }];
@@ -759,18 +791,28 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
       settingsManager,
     });
     session = result.session;
-    if (options.maxTokens !== undefined) {
+    if (options.maxTokens !== undefined || options.wrapUpAtTurnLimit) {
       // Preserve Pi's provider/auth wrapper while forwarding the caller's cap.
       // Otherwise structured calls silently use the model's full output limit.
+      // The final budget turn keeps the tool list, so the prompt cache still
+      // hits, and blocks calls with tool_choice instead.
       const stream = session.agent.streamFunction.bind(session.agent);
       session.agent.streamFunction = (model, context, streamOptions) => stream(model, context, {
         ...streamOptions,
-        maxTokens: options.maxTokens,
+        ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
+        ...(turnBudget === 'final_turn' ? { toolChoice: 'none' as const } : {}),
       });
     }
     if (result.modelFallbackMessage) {
       warnings.push(result.modelFallbackMessage);
     }
+
+    const agent = session.agent;
+    // Pi delivers steering before the next model call. Queue it on the agent
+    // directly: session.steer() is async, and this listener must finish first.
+    const steer = (text: string): void => {
+      agent.steer({ role: 'user', content: [{ type: 'text', text }], timestamp: Date.now() });
+    };
 
     const unsubscribe = session.subscribe((event: AgentSessionEvent) => {
       if (event.type === 'turn_start') {
@@ -799,14 +841,22 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
         }
         numTurns++;
         if (
-          options.maxTurns !== undefined
-          && numTurns >= options.maxTurns
-          && isAssistantMessage(event.message)
-          && event.message.stopReason === 'toolUse'
+          maxTurns === undefined
+          || !isAssistantMessage(event.message)
+          || event.message.stopReason !== 'toolUse'
         ) {
+          return;
+        }
+        if (options.wrapUpAtTurnLimit && numTurns === maxTurns) {
+          turnBudget = 'final_turn';
+          steer(finalTurnMessage(maxTurns));
+        } else if (numTurns >= maxTurns) {
           hitMaxTurns = true;
           lastAssistant = event.message;
           void session?.abort();
+        } else if (numTurns === warningTurn) {
+          turnBudget = 'warned';
+          steer(wrapUpWarningMessage(maxTurns - numTurns, maxTurns));
         }
       }
     });
@@ -832,6 +882,16 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
     session?.dispose();
   }
 
+  // A final turn that answers with nothing leaves no findings to keep, so it
+  // fails like a run that never got the final turn.
+  if (
+    turnBudget === 'final_turn'
+    && lastAssistant?.stopReason === 'stop'
+    && textFromAssistant(lastAssistant).trim() === ''
+  ) {
+    hitMaxTurns = true;
+  }
+
   if (!lastAssistant && agentEndMessages) {
     for (const message of agentEndMessages) {
       if (isAssistantMessage(message)) {
@@ -849,6 +909,7 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
     durationMs: Date.now() - startedAt,
     numTurns,
     hitMaxTurns,
+    ...(turnBudget ? { turnBudget } : {}),
     warnings,
   };
 }
@@ -1027,7 +1088,7 @@ export const piRuntime: Runtime = {
       tools,
       allowMutatingTools,
     } = request;
-    const { maxTurns = 50, model, effort, abortController } = options;
+    const { maxTurns = DEFAULT_MAX_TURNS, model, effort, abortController } = options;
     const skillTools = resolvePiSkillTools(tools, allowMutatingTools);
 
     return startTracedSpan(
@@ -1058,6 +1119,7 @@ export const piRuntime: Runtime = {
             legacyAnthropicApiKey: apiKey,
             toolNames: skillTools.toolNames,
             maxTurns,
+            wrapUpAtTurnLimit: true,
             effort,
             maxRetries: PI_SKILL_PROVIDER_MAX_RETRIES,
             abortController,
@@ -1094,6 +1156,9 @@ export const piRuntime: Runtime = {
             }
             if (result.numTurns !== undefined) {
               span.setAttribute('warden.sdk.num_turns', result.numTurns);
+            }
+            if (result.turnBudget) {
+              span.setAttribute('warden.sdk.turn_budget', result.turnBudget);
             }
           }
 
