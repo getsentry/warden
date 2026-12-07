@@ -461,7 +461,7 @@ Called from `evaluateFixesAndResolveStale` when stale comments are resolved. Emi
 | File | Role |
 |------|------|
 | `packages/warden/src/sentry.ts` | Init, integrations, global attributes, metric emission functions |
-| `packages/warden/src/sdk/analyze.ts` | `executeQuery` (gen AI span), `analyzeFile` / `analyzeHunk` (workflow spans), extraction + retry + dedup metrics |
+| `packages/warden/src/sdk/analyze.ts` | `executeQuery` (gen AI span), `analyzeHunk` (workflow spans), extraction + retry + dedup metrics |
 | `packages/warden/src/action/fix-evaluation/index.ts` | `evaluateFixAttempts` / per-comment spans, fix eval metrics |
 | `packages/warden/src/action/workflow/base.ts` | `ActionFailedError` sentinel, `setFailed()` |
 | `packages/warden/src/action/runner.ts` | Action root span, startup outcome metric, unexpected error capture |

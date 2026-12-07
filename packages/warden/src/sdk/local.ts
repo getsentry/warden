@@ -14,7 +14,7 @@ import {
   resolveServiceOptions,
 } from '../service/index.js';
 import type { ServiceOptionOverrides } from '../service/index.js';
-import { runSkill } from './analyze.js';
+import { runSkill } from './reviewer/skill.js';
 import { classifyError, sanitizeErrorMessage } from './errors.js';
 import type { VerifyFindingsOptions, VerifyFindingsResult } from './verify.js';
 import { verifyFindings } from './verify.js';

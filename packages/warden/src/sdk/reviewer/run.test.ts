@@ -154,7 +154,7 @@ describe('runReviewer', () => {
     expect(analyzeHunkMock.mock.calls[0]![0].name).toBe('security-review');
     expect(report.findings.map((f) => f.title)).toEqual(['Bug']);
     expect(report.usage?.costUSD).toBe(0.5);
-    expect(report.files?.map((file) => file.filename)).toEqual(['src/app.ts', 'src/other.ts']);
+    expect(report.files?.map((file) => file.filename)).toEqual(['src/app.ts']);
   });
 
   it('records failed chunks and fails the run when every chunk fails', async () => {

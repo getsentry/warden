@@ -2,9 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, it, expect, vi } from 'vitest';
-import { defineWardenPlugin } from '@sentry/warden-plugin-api';
-import { prepareFiles, prepareSkillFiles } from './prepare.js';
+import { afterEach, describe, it, expect } from 'vitest';
+import { prepareFiles } from './prepare.js';
 import type { EventContext, FileChange } from '../types/index.js';
 import { buildFileEventContext, buildLocalEventContext } from '../cli/context.js';
 
@@ -495,116 +494,4 @@ describe('prepareFiles', () => {
 
     expect(result.files[0]?.hunks[0]?.contextAfter).toEqual(['index context']);
   }, 30_000);
-});
-
-describe('prepareSkillFiles', () => {
-  const files = [
-    { filename: 'package.json', patch: '@@ -0,0 +1,3 @@\n+{\n+  "scripts": { "postinstall": "node x.js" }\n+}' },
-    { filename: 'src/sum.ts', patch: '@@ -0,0 +1,1 @@\n+export const sum = (a: number, b: number) => a + b;' },
-  ];
-  const skill = { name: 'integrity-review', description: '', prompt: '', rootDir: '/pkg/src/builtin-skills/integrity-review' };
-
-  it('applies the integrity-review gate to the built-in skill', () => {
-    const result = prepareSkillFiles(skill, makeContext(files));
-
-    expect(result.files.map((f) => f.filename)).toEqual(['package.json']);
-    expect(result.hunkGate).toEqual({ skippedHunks: 1, pushScoped: false });
-  });
-
-  it('reads lockfiles the default scan policy ignores for the built-in skill', () => {
-    const lockfile = {
-      filename: 'package-lock.json',
-      patch: '@@ -10,2 +10,2 @@\n-      "resolved": "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz",\n-      "integrity": "sha512-old",\n+      "resolved": "https://pkgs.example.net/left-pad/-/left-pad-1.3.0.tgz",\n+      "integrity": "sha512-new",',
-      additions: 2,
-      deletions: 2,
-    };
-    const context = makeContext([lockfile]);
-
-    expect(prepareSkillFiles(skill, context, { scan: { maxChangedLines: 1 } }).files.map((f) => f.filename)).toEqual(['package-lock.json']);
-    expect(prepareSkillFiles(skill, context, { ignore: { paths: ['package-lock.json'] } }).files).toEqual([]);
-    expect(prepareSkillFiles({ ...skill, name: 'code-review', rootDir: '/pkg/src/builtin-skills/code-review' }, context).files).toEqual([]);
-  });
-
-  it('keeps lockfiles out of the file-count budget', () => {
-    const lockfile = {
-      filename: 'package-lock.json',
-      patch: '@@ -10,1 +10,1 @@\n-      "resolved": "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz",\n+      "resolved": "https://pkgs.example.net/left-pad/-/left-pad-1.3.0.tgz",',
-      additions: 1,
-      deletions: 1,
-    };
-    const result = prepareSkillFiles(skill, makeContext([lockfile, ...files]), { scan: { maxFiles: 1 } });
-
-    expect(result.files.map((f) => f.filename)).toEqual(['package-lock.json', 'package.json']);
-  });
-
-  it('leaves other skills untouched', () => {
-    const result = prepareSkillFiles({ ...skill, name: 'code-review', rootDir: '/pkg/src/builtin-skills/code-review' }, makeContext(files));
-
-    expect(result.files.map((f) => f.filename)).toEqual(['package.json', 'src/sum.ts']);
-    expect(result.hunkGate).toBeUndefined();
-  });
-
-  it.each([
-    ['its own skill', 'security-review', true],
-    ['another skill', 'code-review', false],
-  ])('applies a registered plugin\'s select hook to %s', (_label, skillName, applies) => {
-    const select = vi.fn(({ filename }: { filename: string }) => filename !== 'package.json');
-    const plugin = defineWardenPlugin({ name: 'security', skills: ['security-review'], hooks: { select } });
-    const result = prepareSkillFiles({ name: skillName, description: '', prompt: '' }, makeContext(files), {}, [plugin]);
-
-    if (applies) {
-      expect(result.files.map((f) => f.filename)).toEqual(['src/sum.ts']);
-      expect(result.pluginSelect).toEqual({ plugin: 'security', skippedHunks: 1 });
-      expect(select).toHaveBeenCalledWith({
-        filename: 'src/sum.ts',
-        language: 'typescript',
-        newStart: 1,
-        lines: ['+export const sum = (a: number, b: number) => a + b;'],
-        commentOnly: false,
-      });
-    } else {
-      expect(result.files.map((f) => f.filename)).toEqual(['package.json', 'src/sum.ts']);
-      expect(result.pluginSelect).toBeUndefined();
-      expect(select).not.toHaveBeenCalled();
-    }
-  });
-
-  it('tells a plugin select hook which hunks change only comments', () => {
-    const repoPath = mkdtempSync(join(tmpdir(), 'warden-prepare-inert-'));
-    try {
-      const lines = Array.from({ length: 60 }, (_, i) => `export const v${i} = ${i};`);
-      lines[2] = '// Reworded note.';
-      lines[46] = 'export const v46 = 4600;';
-      mkdirSync(join(repoPath, 'src'));
-      writeFileSync(join(repoPath, 'src/values.ts'), `${lines.join('\n')}\n`);
-      const patch = [
-        '@@ -1,5 +1,5 @@',
-        ' export const v0 = 0;',
-        ' export const v1 = 1;',
-        '-// Old note.',
-        '+// Reworded note.',
-        ' export const v3 = 3;',
-        ' export const v4 = 4;',
-        '@@ -44,7 +44,7 @@',
-        ' export const v43 = 43;',
-        ' export const v44 = 44;',
-        ' export const v45 = 45;',
-        '-export const v46 = 46;',
-        '+export const v46 = 4600;',
-        ' export const v47 = 47;',
-        ' export const v48 = 48;',
-        ' export const v49 = 49;',
-      ].join('\n');
-      const context = makeContext([{ filename: 'src/values.ts', status: 'modified', patch }], repoPath);
-      const plugin = defineWardenPlugin({ name: 'code-review', skills: ['code-review'], hooks: { select: (hunk) => !hunk.commentOnly } });
-      const hunkStarts = (plugins: typeof plugin[]) =>
-        prepareSkillFiles({ name: 'code-review', description: '', prompt: '' }, context, {}, plugins)
-          .files.flatMap((f) => f.hunks.map((h) => h.hunk.newStart));
-
-      expect(hunkStarts([plugin])).toEqual([44]);
-      expect(hunkStarts([])).toEqual([1, 44]);
-    } finally {
-      rmSync(repoPath, { recursive: true, force: true });
-    }
-  });
 });

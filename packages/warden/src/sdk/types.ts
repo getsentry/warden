@@ -1,4 +1,4 @@
-import type { Finding, UsageStats, SkippedFile, RetryConfig, ErrorCode, HunkFailure, HunkTrace } from '../types/index.js';
+import type { Finding, UsageStats, SkippedFile, RetryConfig, ErrorCode, HunkTrace } from '../types/index.js';
 import type { HunkWithContext } from '../diff/index.js';
 import type { ChunkingConfig, Effort, IgnoreConfig, ScanConfig } from '../config/schema.js';
 import type { RuntimeName } from './runtimes/index.js';
@@ -81,6 +81,8 @@ export interface ChunkAnalysisResult {
 export interface SkillRunnerCallbacks {
   /** Start time of the skill execution (for elapsed time calculations) */
   skillStartTime?: number;
+  /** Called once, just before the first chunk is reviewed, with the files that have chunks. */
+  onReviewStart?: (files: { filename: string; chunks: number }[]) => void;
   onFileStart?: (file: string, index: number, total: number) => void;
   onHunkStart?: (file: string, hunkNum: number, totalHunks: number, lineRange: string) => void;
   onHunkComplete?: (file: string, hunkNum: number, findings: Finding[], usage: UsageStats) => void;
@@ -99,6 +101,8 @@ export interface SkillRunnerCallbacks {
   onFindingProcessing?: (event: FindingProcessingEvent) => void;
   /** Called when hunk analysis fails (SDK error, API error, abort) */
   onHunkFailed?: (file: string, lineRange: string, error: string) => void;
+  /** Called with the full result of each reviewed chunk, for run logs. */
+  onChunkComplete?: (chunk: ChunkAnalysisResult) => void;
 }
 
 export interface SkillRunnerOptions {
@@ -207,49 +211,6 @@ export interface PrepareFilesResult {
   skippedFiles: SkippedFile[];
   /** Raw hunks that `options.select` left out. Set only when it was given. */
   selectSkippedHunks?: number;
-}
-
-/**
- * Callbacks for per-file analysis progress.
- */
-export interface FileAnalysisCallbacks {
-  skillStartTime?: number;
-  onHunkStart?: (hunkNum: number, totalHunks: number, lineRange: string) => void;
-  onHunkComplete?: (hunkNum: number, findings: Finding[], usage: UsageStats) => void;
-  onChunkComplete?: (chunk: ChunkAnalysisResult) => void;
-  /** Called when a prompt exceeds the large prompt threshold */
-  onLargePrompt?: (lineRange: string, chars: number, estimatedTokens: number) => void;
-  /** Called with prompt size info in debug mode */
-  onPromptSize?: (lineRange: string, systemChars: number, userChars: number, totalChars: number, estimatedTokens: number) => void;
-  /** Called when a retry attempt is made (verbose mode) */
-  onRetry?: (lineRange: string, attempt: number, maxRetries: number, error: string, delayMs: number) => void;
-  /** Called when findings extraction fails (both regex and LLM fallback failed) */
-  onExtractionFailure?: (lineRange: string, error: string, preview: string) => void;
-  /** Called with extraction result details (debug mode) */
-  onExtractionResult?: (lineRange: string, findingsCount: number, method: 'regex' | 'llm' | 'none') => void;
-  /** Called when hunk analysis fails (SDK error, API error, abort) */
-  onHunkFailed?: (lineRange: string, error: string) => void;
-}
-
-/**
- * Result from analyzing a single file.
- */
-export interface FileAnalysisResult {
-  filename: string;
-  findings: Finding[];
-  usage: UsageStats;
-  /** Number of hunks that failed to analyze */
-  failedHunks: number;
-  /** Number of hunks where findings extraction failed */
-  failedExtractions: number;
-  /** Per-hunk failure details (analysis + extraction), in execution order. */
-  hunkFailures: HunkFailure[];
-  /** Usage from auxiliary LLM calls across all hunks */
-  auxiliaryUsage?: AuxiliaryUsageEntry[];
-  /** Optional runtime traces captured for analyzed hunks. */
-  traces?: HunkTrace[];
-  /** Models that actually answered this file's hunks, from the live API responses. */
-  responseModels?: string[];
 }
 
 /**

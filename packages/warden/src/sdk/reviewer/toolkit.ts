@@ -57,8 +57,10 @@ export interface ReviewerLedger {
   chunks: ChunkRecord[];
   /** Chunks a skill's own gate skipped before any model call. */
   gate: { ran: boolean; skippedChunks: number; pushScoped: boolean };
-  /** Chunks `warden.chunk` made, per file. */
+  /** Chunks `warden.chunk` made, per file. Files with none are left out. */
   plannedChunks: Map<string, number>;
+  /** `runSkill` calls that passed the skill's gate. */
+  chunkCalls: number;
   verifierRejections: VerifierRejections[];
   responseModels: string[];
 }
@@ -71,6 +73,7 @@ export function emptyLedger(): ReviewerLedger {
     chunks: [],
     gate: { ran: false, skippedChunks: 0, pushScoped: false },
     plannedChunks: new Map(),
+    chunkCalls: 0,
     verifierRejections: [],
     responseModels: [],
   };
@@ -192,6 +195,7 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
   const chunkHunks = new WeakMap<ReviewChunk, DiffHunk>();
   const gates = new Map<string, ReturnType<typeof createIntegrityGate>>();
   let chunkOrder = 0;
+  let reviewStarted = false;
   const progress = new Map<string, { started: number; finished: number }>();
   // Chunks a plugin made itself are not planned, so count at least the ones started.
   const plannedFor = (path: string, started: number): number => Math.max(ledger.plannedChunks.get(path) ?? 0, started);
@@ -417,10 +421,18 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
       }
 
       const order = chunkOrder++;
+      ledger.chunkCalls++;
       const lineRange = formatHunkLineRange(hunkCtx);
       const abortController = runner.abortController;
       const callbacks = runner.callbacks;
       const fileIndex = input.files.indexOf(file);
+      if (!reviewStarted) {
+        reviewStarted = true;
+        callbacks?.onReviewStart?.(input.files.flatMap((f) => {
+          const chunks = ledger.plannedChunks.get(f.path);
+          return chunks ? [{ filename: f.path, chunks }] : [];
+        }));
+      }
       const findings = await queue.run(async () => {
         if (abortController?.signal.aborted) return [];
         const done = progress.get(file.path) ?? { started: 0, finished: 0 };
@@ -447,6 +459,24 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
         if (result.auxiliaryUsage) ledger.auxiliaryUsage.push(...result.auxiliaryUsage);
         if (result.responseModel) ledger.responseModels.push(result.responseModel);
         callbacks?.onHunkComplete?.(file.path, number, result.findings, result.usage);
+        callbacks?.onChunkComplete?.({
+          filename: file.path,
+          model: runner.model,
+          index: number,
+          total: plannedFor(file.path, number),
+          lineRange,
+          findings: result.findings,
+          usage: result.usage,
+          durationMs: Date.now() - startedAt,
+          failed: result.failed && result.failureCode !== 'aborted',
+          extractionFailed: result.extractionFailed,
+          failureCode: result.failureCode,
+          failureMessage: result.failureMessage,
+          extractionError: result.extractionError,
+          extractionPreview: result.extractionPreview,
+          auxiliaryUsage: result.auxiliaryUsage,
+          trace: result.trace,
+        });
         done.finished++;
         if (done.finished === plannedFor(file.path, number)) callbacks?.onFileComplete?.(file.path, fileIndex, input.files.length);
         return result.findings;
@@ -461,7 +491,7 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
       const merged = coalesce?.enabled === false
         ? split
         : coalesceHunks(split, { maxGapLines: coalesce?.maxGapLines, maxChunkSize: coalesce?.maxChunkSize });
-      ledger.plannedChunks.set(file.path, (ledger.plannedChunks.get(file.path) ?? 0) + merged.length);
+      if (merged.length > 0) ledger.plannedChunks.set(file.path, (ledger.plannedChunks.get(file.path) ?? 0) + merged.length);
       return merged.map((hunk) => {
         const chunk: ReviewChunk = {
           path: file.path,
