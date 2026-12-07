@@ -40,9 +40,9 @@ import { hasPushScopedGate } from '../../sdk/integrity-gate.js';
 import {
   gateCoveredEverything,
   gateScopeMarker,
+  incompleteReason,
   incrementalExternalId,
   planIncrementalReview,
-  reviewedEverything,
   type GateScopeSource,
   type IncrementalBaselineSource,
   type IncrementalPolicy,
@@ -304,7 +304,11 @@ export async function executeTrigger(
         // without recording them as failed, so an aborted run is never a baseline.
         const aborted = deps.abortController?.signal.aborted ?? false;
         if (incremental) {
-          report.incremental = { ...incremental.review, complete: !aborted && reviewedEverything(report) };
+          const reason = aborted ? 'the run was stopped early' : incompleteReason(report);
+          report.incremental = { ...incremental.review, complete: reason === undefined };
+          if (reason) {
+            console.error(`::notice::${trigger.name}: not recorded for the next push because ${reason}. The next push reviews these hunks again`);
+          }
         }
         if (gateScope) {
           report.gateScope = { marker: gateScope.marker, complete: !aborted && gateCoveredEverything(report) };

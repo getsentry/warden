@@ -144,6 +144,8 @@ export type {
 export {
   runSkill,
   runLocalSkill,
+  runReviewer,
+  runLocalReviewer,
   verifyLocalFindings,
   anthropicUsageToStats,
   SkillRunnerError,
@@ -154,6 +156,9 @@ export {
 } from './sdk/runner.js';
 
 export type {
+  ReviewerRunOptions,
+  RunLocalReviewerOptions,
+  RunLocalReviewerResult,
   LocalSkillServiceOptions,
   RunLocalSkillOptions,
   RunLocalSkillResult,

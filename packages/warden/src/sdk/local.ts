@@ -19,6 +19,8 @@ import { classifyError, sanitizeErrorMessage } from './errors.js';
 import type { VerifyFindingsOptions, VerifyFindingsResult } from './verify.js';
 import { verifyFindings } from './verify.js';
 import type { SkillRunnerOptions } from './types.js';
+import type { WardenPlugin } from '@sentry/warden-plugin-api';
+import { runReviewer, type ReviewerRunOptions } from './reviewer/run.js';
 
 export interface LocalSkillServiceOptions extends ServiceOptionOverrides {
   onWarning?: (message: string) => void;
@@ -151,6 +153,26 @@ export async function runLocalSkill(options: RunLocalSkillOptions): Promise<RunL
   await publishReport(service, report, report.error ? 'failure' : 'success');
 
   return { skill, context, report };
+}
+
+export interface RunLocalReviewerOptions extends LocalContextOptions, ReviewerRunOptions {
+  /** Plugin reviewer to run. */
+  plugin: WardenPlugin;
+}
+
+export interface RunLocalReviewerResult {
+  /** Synthetic pull request context built from the local git diff. */
+  context: EventContext;
+  /** Report the reviewer produced, in the same shape as a skill report. */
+  report: SkillReport;
+}
+
+/** Run a plugin reviewer against a local git diff, the way `runLocalSkill` runs a skill. */
+export async function runLocalReviewer(options: RunLocalReviewerOptions): Promise<RunLocalReviewerResult> {
+  const { plugin, base, head, cwd, defaultBranch, staged, ...reviewerOptions } = options;
+  const context = buildLocalEventContext({ base, head, cwd, defaultBranch, staged });
+  const report = await runReviewer(plugin, context, reviewerOptions);
+  return { context, report };
 }
 
 /** Verify candidate findings against a local repository using Warden's verifier. */

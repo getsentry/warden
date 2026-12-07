@@ -68,8 +68,12 @@ export type {
 
 // Re-export analysis functions
 export { analyzeFile, runSkill, generateSummary } from './analyze.js';
-export { runLocalSkill, verifyLocalFindings } from './local.js';
+export { runLocalSkill, runLocalReviewer, verifyLocalFindings } from './local.js';
+export { runReviewer } from './reviewer/run.js';
+export type { ReviewerRunOptions } from './reviewer/run.js';
 export type {
+  RunLocalReviewerOptions,
+  RunLocalReviewerResult,
   LocalSkillServiceOptions,
   RunLocalSkillOptions,
   RunLocalSkillResult,

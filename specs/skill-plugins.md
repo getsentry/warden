@@ -29,15 +29,18 @@ Built:
   its skill files must match the built-in skill, which a test checks.
 - Registration through the SDK: `runSkill` and `runLocalSkill` take
   `plugins`. The evals register the plugins this way.
+- The reviewer entry point: `review(pr, warden)` and the `warden` toolkit.
+  The SDK runs a reviewer with `runReviewer` and `runLocalReviewer`, and
+  turns its result into the same report a skill produces, so comments,
+  check runs, dedupe, and incremental review work the same way.
 
 `select` is a stopgap. It changes one step of the built-in loop, which is
 what this spec says plugins are not for. It stays until the reviewer entry
 point below lands, then becomes the first line of the security and
 code-review reviewers. See [Build order](#build-order).
 
-Not built yet: the reviewer entry point (`review`), the `warden` toolkit,
-the `[plugins.<name>]` section in `warden.toml` with per-plugin `options`,
-and bundling first-party plugins into the action.
+Not built yet: the `[plugins.<name>]` section in `warden.toml` with
+per-plugin `options`, and bundling first-party plugins into the action.
 
 ## Naming
 
@@ -59,6 +62,8 @@ import { z } from 'zod';
 
 export default defineWardenPlugin({
   name: 'security',
+  // The package directory, where the plugin's own skills/ live.
+  root: new URL('..', import.meta.url),
   // The plugin's own settings. Any object with a `parse` method works, such
   // as a zod schema.
   options: z.object({ quickCheck: z.boolean().default(false) }),
@@ -105,7 +110,7 @@ size limits. A reviewer never sees a file the config excludes.
 | `pr.files` | changed files: path, status, language, and hunks |
 | `file.hunks` | diff hunks, each with line numbers, lines, and `commentOnly` |
 | `file.before()`, `file.after()` | the whole file on each side, read when asked |
-| `pr.reviewedBefore(file, lines)` | true when an earlier run already reviewed this code with this reviewer |
+| `pr.reviewedBefore(file, hunk)` | true when an earlier run already reviewed this hunk with this reviewer |
 
 `commentOnly` is true when a hunk changes only comments or whitespace. Warden
 sets it by parsing the old and new file, because code that sees only the hunk
@@ -122,7 +127,7 @@ code. Warden parses TypeScript and Python. Other languages are never flagged.
 | `warden.runAgent(prompt, options)` | runs a prompt as an agent that can read the repo |
 | `warden.runSkill(skill, files)` | runs the built-in review loop for a skill on the files or hunks you pass |
 | `warden.chunk(file)` | the built-in way to split and merge a file's hunks |
-| `warden.verify(findings)` | the built-in second look that drops weak findings |
+| `warden.verify(findings, skill)` | the built-in second look that drops weak findings |
 | `warden.log(...)` | adds a line to the reviewer's trace |
 | `warden.options` | the plugin's own settings from `warden.toml`, already checked |
 | `warden.models` | the model settings that apply to this reviewer: `agent` (model, turns, effort) and `auxiliary` (the cheaper model for one-off questions) |
@@ -132,13 +137,33 @@ code. Warden parses TypeScript and Python. Other languages are never flagged.
 "the built-in loop on fewer files" and change one piece at a time, while
 staying a full reviewer.
 
+- To review fewer hunks, pass files from `pr.files` with fewer hunks, such
+  as `{ ...file, hunks: file.hunks.filter(keep) }`. Warden matches hunks by
+  identity, so they must come from `pr.files`.
+- `runSkill` leaves out hunks that `pr.reviewedBefore` reports, like the
+  built-in loop does.
+- `skill` is looked up in the plugin's own `skills/` directory first (the
+  plugin passes its package directory as `root`), then as a built-in skill
+  name or a path.
+- `warden.verify` checks findings against the skill you name, or a generic
+  "is this a real problem" bar when you name none. It does nothing when
+  `verification` is off.
+- `warden.ask` returns the model's answer as text. `warden.runAgent` returns
+  the agent's final answer as text. Both throw when the model call fails,
+  after Warden's retries.
+
 ### What the reviewer returns
 
 - `findings`: the same finding shape skills produce (severity, title,
   description, location).
-- `covered`: optional. The files and lines the reviewer actually looked at.
-  It defaults to every hunk in `pr.files`. Warden uses it to decide what the
-  next push can skip.
+- `covered`: optional. The files and hunks the reviewer actually looked at,
+  as files from `pr.files` with fewer hunks. It defaults to every hunk in
+  `pr.files`. Warden uses it to decide what the next push can skip.
+
+Incremental review records a whole run or nothing: the next push skips the
+hunks of a recorded run. So a run that leaves any hunk out of `covered` is
+not recorded, and the next push reviews the whole pull request again, not
+just the hunks left out. Warden logs this, with the count.
 
 ## What stays in Warden
 
@@ -148,7 +173,10 @@ Whatever a reviewer does:
   that turns it on.
 - **Models:** reviewers call models only through `warden`. Warden holds the
   keys, picks the model unless the reviewer asks for one, enforces the
-  budget, retries, and records cost per reviewer.
+  budget, retries, and records cost per reviewer. Today the budget is the
+  turn limit, the run's shared limit on model calls at once, and the run's
+  stop switch (abort and the provider circuit breaker). There is no cost cap
+  per reviewer yet.
 - **After it returns:** Warden drops and counts any finding that points
   outside the pull request's changed files. It dedupes against existing
   comments, posts comments and the check run, and records what was covered so
@@ -254,8 +282,8 @@ Remote git skills (`remote = "owner/repo"`) stay markdown only.
   file on a model's say-so should leave it out of `covered`, so the next push
   looks again.
 - When a run cannot be recorded for the next push, such as after a failed
-  hunk, Warden should log why. Today it drops it silently, which hides
-  repeated full reviews of the same unchanged code.
+  hunk, Warden logs why, so repeated full reviews of the same unchanged code
+  show up in the action log.
 - The `skill.run` span carries `warden.plugin.name` and, for third-party
   plugins, `warden.plugin.version`.
 

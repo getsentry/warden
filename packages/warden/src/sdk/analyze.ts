@@ -1039,6 +1039,7 @@ export async function runSkill(
         'gen_ai.agent.name': skill.name,
         ...(options.triggerName ? { 'warden.trigger.name': options.triggerName } : {}),
         'warden.file.count': context.pullRequest?.files.length ?? 0,
+        ...(options.reviewer ? { 'warden.plugin.name': options.reviewer } : {}),
       },
     },
     async (span) => {
@@ -1049,7 +1050,8 @@ export async function runSkill(
           span.setAttribute('warden.plugin.name', report.pluginSelect.plugin);
           span.setAttribute('warden.plugin.skipped_hunks', report.pluginSelect.skippedHunks);
         }
-        emitSkillMetrics(report);
+        // A reviewer's report carries this run's usage, so emit metrics once there.
+        if (!options.reviewer) emitSkillMetrics(report);
         return report;
       } catch (error) {
         span.setAttribute('warden.finding.count', 0);
@@ -1203,7 +1205,7 @@ async function runSkillAnalysis(
   const concurrency = parallel
     ? options.concurrency ?? DEFAULT_ANALYSIS_CONCURRENCY
     : 1;
-  const analysisQueue = new AsyncWorkQueue(concurrency);
+  const analysisQueue = options.analysisQueue ?? new AsyncWorkQueue(concurrency);
 
   // Collect results in input order (Promise.all preserves order)
   const fileResults: { filename: string; result: FileAnalysisResult; durationMs: number }[] = [];
