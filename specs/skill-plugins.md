@@ -47,8 +47,9 @@ and bundling first-party plugins into the action.
 | First-party plugin | `@sentry/warden-plugin-<name>` | `packages/warden-plugin-<name>` | `<name>` |
 | Third-party plugin | `warden-plugin-<name>` or `@scope/warden-plugin-<name>` | | `<name>` |
 
-`<name>` is the area, such as `security`. Reviewer names stay as they are, so
-`@sentry/warden-plugin-security` provides the `security-review` reviewer.
+`<name>` is the area, such as `security`. A plugin is one reviewer, so its
+`name` is also the reviewer's name: in `warden.toml`, check runs, findings,
+and traces.
 
 ## What a plugin looks like
 
@@ -61,37 +62,35 @@ export default defineWardenPlugin({
   // The plugin's own settings. Any object with a `parse` method works, such
   // as a zod schema.
   options: z.object({ quickCheck: z.boolean().default(false) }),
-  reviewers: {
-    'security-review': {
-      async review(pr, warden) {
-        const findings = [];
-        for (const file of pr.files) {
-          // Anything goes here: rules, a quick check, one agent per file,
-          // or the built-in loop on the files you pick.
-          if (warden.options.quickCheck) {
-            // warden.ask uses the models from warden.toml unless told otherwise.
-          }
-        }
-        return { findings };
-      },
-    },
+
+  async review(pr, warden) {
+    const findings = [];
+    for (const file of pr.files) {
+      // Anything goes here: rules, a quick check, one agent per file,
+      // or the built-in loop on the files you pick.
+      if (warden.options.quickCheck) {
+        // warden.ask uses the models from warden.toml unless told otherwise.
+      }
+    }
+    return { findings };
   },
 });
 ```
 
-- A plugin provides one or more reviewers. A `[plugins.<name>]` section in
-  `warden.toml` loads the plugin and turns its reviewers on. See
-  [Configuration](#configuration).
+- A plugin is one reviewer. A `[plugins.<name>]` section in `warden.toml`
+  loads it and turns it on. See [Configuration](#configuration).
 - `review` gets the pull request and the `warden` toolkit, and returns
-  findings. It runs once per reviewer per run, not once per hunk.
+  findings. It runs once per run, not once per hunk.
 - A plugin can ship `SKILL.md` files and other prompt files in its package.
   They are just files it reads; Warden does not run them unless the plugin
   asks it to.
 - `@sentry/warden-plugin-api` holds only types, `defineWardenPlugin`, and
   validation. Plugins depend on it, never on `@sentry/warden`.
-- `defineWardenPlugin` checks the names and shapes when the module loads, so a
-  bad plugin fails at startup, not mid-run. Two plugins cannot provide the
-  same reviewer name.
+- `defineWardenPlugin` checks the name and shape when the module loads, so a
+  bad plugin fails at startup, not mid-run. Two loaded plugins cannot share a
+  name.
+- To try two versions of a reviewer side by side, such as in an experiment,
+  publish them as two plugins with different names.
 
 ## What Warden gives a reviewer
 
@@ -154,7 +153,7 @@ Whatever a reviewer does:
   outside the pull request's changed files. It dedupes against existing
   comments, posts comments and the check run, and records what was covered so
   the next push can skip it.
-- **Traces:** the reviewer gets a span with the plugin and reviewer name, and
+- **Traces:** the reviewer gets a span with the plugin name, and
   every model call inside it is a child span.
 
 Verification is a tool, not a fixed step. The built-in loop calls
@@ -167,7 +166,9 @@ Verification is a tool, not a fixed step. The built-in loop calls
    behind `warden.runSkill` so plugins and skills share it.
 2. **Port the two plugins.** The security and code-review reviewers become
    `warden.runSkill` on the hunks their `select` rules keep. Behavior and
-   evals should not change. Then remove the `select` hook.
+   evals should not change. Then remove the `select` hook. Their check runs
+   change from `security-review` and `code-review` to the plugin names, so
+   the first run after the switch reviews everything again.
 3. **Experiments.** Each is a variant of one of those reviewers (see
    [Planned experiments](#planned-experiments)).
 4. **Load from `warden.toml`**: the `[plugins.<name>]` section, shared
@@ -218,10 +219,8 @@ quickCheck = true
   the run at startup with the plugin name and the key, not mid-review. The
   reviewer reads the checked result as `warden.options`. A plugin with no
   `options` schema rejects an `options` section.
-- **Reviewers.** Loading a plugin turns on all of its reviewers.
-  `reviewers = ["security-review"]` turns on only some of them. Settings in
-  `[plugins.<name>.reviewers.<reviewer>]` apply to one reviewer and win over
-  the plugin section.
+- **On and off.** A plugin section turns its reviewer on. Removing the
+  section turns it off. There is nothing to pick inside a plugin.
 
 ## Registration and trust
 
