@@ -16164,9 +16164,9 @@ const LEXERS = {
 /**
  * Insert a marker token before the first token on each line. Line breaks can
  * end statements (ASI, Python), and Python indentation is syntax, so both stay
- * part of the comparison. After a directive comment the marker holds the exact
- * line distance, since next-line directives such as `@ts-expect-error` act on
- * the physical line that follows them.
+ * part of the comparison. After a directive comment or a Python `\`
+ * continuation the marker holds the exact line distance, since both act on the
+ * physical line that follows them.
  */
 function withLineMarkers(tokens, lines, indentation) {
     const result = [];
@@ -16177,7 +16177,8 @@ function withLineMarkers(tokens, lines, indentation) {
     for (const token of tokens) {
         if (token.line !== previous?.endLine) {
             const indent = indentation ? (/^[ \t]*/.exec(lines[token.line - 1] ?? '')?.[0] ?? '') : '';
-            const breaks = previous && directiveEndLine === previous.endLine ? token.line - previous.endLine : 1;
+            const exact = previous && (directiveEndLine === previous.endLine || previous.text === '\\');
+            const breaks = previous && exact ? token.line - previous.endLine : 1;
             result.push({ text: `${'\n'.repeat(breaks)}${indent}`, line: token.line, endLine: token.line });
         }
         result.push(token);
