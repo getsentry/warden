@@ -472,6 +472,9 @@ async function analyzeHunk(
           // Extract usage from the result, regardless of success/error status
           const usage = resultMessage.usage;
           accumulatedUsage.push(usage);
+          if (resultMessage.numTurns !== undefined) {
+            span.setAttribute('warden.sdk.num_turns', resultMessage.numTurns);
+          }
 
           // Check if the SDK returned an error result (e.g., max turns, budget exceeded)
           const isError = resultMessage.status !== 'success';

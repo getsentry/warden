@@ -1,6 +1,6 @@
 import { afterAll, expect, it, vi } from 'vitest';
 import type { EventContext } from '../types/index.js';
-import { Sentry } from '../sentry.js';
+import { Sentry, ensureLocalTracing } from '../sentry.js';
 import { startTracedSpan } from '../sentry-trace.js';
 import { runSkill } from './analyze.js';
 import { getRuntime, type Runtime } from './runtimes/index.js';
@@ -72,4 +72,46 @@ it('captures tool spans on every run when no Sentry client was set up', async ()
   }
 
   expect(toolSpanCounts).toEqual([1, 1]);
+});
+
+it('records the turn count on the hunk span next to its finding count', async () => {
+  vi.mocked(getRuntime).mockReturnValue({
+    name: 'pi',
+    runSkill: vi.fn(async () => ({
+      result: {
+        status: 'success',
+        text: JSON.stringify({
+          findings: [{
+            id: 'TURN-1',
+            severity: 'medium',
+            title: 'Broken thing',
+            description: 'It breaks.',
+            location: { path: 'src/example.ts', startLine: 10 },
+          }],
+        }),
+        usage: { inputTokens: 10, outputTokens: 5, costUSD: 0.001 },
+        numTurns: 7,
+      },
+    })),
+    runAuxiliary: vi.fn(),
+    runSynthesis: vi.fn(),
+  } as unknown as Runtime);
+  const skill = { name: 'code-review', description: 'Code review.', prompt: 'Return findings as JSON.' };
+
+  ensureLocalTracing();
+  const hunkSpans: Record<string, unknown>[] = [];
+  Sentry.getClient()?.on('spanEnd', (span) => {
+    const { attributes } = Sentry.spanToJSON(span);
+    if (attributes['sentry.op'] === 'skill.analyze_hunk') hunkSpans.push(attributes);
+  });
+
+  await runSkill(skill, makeContext(), { runtime: 'pi', postProcessFindings: false });
+
+  expect(hunkSpans).toEqual([
+    expect.objectContaining({
+      'gen_ai.agent.name': 'code-review',
+      'warden.finding.count': 1,
+      'warden.sdk.num_turns': 7,
+    }),
+  ]);
 });

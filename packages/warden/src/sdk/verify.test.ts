@@ -5,6 +5,7 @@ import { WardenAuthenticationError } from './errors.js';
 import { verifyFindings } from './verify.js';
 import { getRuntime, type Runtime, type SkillRunResponse } from './runtimes/index.js';
 import { resolveSkillAsync } from '../skills/loader.js';
+import { Sentry, ensureLocalTracing } from '../sentry.js';
 
 vi.mock('./runtimes/index.js', () => ({
   getRuntime: vi.fn(),
@@ -143,6 +144,28 @@ describe('verifyFindings', () => {
     expect(runtime.runSkill).toHaveBeenCalledWith(expect.objectContaining({
       userPrompt: expect.stringContaining('- src/guard.ts'),
     }));
+  });
+
+  it('records each verdict on a span keyed by finding id', async () => {
+    vi.mocked(getRuntime).mockReturnValue(mockRuntime('{"verdict":"reject","reason":"guarded upstream"}'));
+    ensureLocalTracing();
+    const verifySpans: Record<string, unknown>[] = [];
+    Sentry.getClient()?.on('spanEnd', (span) => {
+      const { attributes } = Sentry.spanToJSON(span);
+      if (attributes['sentry.op'] === 'skill.verify_finding') verifySpans.push(attributes);
+    });
+
+    await verifyFindings([makeFinding()], { repoPath: '/repo', skill: makeSkill() });
+
+    expect(verifySpans).toEqual([
+      expect.objectContaining({
+        'gen_ai.agent.name': 'test-skill',
+        'warden.finding.id': 'ABC-123',
+        'code.file.path': 'src/app.ts',
+        'code.line.number': 10,
+        'warden.verification.verdict': 'reject',
+      }),
+    ]);
   });
 
   it('lists the finding\'s own file in changed_files', async () => {

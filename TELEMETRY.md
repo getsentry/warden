@@ -112,7 +112,26 @@ File or hunk analysis for a suspicious path.
 
 ```text
 dataset=spans query='span.op:skill.analyze_hunk code.file.path:"<path>"'
-fields=timestamp,trace,span_id,span.duration,gen_ai.agent.name,warden.hunk.line_range,warden.hunk.failed,warden.finding.count,error.type
+fields=timestamp,trace,span_id,span.duration,gen_ai.agent.name,warden.hunk.line_range,warden.hunk.failed,warden.finding.count,warden.sdk.num_turns,error.type
+sort=-timestamp
+```
+
+Agent turns spent on hunks that produced candidate findings. Use it to size a
+skill's `maxTurns`.
+
+```text
+dataset=spans query='span.op:skill.analyze_hunk gen_ai.agent.name:"<skill_name>" warden.finding.count:>0'
+fields=warden.sdk.num_turns,count(),sum(warden.finding.count)
+sort=warden.sdk.num_turns
+```
+
+Verifier verdict for each candidate finding. Join to the hunk by `trace`,
+`code.file.path`, and a `code.line.number` inside `warden.hunk.line_range`, and
+to fix evaluation by `warden.finding.id` = `warden.fix_eval.finding_id`.
+
+```text
+dataset=spans query='span.op:skill.verify_finding gen_ai.agent.name:"<skill_name>"'
+fields=timestamp,trace,span_id,warden.finding.id,code.file.path,code.line.number,warden.verification.verdict
 sort=-timestamp
 ```
 
@@ -245,7 +264,7 @@ Spans: `skill.run`, `skill.analyze_file`, `skill.analyze_hunk`
 
 Attributes: `gen_ai.agent.name`, `warden.file.count`, `code.file.path`,
 `warden.hunk.count`, `warden.hunk.line_range`, `warden.hunk.failed`,
-`warden.finding.count`
+`warden.finding.count`, `warden.sdk.num_turns`
 
 ### Agent And Model
 
@@ -269,7 +288,8 @@ unexpectedly.
 
 Events: `Suggested fix quality gate`
 
-Spans: skill spans plus auxiliary `gen_ai.invoke_agent` spans
+Spans: skill spans, `skill.verify_finding`, plus auxiliary
+`gen_ai.invoke_agent` spans
 
 Metrics: `warden.extraction.attempts`, `warden.extraction.findings`,
 `warden.dedup.total`, `warden.dedup.unique`, `warden.dedup.removed`,
@@ -277,6 +297,7 @@ Metrics: `warden.extraction.attempts`, `warden.extraction.findings`,
 `warden.fix_gate.stripped_semantic`, `warden.fix_gate.semantic_unavailable`
 
 Attributes: `gen_ai.agent.name`, `warden.extraction.method`,
+`warden.finding.id`, `warden.verification.verdict`,
 `warden.fix_gate.checked`, `warden.fix_gate.stripped_deterministic`,
 `warden.fix_gate.stripped_semantic`, `warden.fix_gate.semantic_unavailable`
 
