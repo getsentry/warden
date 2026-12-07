@@ -560,7 +560,7 @@ describe('prepareSkillFiles', () => {
         language: 'typescript',
         newStart: 1,
         lines: ['+export const sum = (a: number, b: number) => a + b;'],
-        inert: false,
+        commentOnly: false,
       });
     } else {
       expect(result.files.map((f) => f.filename)).toEqual(['package.json', 'src/sum.ts']);
@@ -596,7 +596,7 @@ describe('prepareSkillFiles', () => {
         ' export const v49 = 49;',
       ].join('\n');
       const context = makeContext([{ filename: 'src/values.ts', status: 'modified', patch }], repoPath);
-      const plugin = defineWardenPlugin({ name: 'code-review', skills: ['code-review'], hooks: { select: (hunk) => !hunk.inert } });
+      const plugin = defineWardenPlugin({ name: 'code-review', skills: ['code-review'], hooks: { select: (hunk) => !hunk.commentOnly } });
       const hunkStarts = (plugins: typeof plugin[]) =>
         prepareSkillFiles({ name: 'code-review', description: '', prompt: '' }, context, {}, plugins)
           .files.flatMap((f) => f.hunks.map((h) => h.hunk.newStart));

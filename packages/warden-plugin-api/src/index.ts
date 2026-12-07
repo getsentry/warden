@@ -15,11 +15,11 @@ export interface PluginHunk {
   /** Unified diff lines, each with its ` `, `+`, or `-` prefix. */
   lines: readonly string[];
   /**
-   * True when Warden lexed both versions of the file and the hunk changes only
-   * comments or insignificant whitespace. False when it changes code, or when
-   * Warden cannot tell, such as for a language it does not lex.
+   * True when the hunk changes only comments or whitespace. Warden parses both
+   * versions of the file to tell. False when it changes code, or when Warden
+   * cannot tell, such as for a language it does not parse.
    */
-  inert: boolean;
+  commentOnly: boolean;
 }
 
 /**

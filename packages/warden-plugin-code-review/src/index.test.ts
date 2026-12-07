@@ -32,7 +32,7 @@ describe('codeReviewPlugin', () => {
 
   it('reads only hunks that change code', () => {
     const hunk = { filename: 'src/a.ts', language: 'typescript', newStart: 1, lines: ['+// note'] };
-    expect(codeReviewPlugin.hooks.select?.({ ...hunk, inert: true })).toBe(false);
-    expect(codeReviewPlugin.hooks.select?.({ ...hunk, inert: false })).toBe(true);
+    expect(codeReviewPlugin.hooks.select?.({ ...hunk, commentOnly: true })).toBe(false);
+    expect(codeReviewPlugin.hooks.select?.({ ...hunk, commentOnly: false })).toBe(true);
   });
 });

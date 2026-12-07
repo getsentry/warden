@@ -32,12 +32,12 @@ const BASELINE_PATH = /(?:^|[/._-])baseline\.(?:json|ya?ml|xml|neon|txt)$/i;
 export function securitySkipReason(hunk: PluginHunk): 'test-or-vendored' | 'no-code-file' | 'no-code-change' | undefined {
   if (SKIPPED_PATH.some((pattern) => pattern.test(hunk.filename))) return 'test-or-vendored';
   if (PROSE_PATH.test(hunk.filename) || BASELINE_PATH.test(hunk.filename)) return 'no-code-file';
-  return hunk.inert ? 'no-code-change' : undefined;
+  return hunk.commentOnly ? 'no-code-change' : undefined;
 }
 
 /**
  * Whether the security-review skill should read this hunk. Comment-only hunks
- * are skipped only when Warden's lexer proved them inert, so a `#` line inside
+ * are skipped only when Warden marked them comment-only, so a `#` line inside
  * a Python string or a `//` line inside a template literal still counts as code.
  */
 export function selectSecurityHunk(hunk: PluginHunk): boolean {

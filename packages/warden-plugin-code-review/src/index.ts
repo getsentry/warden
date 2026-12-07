@@ -7,7 +7,7 @@ import { defineWardenPlugin } from '@sentry/warden-plugin-api';
 const codeReviewPlugin = defineWardenPlugin({
   name: 'code-review',
   skills: ['code-review'],
-  hooks: { select: (hunk) => !hunk.inert },
+  hooks: { select: (hunk) => !hunk.commentOnly },
 });
 
 export default codeReviewPlugin;

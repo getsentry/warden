@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { securitySkipReason } from './select.js';
 
-function hunk(filename: string, lines: string[], language = 'python', inert = false) {
-  return { filename, language, newStart: 10, lines, inert };
+function hunk(filename: string, lines: string[], language = 'python', commentOnly = false) {
+  return { filename, language, newStart: 10, lines, commentOnly };
 }
 
 describe('securitySkipReason', () => {
@@ -53,11 +53,11 @@ describe('securitySkipReason', () => {
     expect(securitySkipReason(hunk(filename, ['+value = load(input)']))).toBeUndefined();
   });
 
-  it('skips hunks that Warden proved inert', () => {
+  it('skips hunks that Warden marked comment-only', () => {
     expect(securitySkipReason(hunk('src/auth.py', ['-# old note', '+# new note'], 'python', true))).toBe('no-code-change');
   });
 
-  it('reads comment-looking lines that Warden did not prove inert', () => {
+  it('reads comment-looking lines that Warden did not mark comment-only', () => {
     // A `#` line inside a triple-quoted string, or a `//` line inside a template literal.
     expect(securitySkipReason(hunk('src/auth.py', ['+# DROP TABLE users']))).toBeUndefined();
     expect(securitySkipReason(hunk('src/auth.ts', ['+// injected'], 'typescript'))).toBeUndefined();
