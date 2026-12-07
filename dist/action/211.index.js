@@ -13822,6 +13822,9 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 // Extract usage from the result, regardless of success/error status
                 const usage = resultMessage.usage;
                 accumulatedUsage.push(usage);
+                if (resultMessage.numTurns !== undefined) {
+                    span.setAttribute('warden.sdk.num_turns', resultMessage.numTurns);
+                }
                 // Check if the SDK returned an error result (e.g., max turns, budget exceeded)
                 const isError = resultMessage.status !== 'success';
                 if (isError) {
@@ -17295,15 +17298,16 @@ const LARGE_PROMPT_THRESHOLD_CHARS = 100000;
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   q: () => (/* binding */ verifyFindings)
 /* harmony export */ });
-/* harmony import */ var zod__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(51737);
+/* harmony import */ var zod__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(51737);
 /* harmony import */ var _types_index_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(78481);
-/* harmony import */ var _usage_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(44759);
+/* harmony import */ var _usage_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(44759);
 /* harmony import */ var _extract_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(29709);
 /* harmony import */ var _prompt_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(12204);
 /* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(98229);
 /* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(23473);
 /* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(82272);
-/* harmony import */ var _prompt_sections_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(49893);
+/* harmony import */ var _sentry_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(30340);
+/* harmony import */ var _prompt_sections_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(49893);
 
 
 
@@ -17313,10 +17317,11 @@ const LARGE_PROMPT_THRESHOLD_CHARS = 100000;
 
 
 
-const VerificationVerdictSchema = zod__WEBPACK_IMPORTED_MODULE_7__/* .object */ .Ikc({
-    verdict: zod__WEBPACK_IMPORTED_MODULE_7__/* ["enum"] */ .k5n(['keep', 'revise', 'reject']),
+
+const VerificationVerdictSchema = zod__WEBPACK_IMPORTED_MODULE_8__/* .object */ .Ikc({
+    verdict: zod__WEBPACK_IMPORTED_MODULE_8__/* ["enum"] */ .k5n(['keep', 'revise', 'reject']),
     finding: _types_index_js__WEBPACK_IMPORTED_MODULE_0__/* .FindingSchema */ .p_.nullish(),
-    reason: zod__WEBPACK_IMPORTED_MODULE_7__/* .string */ .YjP().optional(),
+    reason: zod__WEBPACK_IMPORTED_MODULE_8__/* .string */ .YjP().optional(),
 });
 const JSON_OBJECT_START = /\{/g;
 const VERIFICATION_CONCURRENCY = 4;
@@ -17354,7 +17359,7 @@ ${(0,_prompt_js__WEBPACK_IMPORTED_MODULE_2__/* .buildSkillResourcesSection */ .W
 For revised findings, write the "verification" field as evidence for the public Evidence block: 2-5 short Markdown bullets tracing the concrete code path, guard, condition, or behavior that makes the finding real. Use function/file names when useful. Do not use checklist labels, generic reasoning, or restate the description.
 </evidence>
 
-${(0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_6__/* .buildJsonOutputSection */ .j2)(`
+${(0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_7__/* .buildJsonOutputSection */ .j2)(`
 {"verdict":"keep|revise|reject","finding":{...},"reason":"short reason"}
 
 Use "finding" only for verdict "revise". For revised findings, return the complete Warden finding object and keep the original id.
@@ -17372,10 +17377,10 @@ function withFindingFileFirst(prContext, path) {
     };
 }
 function buildVerificationUserPrompt(finding, prContext) {
-    return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_6__/* .joinPromptSections */ .hZ)([
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_6__/* .buildPullRequestContextSection */ .Dg)(prContext),
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_6__/* .buildChangedFilesSection */ .Pq)(withFindingFileFirst(prContext, finding.location?.path)),
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_6__/* .buildTaggedSection */ .sG)('candidate_finding', JSON.stringify(finding, null, 2)),
+    return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_7__/* .joinPromptSections */ .hZ)([
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_7__/* .buildPullRequestContextSection */ .Dg)(prContext),
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_7__/* .buildChangedFilesSection */ .Pq)(withFindingFileFirst(prContext, finding.location?.path)),
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_7__/* .buildTaggedSection */ .sG)('candidate_finding', JSON.stringify(finding, null, 2)),
         `<task>
 Verify this candidate. Return keep, revise, or reject.
 </task>`,
@@ -17490,53 +17495,69 @@ async function verifyFindings(findings, options) {
         if (options.abortController?.signal.aborted) {
             return keepFindingAfterInterruptedVerification(finding);
         }
-        try {
-            const { result, authError } = await runtime.runSkill({
-                apiKey: options.apiKey,
-                systemPrompt,
-                userPrompt: buildVerificationUserPrompt(finding, options.prContext),
-                repoPath: options.repoPath,
-                skillName: `${options.skill.name}:verification`,
-                skillRoot: options.skill.rootDir,
-                options: {
-                    model: options.model,
-                    maxTurns: options.maxTurns,
-                    effort: options.effort,
-                    abortController: options.abortController,
-                },
-                tools: options.skill.tools,
-                providerOptions: (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_4__/* .getRuntimeProviderOptions */ .g_)(runtimeName, {
-                    pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
-                }),
-            });
-            throwIfAuthenticationFailure(authError, result, runtimeName);
-            const verdict = result?.status === 'success'
-                ? parseVerificationVerdict(result.text)
-                : null;
-            const next = applyVerdict(finding, verdict);
-            notifyVerdict(options, finding, verdict, next);
-            const rejectionReason = verdict?.verdict === 'reject'
-                ? (verdict.reason ?? 'No reason provided').slice(0, MAX_REJECTION_REASON_LENGTH)
-                : undefined;
-            return { finding: next ?? undefined, usage: result?.usage, rejectionReason };
-        }
-        catch (error) {
-            if (isAbortRequested(error, options.abortController)) {
-                return keepFindingAfterInterruptedVerification(finding);
+        // The finding id joins this span to `fix_eval.evaluate`; path and line
+        // join it to the `skill.analyze_hunk` that produced the candidate.
+        return _sentry_js__WEBPACK_IMPORTED_MODULE_6__/* .Sentry.startSpan */ .sQ.startSpan({
+            op: 'skill.verify_finding',
+            name: `verify finding ${finding.id}`,
+            attributes: {
+                'gen_ai.agent.name': options.skill.name,
+                'warden.finding.id': finding.id,
+                ...(finding.location
+                    ? { 'code.file.path': finding.location.path, 'code.line.number': finding.location.startLine }
+                    : {}),
+            },
+        }, async (span) => {
+            try {
+                const { result, authError } = await runtime.runSkill({
+                    apiKey: options.apiKey,
+                    systemPrompt,
+                    userPrompt: buildVerificationUserPrompt(finding, options.prContext),
+                    repoPath: options.repoPath,
+                    skillName: `${options.skill.name}:verification`,
+                    skillRoot: options.skill.rootDir,
+                    options: {
+                        model: options.model,
+                        maxTurns: options.maxTurns,
+                        effort: options.effort,
+                        abortController: options.abortController,
+                    },
+                    tools: options.skill.tools,
+                    providerOptions: (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_4__/* .getRuntimeProviderOptions */ .g_)(runtimeName, {
+                        pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
+                    }),
+                });
+                throwIfAuthenticationFailure(authError, result, runtimeName);
+                const verdict = result?.status === 'success'
+                    ? parseVerificationVerdict(result.text)
+                    : null;
+                span.setAttribute('warden.verification.verdict', verdict?.verdict ?? 'none');
+                const next = applyVerdict(finding, verdict);
+                notifyVerdict(options, finding, verdict, next);
+                const rejectionReason = verdict?.verdict === 'reject'
+                    ? (verdict.reason ?? 'No reason provided').slice(0, MAX_REJECTION_REASON_LENGTH)
+                    : undefined;
+                return { finding: next ?? undefined, usage: result?.usage, rejectionReason };
             }
-            if (error instanceof _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq) {
-                throw error;
+            catch (error) {
+                if (isAbortRequested(error, options.abortController)) {
+                    return keepFindingAfterInterruptedVerification(finding);
+                }
+                if (error instanceof _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq) {
+                    throw error;
+                }
+                if ((0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .isSubprocessError */ .mu)(error)) {
+                    const errorMessage = error instanceof Error ? error.message : String(error);
+                    throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq(`Claude Code subprocess failed (${errorMessage}).\n` +
+                        `This usually means the claude CLI cannot run in this environment.`, { cause: error });
+                }
+                if ((0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .isAuthenticationError */ .HD)(error)) {
+                    throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq(undefined, { runtime: runtimeName, cause: error });
+                }
+                span.setAttribute('warden.verification.verdict', 'error');
+                return { finding };
             }
-            if ((0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .isSubprocessError */ .mu)(error)) {
-                const errorMessage = error instanceof Error ? error.message : String(error);
-                throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq(`Claude Code subprocess failed (${errorMessage}).\n` +
-                    `This usually means the claude CLI cannot run in this environment.`, { cause: error });
-            }
-            if ((0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .isAuthenticationError */ .HD)(error)) {
-                throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .WardenAuthenticationError */ .Aq(undefined, { runtime: runtimeName, cause: error });
-            }
-            return { finding };
-        }
+        });
     });
     const verified = results.flatMap((result) => result.finding ? [result.finding] : []);
     const usage = results.map((result) => result.usage).filter((u) => u !== undefined);
@@ -17545,7 +17566,7 @@ async function verifyFindings(findings, options) {
         .filter((reason) => reason !== undefined);
     return {
         findings: verified,
-        usage: usage.length > 0 ? (0,_usage_js__WEBPACK_IMPORTED_MODULE_8__/* .aggregateUsage */ .Z$)(usage) : undefined,
+        usage: usage.length > 0 ? (0,_usage_js__WEBPACK_IMPORTED_MODULE_9__/* .aggregateUsage */ .Z$)(usage) : undefined,
         verifierRejections: rejectionReasons.length > 0
             ? { count: rejectionReasons.length, reasons: rejectionReasons }
             : undefined,
