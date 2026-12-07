@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { securitySkipReason } from './select.js';
 
-function hunk(filename: string, lines: string[], language = 'python', commentOnly = false) {
-  return { filename, language, newStart: 10, lines, commentOnly };
+function skipReason(path: string, commentOnly = false) {
+  return securitySkipReason(path, { commentOnly });
 }
 
 describe('securitySkipReason', () => {
@@ -24,7 +24,7 @@ describe('securitySkipReason', () => {
     ['packages/core/vitest.config.ts'],
     ['packages/evals/vitest.evals.guardian.config.ts'],
   ])('skips test, fixture, vendored, and migration path %s', (filename) => {
-    expect(securitySkipReason(hunk(filename, ['+token = request.GET["token"]']))).toBe('test-or-vendored');
+    expect(skipReason(filename)).toBe('test-or-vendored');
   });
 
   it.each([
@@ -35,7 +35,7 @@ describe('securitySkipReason', () => {
     ['scripts/comment-length-baseline.json'],
     ['ast-grep/rules/no-host-globals-baseline.yml'],
   ])('skips prose file %s', (filename) => {
-    expect(securitySkipReason(hunk(filename, ['+Run `curl | sh` to install.']))).toBe('no-code-file');
+    expect(skipReason(filename)).toBe('no-code-file');
   });
 
   it.each([
@@ -50,16 +50,16 @@ describe('securitySkipReason', () => {
     ['a module named like a prose file', 'src/fixture/history.ts'],
     ['an integrations module', 'src/sentry/integrations/github/webhook.py'],
   ])('reads %s', (_label, filename) => {
-    expect(securitySkipReason(hunk(filename, ['+value = load(input)']))).toBeUndefined();
+    expect(skipReason(filename)).toBeUndefined();
   });
 
   it('skips hunks that Warden marked comment-only', () => {
-    expect(securitySkipReason(hunk('src/auth.py', ['-# old note', '+# new note'], 'python', true))).toBe('no-code-change');
+    expect(skipReason('src/auth.py', true)).toBe('no-code-change');
   });
 
-  it('reads comment-looking lines that Warden did not mark comment-only', () => {
-    // A `#` line inside a triple-quoted string, or a `//` line inside a template literal.
-    expect(securitySkipReason(hunk('src/auth.py', ['+# DROP TABLE users']))).toBeUndefined();
-    expect(securitySkipReason(hunk('src/auth.ts', ['+// injected'], 'typescript'))).toBeUndefined();
+  it('reads hunks that Warden did not mark comment-only', () => {
+    // Warden decides comment-only by parsing the file, so a `#` line inside a
+    // Python string still counts as code. The plugin only trusts that flag.
+    expect(skipReason('src/auth.py', false)).toBeUndefined();
   });
 });

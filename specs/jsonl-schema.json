@@ -700,24 +700,6 @@
           ],
           "additionalProperties": false
         },
-        "pluginSelect": {
-          "type": "object",
-          "properties": {
-            "plugin": {
-              "type": "string"
-            },
-            "skippedHunks": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          },
-          "required": [
-            "plugin",
-            "skippedHunks"
-          ],
-          "additionalProperties": false
-        },
         "plugin": {
           "type": "object",
           "properties": {

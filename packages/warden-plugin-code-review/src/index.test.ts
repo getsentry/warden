@@ -1,11 +1,20 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
+import { defaultHooks, type ReviewFile, type ReviewHunk } from '@sentry/warden-plugin-api';
 import { describe, expect, it } from 'vitest';
 import codeReviewPlugin from './index.js';
 
 const PACKAGE_ROOT = join(import.meta.dirname, '..');
 const SKILLS_DIR = join(PACKAGE_ROOT, 'skills');
 const BUILTIN_SKILL_DIR = join(PACKAGE_ROOT, '..', 'warden', 'src', 'builtin-skills', 'code-review');
+
+function hunk(overrides: Partial<ReviewHunk> = {}): ReviewHunk {
+  return { oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, lines: ['+x'], commentOnly: false, reviewedBefore: false, ...overrides };
+}
+
+function file(path: string): ReviewFile {
+  return { path, status: 'modified', language: 'typescript', hunks: [], before: async () => undefined, after: async () => undefined };
+}
 
 function files(dir: string): string[] {
   return readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -15,13 +24,13 @@ function files(dir: string): string[] {
 }
 
 describe('codeReviewPlugin', () => {
-  it('lists exactly the skills in its skills/ directory', () => {
+  it('ships its skill in its skills/ directory', () => {
     const dirs = readdirSync(SKILLS_DIR, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
-    expect([...codeReviewPlugin.skills].sort()).toEqual(dirs.sort());
+    expect(dirs).toEqual([codeReviewPlugin.skill]);
   });
 
   // The eval A/B compares this plugin against the built-in skill, so only the
-  // hooks may differ. Delete this check when the plugin replaces the built-in.
+  // select hook may differ. Delete this check when the plugin replaces the built-in.
   it('ships the same code-review skill files as the built-in skill', () => {
     const pluginSkillDir = join(SKILLS_DIR, 'code-review');
     expect(files(pluginSkillDir)).toEqual(files(BUILTIN_SKILL_DIR));
@@ -31,8 +40,14 @@ describe('codeReviewPlugin', () => {
   });
 
   it('reads only hunks that change code', () => {
-    const hunk = { filename: 'src/a.ts', language: 'typescript', newStart: 1, lines: ['+// note'] };
-    expect(codeReviewPlugin.hooks.select?.({ ...hunk, commentOnly: true })).toBe(false);
-    expect(codeReviewPlugin.hooks.select?.({ ...hunk, commentOnly: false })).toBe(true);
+    expect(codeReviewPlugin.select(hunk(), file('src/a.ts'))).toBe(true);
+    expect(codeReviewPlugin.select(hunk({ commentOnly: true }), file('src/a.ts'))).toBe(false);
+    expect(codeReviewPlugin.select(hunk({ reviewedBefore: true }), file('src/a.ts'))).toBe(false);
+  });
+
+  it('runs its skill with the default review', () => {
+    expect(codeReviewPlugin.skill).toBe('code-review');
+    expect(codeReviewPlugin.review).toBe(defaultHooks.review);
+    expect(resolve(codeReviewPlugin.root ?? '')).toBe(PACKAGE_ROOT);
   });
 });

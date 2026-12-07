@@ -52,11 +52,8 @@ export interface ReviewOutcome {
 }
 
 /** Summary for a run with nothing left to review. */
-export function emptyRunSummary(
-  hunkGate: SkillReport['hunkGate'],
-  pluginSelect?: SkillReport['pluginSelect']
-): string {
-  return (hunkGate?.skippedHunks ?? 0) > 0 || (pluginSelect?.skippedHunks ?? 0) > 0
+export function emptyRunSummary(hunkGate: SkillReport['hunkGate']): string {
+  return (hunkGate?.skippedHunks ?? 0) > 0
     ? 'No changes matched the skill gate'
     : 'No code changes to analyze';
 }

@@ -29,24 +29,12 @@ describe('defineWardenPlugin', () => {
     expect(plugin.select({ ...hunk, reviewedBefore: true }, file)).toBe(false);
   });
 
-  it('still accepts the old select hook until the plugins become reviewers', () => {
-    const select = () => true;
-    expect(defineWardenPlugin({ name: 'security', skills: ['security-review'], hooks: { select } })).toMatchObject({
-      name: 'security',
-      skills: ['security-review'],
-      hooks: { select },
-    });
-  });
-
   it.each([
     [{ name: 'Security', review }, 'must be a lowercase identifier'],
     [{ name: 'security', review: 'nope' }, 'review must be a function'],
     [{ name: 'security', select: 'nope' }, 'select must be a function'],
     [{ name: 'security', skill: '' }, 'skill must be a skill name or path'],
     [{ name: 'security', review, options: {} }, 'options must have a parse method'],
-    [{ name: 'security', skills: ['Security Review'] }, 'must be a lowercase identifier'],
-    [{ name: 'security', skills: ['a', 'a'] }, 'more than once'],
-    [{ name: 'security', skills: ['a'], hooks: { select: 'nope' } }, 'hooks.select must be a function'],
   ])('rejects %j', (input, message) => {
     expect(() => defineWardenPlugin(input as never)).toThrow(message);
   });

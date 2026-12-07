@@ -195,10 +195,6 @@ describe('incompleteReason baselines', () => {
     expect(incompleteReason(report({ failedExtractions: 1 }))).toBeDefined();
   });
 
-  it('accepts a run where a plugin select hook skipped hunks', () => {
-    expect(incompleteReason(report({ pluginSelect: { plugin: 'security', skippedHunks: 3 } }))).toBeUndefined();
-  });
-
   it('rejects a run where scan limits skipped files', () => {
     expect(
       incompleteReason(report({ skippedFiles: [{ filename: 'big.ts', reason: 'limit:changed_lines' }] }))

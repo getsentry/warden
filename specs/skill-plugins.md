@@ -27,12 +27,12 @@ Built:
 - `@sentry/warden-plugin-api`: the contract, the default hooks, and
   `defineWardenPlugin`.
 - `@sentry/warden-plugin-security` and `@sentry/warden-plugin-code-review`:
-  each ships its skill and an old-style `select` hook that skips hunks the
-  skill would never report on. Until a plugin replaces the built-in skill of
-  the same name, its skill files must match the built-in skill, which a test
-  checks.
-- Registration through the SDK: `runSkill` and `runLocalSkill` take
-  `plugins`. The evals register the plugins this way.
+  each sets `skill` and a `select` hook that skips hunks the skill would
+  never report on, and keeps the default `review`. Until a plugin replaces
+  the built-in skill of the same name, its skill files must match the
+  built-in skill, which a test checks.
+- The evals run the two plugins with `runLocalReviewer` when plugins are on,
+  and the built-in skills when they are off.
 - The reviewer hooks and the `warden` toolkit. The SDK runs a reviewer with
   `runReviewer` and `runLocalReviewer`, and turns its result into the same
   report a skill produces, so comments, check runs, dedupe, and incremental
@@ -42,13 +42,11 @@ Built:
   review skills and plugins with the same loop. The default `review` shown
   above is the code that reviews every skill.
 
-The old `select` hook (`hooks.select` next to a `skills` list) is a stopgap.
-It reaches into the skill loop instead of being a step of the plugin's own
-review. It goes away when the two plugins set the new `select` hook and keep
-the default `review`. See [Build order](#build-order).
-
 Not built yet: the `[plugins.<name>]` section in `warden.toml` with
 per-plugin `options`, and bundling first-party plugins into the action.
+
+Open question: should the security plugin keep skipping hunks that change
+only comments? It does today, the same as the built-in skill.
 
 ## Naming
 
@@ -73,7 +71,7 @@ import { defineWardenPlugin } from '@sentry/warden-plugin-api';
 export default defineWardenPlugin({
   name: 'security',
   // The package directory, where the plugin's own skills/ live.
-  root: import.meta.url,
+  root: new URL('..', import.meta.url),
   // The skill the default reviewChunk runs on each chunk.
   skill: 'security-review',
 

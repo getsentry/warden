@@ -84,7 +84,8 @@ Before a model sees code, Warden prepares the diff:
 
 1. Parse each changed file patch.
 2. Classify files as per-hunk, whole-file, or skipped by chunking rules.
-3. When a plugin ships the skill, drop the hunks its `select` hook declines.
+3. Keep the hunks the reviewer's `select` hook keeps. For a skill, that is
+   every hunk not reviewed on an earlier push.
 4. Split large hunks and coalesce nearby hunks.
 5. Expand each hunk with surrounding file context.
 6. Group hunks by file.

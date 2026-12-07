@@ -4,7 +4,6 @@ import type { EventContext, SkillReport } from '../../types/index.js';
 import { allChunksFailedError } from '../analyze.js';
 import { SkillRunnerError } from '../errors.js';
 import { createIntegrityGate, integrityGateAlwaysScans } from '../integrity-gate.js';
-import { pluginForSkill } from '../plugin-hooks.js';
 import type { SkillRunnerOptions } from '../types.js';
 import { emptyRunSummary, reviewWith, type ReviewOutcome, type ReviewerRunOptions } from './run.js';
 
@@ -14,28 +13,9 @@ export type SkillReviewOptions = SkillRunnerOptions & Pick<ReviewerRunOptions, '
 /**
  * The reviewer Warden runs for a SKILL.md skill. Every hook is a default, so
  * a skill is reviewed by the same loop as a plugin that sets only `skill`.
- * The old plugin `select` hook, while it lasts, becomes this reviewer's
- * `select`.
  */
-function skillReviewer(skill: SkillDefinition, plugins: SkillRunnerOptions['plugins']): { reviewer: WardenPlugin; declined: () => number } {
-  const hook = pluginForSkill(plugins, skill.name)?.hooks.select;
-  let declined = 0;
-  const reviewer: WardenPlugin = {
-    ...defaultHooks,
-    name: skill.name,
-    skill: skill.name,
-    skills: [],
-    hooks: {},
-  };
-  if (hook) {
-    reviewer.select = (hunk, file) => {
-      if (hunk.reviewedBefore) return false;
-      const keep = hook({ filename: file.path, language: file.language, newStart: hunk.newStart, lines: hunk.lines, commentOnly: hunk.commentOnly });
-      if (!keep) declined++;
-      return keep;
-    };
-  }
-  return { reviewer, declined: () => declined };
+function skillReviewer(skill: SkillDefinition): WardenPlugin {
+  return { ...defaultHooks, name: skill.name, skill: skill.name };
 }
 
 /**
@@ -47,9 +27,7 @@ export async function reviewSkill(skill: SkillDefinition, context: EventContext,
   if (!context.pullRequest) {
     throw new SkillRunnerError('Pull request context required for skill execution');
   }
-  const plugin = pluginForSkill(options.plugins, skill.name);
-  const { reviewer, declined } = skillReviewer(skill, options.plugins);
-  const outcome = await reviewWith(reviewer, context, {
+  const outcome = await reviewWith(skillReviewer(skill), context, {
     ...options,
     skills: new Map([[skill.name, skill]]),
     alwaysScan: integrityGateAlwaysScans(skill),
@@ -59,10 +37,8 @@ export async function reviewSkill(skill: SkillDefinition, context: EventContext,
   const report: SkillReport = { ...outcome.report };
   const gate = createIntegrityGate(skill, context);
   if (gate && !report.hunkGate) report.hunkGate = { skippedHunks: 0, pushScoped: gate.pushScoped };
-  const pluginSelect = plugin?.hooks.select ? { plugin: plugin.name, skippedHunks: declined() } : undefined;
-  if (pluginSelect) report.pluginSelect = pluginSelect;
   if (outcome.reviewedChunks === 0 && report.findings.length === 0) {
-    report.summary = emptyRunSummary(report.hunkGate, pluginSelect);
+    report.summary = emptyRunSummary(report.hunkGate);
   }
   return { ...outcome, report };
 }

@@ -34,7 +34,7 @@ describeEval(
       maxTurns: 8,
       timeoutMs: CODE_REVIEW_RUN_TIMEOUT_MS,
       postProcessFindings: false,
-      plugins: arm.plugins,
+      plugin: arm.plugin,
       verbose: true,
     }),
     judges: [createWardenEvalJudge({ apiKey: provider.apiKey, model: provider.judgeModel })],

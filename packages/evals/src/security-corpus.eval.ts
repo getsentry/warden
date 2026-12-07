@@ -45,5 +45,5 @@ function loadScenarios(options: EvalScenarioSetOptions) {
 describeCorpusEval(
   'security-corpus',
   shardScenarios(loadScenarios({ category: 'security-corpus', skill: ARM.skill, runtime: 'pi', model: 'anthropic/claude-sonnet-4-6' })),
-  ARM.plugins,
+  ARM.plugin,
 );

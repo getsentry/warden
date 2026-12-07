@@ -5,13 +5,10 @@ import {
   classifyFile,
   coalesceHunks,
   splitLargeHunks,
-  detectLanguage,
-  readSourceFileLines,
   type HunkWithContext,
 } from '../diff/index.js';
 import type { PreparedFile, PrepareFilesOptions, PrepareFilesResult } from './types.js';
 import { applyScanPolicy } from './scan-policy.js';
-import { findInertHunks } from './inert-hunks.js';
 
 function matchingChunkingSkipPattern(
   filename: string,
@@ -55,8 +52,6 @@ export function prepareFiles(
   const pr = context.pullRequest;
   const allHunks: HunkWithContext[] = [];
   const skippedFiles: SkippedFile[] = [];
-  const select = options.select;
-  let selectSkippedHunks = 0;
 
   const scanPolicy = applyScanPolicy(pr.files, {
     repoPath: context.repoPath,
@@ -99,29 +94,13 @@ export function prepareFiles(
       continue;
     }
 
-    // Drop hunks an earlier run already reviewed, then hunks the plugin
-    // `select` hook declines. This runs before split and coalesce so indexes
-    // match parsePatch order and the hook sees each hunk as authored. A fully
-    // dropped file is not a skipped file, so it is left out of skippedFiles.
+    // Drop hunks an earlier run already reviewed. This runs before split and
+    // coalesce so indexes match parsePatch order. A fully reviewed file is not
+    // a skipped file, so it is left out of skippedFiles.
     const reviewedIndexes = options.skipHunks?.get(file.filename);
-    const newLines = select && status !== 'removed'
-      ? readSourceFileLines(context.repoPath, file.filename, context.diffContextSource)
-      : null;
-    const inertIndexes = newLines ? findInertHunks(file.filename, newLines, diff.hunks) : undefined;
-    const language = detectLanguage(file.filename);
-    const rawHunks = diff.hunks.filter((hunk, index) => {
-      if (reviewedIndexes?.has(index)) return false;
-      if (!select) return true;
-      const keep = select({
-        filename: file.filename,
-        language,
-        newStart: hunk.newStart,
-        lines: hunk.lines,
-        commentOnly: inertIndexes?.has(index) ?? false,
-      });
-      if (!keep) selectSkippedHunks++;
-      return keep;
-    });
+    const rawHunks = reviewedIndexes
+      ? diff.hunks.filter((_, index) => !reviewedIndexes.has(index))
+      : diff.hunks;
     if (rawHunks.length === 0) {
       continue;
     }
@@ -150,6 +129,5 @@ export function prepareFiles(
   return {
     files: groupHunksByFile(allHunks),
     skippedFiles,
-    ...(select ? { selectSkippedHunks } : {}),
   };
 }

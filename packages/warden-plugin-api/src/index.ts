@@ -229,26 +229,6 @@ export interface OptionsSchema<Options> {
 }
 
 /**
- * Hooks run in-process for every hunk of the plugin's skills. Kept only until
- * the security and code-review plugins become reviewers.
- *
- * @deprecated Write a `review` function instead.
- */
-export interface WardenPluginHooks {
-  /** Whether the skill should read this hunk. */
-  select?: (hunk: PluginHunk) => boolean;
-}
-
-/** One diff hunk, as a `select` hook sees it. @deprecated Use `ReviewHunk`. */
-export interface PluginHunk {
-  filename: string;
-  language: string;
-  newStart: number;
-  lines: readonly string[];
-  commentOnly: boolean;
-}
-
-/**
  * The steps of a review. `review` is the main hook and runs once per run.
  * The default `review` is a short loop over the other three, so a plugin can
  * change one step and keep the rest. A plugin that writes its own `review`
@@ -275,10 +255,6 @@ export interface WardenPlugin<Options = unknown> extends ReviewHooks<Options> {
   options?: OptionsSchema<Options>;
   /** The skill the default `reviewChunk` runs and `warden.verify` checks against. */
   skill?: string;
-  /** @deprecated Skills whose hunks the `select` hook filters. */
-  skills: readonly string[];
-  /** @deprecated */
-  hooks: WardenPluginHooks;
 }
 
 /** Input to `defineWardenPlugin`. Hooks left out use the defaults. */
@@ -290,10 +266,6 @@ export type WardenPluginInput<Options = undefined> = Partial<ReviewHooks<Options
   options?: OptionsSchema<Options>;
   /** The skill the default `reviewChunk` runs, such as one in the plugin's `skills/` directory. */
   skill?: string;
-  /** @deprecated */
-  skills?: readonly string[];
-  /** @deprecated */
-  hooks?: WardenPluginHooks;
 };
 
 const HOOKS = ['select', 'chunk', 'reviewChunk', 'review'] as const;
@@ -323,19 +295,6 @@ export function defineWardenPlugin<Options = undefined>(input: WardenPluginInput
   if (input.skill !== undefined && (typeof input.skill !== 'string' || input.skill.length === 0)) {
     throw new Error(`${label} skill must be a skill name or path.`);
   }
-  const skills = input.skills ?? [];
-  for (const skill of skills) {
-    if (!NAME_RE.test(skill)) {
-      throw new Error(`${label} skill name ${JSON.stringify(skill)} must be a lowercase identifier.`);
-    }
-  }
-  if (new Set(skills).size !== skills.length) {
-    throw new Error(`${label} lists a skill more than once.`);
-  }
-  const hooks = input.hooks ?? {};
-  if (hooks.select !== undefined && typeof hooks.select !== 'function') {
-    throw new Error(`${label} hooks.select must be a function.`);
-  }
   const root = rootPath(input.root);
   return {
     name: input.name,
@@ -346,8 +305,6 @@ export function defineWardenPlugin<Options = undefined>(input: WardenPluginInput
     chunk: input.chunk ?? defaultHooks.chunk,
     reviewChunk: input.reviewChunk ?? defaultHooks.reviewChunk,
     review: input.review ?? defaultHooks.review,
-    skills: [...skills],
-    hooks: { ...hooks },
   } as WardenPlugin<Options>;
 }
 

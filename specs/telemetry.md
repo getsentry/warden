@@ -237,9 +237,8 @@ The GitHub Action root span receives the `vcs.*`, `github.event.name`, and
 | `warden.trigger.name` | string | Creation for trigger-backed runs |
 | `warden.file.count` | number | Creation |
 | `warden.finding.count` | number | After result |
-| `warden.plugin.name` | string | Creation for plugin reviewers, and for skills a reviewer runs through `warden.runSkill`. After result, when a registered plugin's `select` hook ran |
+| `warden.plugin.name` | string | Creation for plugin reviewers, and for skills a reviewer runs through `warden.runSkill` |
 | `warden.plugin.version` | string | Creation for plugin reviewers with a known package version |
-| `warden.plugin.skipped_hunks` | number | After result, when a registered plugin's `select` hook ran |
 | `warden.plugin.dropped_findings` | number | After result, for plugin reviewers: findings that pointed outside the reviewed files |
 | `warden.plugin.uncovered_hunks` | number | After result, for plugin reviewers: hunks left out of `covered` |
 

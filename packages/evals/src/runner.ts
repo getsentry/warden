@@ -2,7 +2,7 @@ import { basename, join, dirname } from 'node:path';
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { runLocalSkill } from '@sentry/warden';
+import { runLocalReviewer, runLocalSkill } from '@sentry/warden';
 import { EVAL_REPO_PREFIX, setupCheckoutRepo } from './checkout.js';
 import { evalFixtureRepoPath, singleEvalFixtureSourceRepository } from './fixtures.js';
 import { formatEvalId } from './names.js';
@@ -33,8 +33,8 @@ export interface RunEvalOptions {
   postProcessFindings?: boolean;
   /** Analyze hunks concurrently, like the action does. Off by default. */
   parallel?: boolean;
-  /** Plugins registered for the run. Their hooks apply only to the skills they ship. */
-  plugins?: readonly WardenPlugin[];
+  /** Plugin reviewer to run in place of the scenario's skill. The skill still sets up the eval repo. */
+  plugin?: WardenPlugin;
   /** Enable verbose logging */
   verbose?: boolean;
 }
@@ -200,45 +200,47 @@ export async function runEvalSkill(
         }, options.timeoutMs)
       : undefined;
 
+    const runOptions = {
+      // Checkout repos are a detached worktree; see setupCheckoutRepo.
+      base: meta.checkout ? 'HEAD~1' : 'main',
+      head: meta.checkout ? 'HEAD' : 'eval',
+      cwd: repoDir,
+      defaultBranch: 'main',
+      apiKey: options.apiKey,
+      model,
+      runtime,
+      auxiliaryModel: options.auxiliaryModel,
+      synthesisModel: options.auxiliaryModel,
+      effort: options.effort,
+      auxiliaryEffort: options.auxiliaryEffort,
+      maxTurns: options.maxTurns,
+      abortController,
+      verifyFindings: options.verifyFindings,
+      postProcessFindings: options.postProcessFindings,
+      verbose: options.verbose,
+      parallel: options.parallel ?? false,
+      // Every eval report carries per-hunk traces for introspection.
+      captureTraces: true,
+      callbacks: options.verbose
+        ? {
+            onFindingProcessing: (event: FindingProcessingEvent) => {
+              log(formatFindingProcessingEvent(event));
+            },
+          }
+        : undefined,
+    };
+    const { plugin } = options;
     const result = await (async () => {
       try {
-        return await runLocalSkill({
-          skillPath,
-          // Checkout repos are a detached worktree; see setupCheckoutRepo.
-          base: meta.checkout ? 'HEAD~1' : 'main',
-          head: meta.checkout ? 'HEAD' : 'eval',
-          cwd: repoDir,
-          defaultBranch: 'main',
-          apiKey: options.apiKey,
-          model,
-          runtime,
-          auxiliaryModel: options.auxiliaryModel,
-          synthesisModel: options.auxiliaryModel,
-          effort: options.effort,
-          auxiliaryEffort: options.auxiliaryEffort,
-          maxTurns: options.maxTurns,
-          abortController,
-          verifyFindings: options.verifyFindings,
-          postProcessFindings: options.postProcessFindings,
-          verbose: options.verbose,
-          parallel: options.parallel ?? false,
-          plugins: options.plugins,
-          // Every eval report carries per-hunk traces for introspection.
-          captureTraces: true,
-          callbacks: options.verbose
-            ? {
-                onFindingProcessing: (event) => {
-                  log(formatFindingProcessingEvent(event));
-                },
-              }
-            : undefined,
-        });
+        return plugin
+          ? await runLocalReviewer({ ...runOptions, plugin, onLog: (line) => log(`[${plugin.name}] ${line}`) })
+          : await runLocalSkill({ ...runOptions, skillPath });
       } finally {
         if (timeout) clearTimeout(timeout);
       }
     })();
     log(`Context built: ${result.context.pullRequest?.files.length ?? 0} file(s) from git diff`);
-    log(`Skill resolved: ${result.skill.name}`);
+    log(plugin ? `Plugin reviewer: ${plugin.name}` : `Skill resolved: ${result.report.skill}`);
 
     const { report } = result;
     log(`Skill complete: ${report.findings.length} finding(s)`);

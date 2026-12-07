@@ -29,7 +29,7 @@ describeEval(
       auxiliaryModel: provider.auxiliaryModel,
       effort: provider.effort,
       auxiliaryEffort: provider.auxiliaryEffort,
-      plugins: arm.plugins,
+      plugin: arm.plugin,
       verbose: true,
     }),
     judges: [createWardenEvalJudge({ apiKey: provider.apiKey, model: provider.judgeModel })],

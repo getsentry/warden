@@ -18,5 +18,5 @@ describeCorpusEval(
     runtime: 'pi',
     model: 'anthropic/claude-sonnet-4-6',
   })),
-  ARM.plugins,
+  ARM.plugin,
 );

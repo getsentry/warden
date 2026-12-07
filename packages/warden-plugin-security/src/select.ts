@@ -1,4 +1,4 @@
-import type { PluginHunk } from '@sentry/warden-plugin-api';
+import type { ReviewHunk } from '@sentry/warden-plugin-api';
 
 // Skips only hunks that the security-review skill is told to return nothing
 // for, or that Warden proved change no code. Each skip is guaranteed waste: a
@@ -28,10 +28,15 @@ const SKIPPED_PATH = [
 const PROSE_PATH = /\.(?:md|markdown|rst|adoc)$|(?:^|\/)(?:CHANGELOG|CHANGES|HISTORY|LICENSE|NOTICE|AUTHORS)(?:\.(?:md|txt|rst))?$/i;
 const BASELINE_PATH = /(?:^|[/._-])baseline\.(?:json|ya?ml|xml|neon|txt)$/i;
 
-/** Why the security-review skill would skip this hunk, or undefined when it reads it. */
-export function securitySkipReason(hunk: PluginHunk): 'test-or-vendored' | 'no-code-file' | 'no-code-change' | undefined {
-  if (SKIPPED_PATH.some((pattern) => pattern.test(hunk.filename))) return 'test-or-vendored';
-  if (PROSE_PATH.test(hunk.filename) || BASELINE_PATH.test(hunk.filename)) return 'no-code-file';
+/** Why the security-review skill would skip this hunk of `path`, or undefined when it reads it. */
+export function securitySkipReason(
+  path: string,
+  hunk: Pick<ReviewHunk, 'commentOnly'>
+): 'test-or-vendored' | 'no-code-file' | 'no-code-change' | undefined {
+  if (SKIPPED_PATH.some((pattern) => pattern.test(path))) return 'test-or-vendored';
+  if (PROSE_PATH.test(path) || BASELINE_PATH.test(path)) return 'no-code-file';
+  // Open question: security-review skips comment-only hunks today. Whether it
+  // should keep doing so is not decided yet. See specs/skill-plugins.md.
   return hunk.commentOnly ? 'no-code-change' : undefined;
 }
 
@@ -40,6 +45,6 @@ export function securitySkipReason(hunk: PluginHunk): 'test-or-vendored' | 'no-c
  * are skipped only when Warden marked them comment-only, so a `#` line inside
  * a Python string or a `//` line inside a template literal still counts as code.
  */
-export function selectSecurityHunk(hunk: PluginHunk): boolean {
-  return securitySkipReason(hunk) === undefined;
+export function selectSecurityHunk(path: string, hunk: Pick<ReviewHunk, 'commentOnly'>): boolean {
+  return securitySkipReason(path, hunk) === undefined;
 }

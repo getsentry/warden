@@ -2,11 +2,12 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { defineWardenPlugin, type WardenPlugin } from '@sentry/warden-plugin-api';
+import { defineWardenPlugin } from '@sentry/warden-plugin-api';
 import type { SkillDefinition } from '../../config/schema.js';
 import type { HunkWithContext } from '../../diff/index.js';
 import type { EventContext, FileChange } from '../../types/index.js';
 import type { SkillRunnerOptions } from '../types.js';
+import { runReviewer } from './run.js';
 import { reviewSkill } from './skill.js';
 
 const analyzeHunkMock = vi.hoisted(() => vi.fn());
@@ -54,10 +55,10 @@ function makeContext(
 }
 
 /** Review with a skill and report which files and hunk starts reached its agent. */
-async function reviewed(skill: SkillDefinition, context: EventContext, options: SkillRunnerOptions = {}, plugins?: readonly WardenPlugin[]) {
+async function reviewed(skill: SkillDefinition, context: EventContext, options: SkillRunnerOptions = {}) {
   analyzeHunkMock.mockClear();
   analyzeHunkMock.mockResolvedValue({ findings: [], usage: { inputTokens: 1, outputTokens: 1, costUSD: 0 }, failed: false, extractionFailed: false });
-  const { report } = await reviewSkill(skill, context, { ...options, plugins, postProcessFindings: false });
+  const { report } = await reviewSkill(skill, context, { ...options, postProcessFindings: false });
   const hunks = analyzeHunkMock.mock.calls.map((call) => call[1] as HunkWithContext);
   return { report, files: [...new Set(hunks.map((hunk) => hunk.filename))], hunks: hunks.map((hunk) => hunk.hunk.newStart) };
 }
@@ -109,32 +110,7 @@ describe('reviewSkill', () => {
     expect(result.report.hunkGate).toBeUndefined();
   });
 
-  it.each([
-    ['its own skill', 'security-review', true],
-    ['another skill', 'code-review', false],
-  ])('applies a registered plugin\'s select hook to %s', async (_label, skillName, applies) => {
-    const select = vi.fn(({ filename }: { filename: string }) => filename !== 'package.json');
-    const plugin = defineWardenPlugin({ name: 'security', skills: ['security-review'], hooks: { select } });
-    const result = await reviewed({ name: skillName, description: '', prompt: '' }, makeContext(files), {}, [plugin]);
-
-    if (applies) {
-      expect(result.files).toEqual(['src/sum.ts']);
-      expect(result.report.pluginSelect).toEqual({ plugin: 'security', skippedHunks: 1 });
-      expect(select).toHaveBeenCalledWith({
-        filename: 'src/sum.ts',
-        language: 'typescript',
-        newStart: 1,
-        lines: ['+export const sum = (a: number, b: number) => a + b;'],
-        commentOnly: false,
-      });
-    } else {
-      expect(result.files).toEqual(['package.json', 'src/sum.ts']);
-      expect(result.report.pluginSelect).toBeUndefined();
-      expect(select).not.toHaveBeenCalled();
-    }
-  });
-
-  it('tells a plugin select hook which hunks change only comments', async () => {
+  it('tells a reviewer\'s select hook which hunks change only comments', async () => {
     const repoPath = mkdtempSync(join(tmpdir(), 'warden-prepare-inert-'));
     try {
       const lines = Array.from({ length: 60 }, (_, i) => `export const v${i} = ${i};`);
@@ -161,12 +137,22 @@ describe('reviewSkill', () => {
         ' export const v49 = 49;',
       ].join('\n');
       const context = makeContext([{ filename: 'src/values.ts', status: 'modified', patch }], repoPath);
-      const plugin = defineWardenPlugin({ name: 'code-review', skills: ['code-review'], hooks: { select: (hunk) => !hunk.commentOnly } });
-      const hunkStarts = async (plugins: typeof plugin[]) =>
-        (await reviewed({ name: 'code-review', description: '', prompt: '' }, context, {}, plugins)).hunks;
+      const reviewedStarts = async (select?: (hunk: { commentOnly: boolean }) => boolean) => {
+        const starts: number[] = [];
+        const plugin = defineWardenPlugin({
+          name: 'code-review',
+          ...(select && { select }),
+          async reviewChunk(chunk) {
+            starts.push(chunk.newStart);
+            return [];
+          },
+        });
+        await runReviewer(plugin, context);
+        return starts.sort((a, b) => a - b);
+      };
 
-      expect(await hunkStarts([plugin])).toEqual([44]);
-      expect(await hunkStarts([])).toEqual([1, 44]);
+      expect(await reviewedStarts((hunk) => !hunk.commentOnly)).toEqual([44]);
+      expect(await reviewedStarts()).toEqual([1, 44]);
     } finally {
       rmSync(repoPath, { recursive: true, force: true });
     }
