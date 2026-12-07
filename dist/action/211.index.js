@@ -16394,7 +16394,7 @@ function prepareFiles(context, options = {}) {
                 language,
                 newStart: hunk.newStart,
                 lines: hunk.lines,
-                inert: inertIndexes?.has(index) ?? false,
+                commentOnly: inertIndexes?.has(index) ?? false,
             });
             if (!keep)
                 selectSkippedHunks++;
