@@ -16936,19 +16936,13 @@ var types = __webpack_require__(78481);
 var analyze = __webpack_require__(97712);
 // EXTERNAL MODULE: ./src/sdk/errors.ts
 var errors = __webpack_require__(98229);
-// EXTERNAL MODULE: external "node:child_process"
-var external_node_child_process_ = __webpack_require__(31421);
 // EXTERNAL MODULE: ./src/diff/index.ts + 4 modules
 var diff = __webpack_require__(96497);
-// EXTERNAL MODULE: ./src/utils/exec.ts
-var exec = __webpack_require__(82224);
 // EXTERNAL MODULE: ./src/sdk/inert-hunks.ts
 var inert_hunks = __webpack_require__(62392);
 // EXTERNAL MODULE: ./src/sdk/scan-policy.ts
 var scan_policy = __webpack_require__(47394);
 ;// CONCATENATED MODULE: ./src/sdk/reviewer/pull-request.ts
-
-
 
 
 
@@ -16961,15 +16955,40 @@ const STATUS = {
     changed: 'modified',
     unchanged: 'modified',
 };
-function gitShow(repoPath, spec) {
-    const result = spawnSync('git', ['show', spec], {
-        cwd: repoPath,
-        encoding: 'utf-8',
-        env: { ...process.env, ...GIT_NON_INTERACTIVE_ENV },
-        stdio: ['ignore', 'pipe', 'ignore'],
-        maxBuffer: 64 * 1024 * 1024,
-    });
-    return result.status === 0 && typeof result.stdout === 'string' ? result.stdout : undefined;
+/**
+ * Rebuild the old version of a file from its new lines and its diff. This
+ * needs no git history, so it works in shallow checkouts, after the base
+ * branch moved on, and for renames. Throws when the new lines do not match
+ * the diff.
+ */
+function rebuildOldFile(path, newLines, hunks) {
+    const old = [];
+    let next = 0;
+    const mismatch = () => new Error(`file.before(): ${path} does not match its diff, so Warden cannot rebuild the old version`);
+    for (const hunk of hunks) {
+        // A hunk that adds no lines starts after line newStart instead of at it.
+        const start = hunk.newCount === 0 ? hunk.newStart : hunk.newStart - 1;
+        if (start < next || start > newLines.length)
+            throw mismatch();
+        old.push(...newLines.slice(next, start));
+        next = start;
+        for (const line of hunk.lines) {
+            const kind = line[0];
+            const text = line.slice(1);
+            if (kind === '-') {
+                old.push(text);
+            }
+            else if (kind === ' ' || kind === '+') {
+                if (newLines[next] !== text)
+                    throw mismatch();
+                if (kind === ' ')
+                    old.push(text);
+                next++;
+            }
+        }
+    }
+    old.push(...newLines.slice(next));
+    return old.join('\n');
 }
 /**
  * Build the pull request a reviewer sees. Applies the same ignore rules,
@@ -17023,20 +17042,20 @@ function pull_request_preparePullRequest(context, options = {}) {
                 return view;
             });
             const path = change.filename;
-            const repoPath = context.repoPath;
-            const baseSha = source.baseSha;
-            const diffSource = context.diffContextSource;
+            const readNewLines = () => {
+                if (status === 'removed')
+                    return [];
+                if (!newLines)
+                    throw new Error(`Warden cannot read ${path} at the head commit`);
+                return newLines;
+            };
             files.push({
                 path,
                 status,
                 language: detectLanguage(path),
                 hunks,
-                before: async () => (status === 'added' ? undefined : gitShow(repoPath, `${baseSha}:${path}`)),
-                after: async () => {
-                    if (status === 'removed')
-                        return undefined;
-                    return readSourceFileLines(repoPath, path, diffSource)?.join('\n') ?? undefined;
-                },
+                before: async () => (status === 'added' ? undefined : rebuildOldFile(path, readNewLines(), diff.hunks)),
+                after: async () => (status === 'removed' ? undefined : readNewLines().join('\n')),
             });
         }
     }
@@ -17055,6 +17074,8 @@ function pull_request_preparePullRequest(context, options = {}) {
     return { pr, skippedFiles, origins };
 }
 
+// EXTERNAL MODULE: external "node:child_process"
+var external_node_child_process_ = __webpack_require__(31421);
 // EXTERNAL MODULE: external "node:fs"
 var external_node_fs_ = __webpack_require__(73024);
 // EXTERNAL MODULE: external "node:path"
@@ -17067,6 +17088,8 @@ var schemas = __webpack_require__(51737);
 var loader = __webpack_require__(34691);
 // EXTERNAL MODULE: ./src/triggers/matcher.ts
 var matcher = __webpack_require__(49431);
+// EXTERNAL MODULE: ./src/utils/exec.ts
+var exec = __webpack_require__(82224);
 // EXTERNAL MODULE: ./src/utils/path.ts
 var path = __webpack_require__(60702);
 // EXTERNAL MODULE: ./src/sdk/extract.ts
@@ -17097,8 +17120,44 @@ var verify = __webpack_require__(69835);
 
 
 const AnswerSchema = schemas/* object */.Ikc({ answer: schemas/* string */.YjP() });
+/** Error codes for agent runs that did not succeed. Other statuses are `sdk_error`. */
+const AGENT_STATUS_CODES = {
+    turn_limit: 'max_turns',
+    provider_error: 'provider_unavailable',
+    auth_error: 'auth_failed',
+    aborted: 'aborted',
+};
 const MAX_SEARCH_MATCHES = 200;
 const MAX_READ_BYTES = 1_048_576;
+const SEARCH_MAX_BUFFER = (/* unused pure expression or super */ null && (16 * 1024 * 1024));
+function git(repoPath, args, maxBuffer = MAX_READ_BYTES * 2) {
+    const result = spawnSync('git', args, {
+        cwd: repoPath,
+        encoding: 'utf-8',
+        env: { ...process.env, ...GIT_NON_INTERACTIVE_ENV },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer,
+    });
+    return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', error: result.error };
+}
+/** The path relative to the repo root, or undefined when it points outside the repo. */
+function repoRelative(repoPath, path) {
+    const root = resolve(repoPath);
+    const relativePath = normalizePath(relative(root, resolve(root, path)));
+    return isRepoRelativePath(relativePath) ? relativePath : undefined;
+}
+function readWorkingTreeFile(repoPath, path) {
+    const full = join(repoPath, path);
+    if (!existsSync(full) || !statSync(full).isFile())
+        return { ok: false, reason: 'not_found' };
+    // A symlink can point outside the repo, so check where the file really is.
+    if (repoRelative(realpathSync(repoPath), realpathSync(full)) === undefined) {
+        return { ok: false, reason: 'outside_repo' };
+    }
+    if (statSync(full).size > MAX_READ_BYTES)
+        return { ok: false, reason: 'too_large' };
+    return { ok: true, text: readFileSync(full, 'utf-8') };
+}
 const AGENT_SYSTEM_PROMPT = (/* unused pure expression or super */ null && (`<role>
 You are a Warden reviewer agent. Use read-only tools to inspect the repository. Never change files.
 </role>`));
@@ -17149,6 +17208,26 @@ function toolkit_createToolkit(input) {
             maxContextFiles: runner.maxContextFiles,
         }
         : undefined;
+    // Auth and provider failures count toward the run's shared stop switch, as they do in the built-in loop.
+    const recordingProviderFailures = async (work) => {
+        try {
+            return await work();
+        }
+        catch (error) {
+            const { code, message } = classifyError(error);
+            if (code === 'auth_failed' || code === 'provider_unavailable') {
+                runner.circuitBreaker?.recordFailure(code, sanitizeErrorMessage(message));
+            }
+            throw error;
+        }
+    };
+    const originOf = (file, hunk, tool) => {
+        const origin = input.origins.get(hunk);
+        if (!origin || origin.path !== file.path) {
+            throw new Error(`warden.${tool}: hunks must come from pr.files (got one for ${file.path})`);
+        }
+        return origin;
+    };
     const throwIfStopped = () => {
         const reason = runner.circuitBreaker?.reason;
         if (reason)
@@ -17161,88 +17240,91 @@ function toolkit_createToolkit(input) {
         models,
         settings: input.settings,
         async readFile(path) {
-            const relative = normalizePath(path);
-            if (!isRepoRelativePath(relative) || ignored(relative))
-                return undefined;
+            const relative = repoRelative(context.repoPath, path);
+            if (relative === undefined)
+                return { ok: false, reason: 'outside_repo' };
+            if (ignored(relative))
+                return { ok: false, reason: 'ignored' };
             const source = context.diffContextSource ?? { type: 'working-tree' };
-            if (source.type === 'working-tree') {
-                const full = join(context.repoPath, relative);
-                try {
-                    if (!existsSync(full) || !statSync(full).isFile() || statSync(full).size > MAX_READ_BYTES)
-                        return undefined;
-                    return readFileSync(full, 'utf-8');
-                }
-                catch {
-                    return undefined;
-                }
-            }
+            if (source.type === 'working-tree')
+                return readWorkingTreeFile(context.repoPath, relative);
             const spec = source.type === 'git-index' ? `:${relative}` : `${source.ref}:${relative}`;
-            const result = spawnSync('git', ['show', spec], {
-                cwd: context.repoPath,
-                encoding: 'utf-8',
-                env: { ...process.env, ...GIT_NON_INTERACTIVE_ENV },
-                stdio: ['ignore', 'pipe', 'ignore'],
-                maxBuffer: MAX_READ_BYTES,
-            });
-            return result.status === 0 ? result.stdout : undefined;
+            const type = git(context.repoPath, ['cat-file', '-t', spec]);
+            if (type.status !== 0 && type.stderr.includes('does not exist'))
+                return { ok: false, reason: 'not_found' };
+            if (type.status !== 0)
+                throw new Error(`warden.readFile: git cat-file ${spec} failed: ${type.stderr.trim()}`);
+            if (type.stdout.trim() !== 'blob')
+                return { ok: false, reason: 'not_found' };
+            const size = git(context.repoPath, ['cat-file', '-s', spec]);
+            if (Number(size.stdout.trim()) > MAX_READ_BYTES)
+                return { ok: false, reason: 'too_large' };
+            const shown = git(context.repoPath, ['cat-file', 'blob', spec]);
+            if (shown.status !== 0)
+                throw new Error(`warden.readFile: git cat-file ${spec} failed: ${shown.stderr.trim()}`);
+            return { ok: true, text: shown.stdout };
         },
         async search(text) {
             if (text.length === 0)
-                return [];
+                throw new Error('warden.search: text must not be empty');
             const source = context.diffContextSource;
             const args = ['grep', '-n', '-I', '-F', '--no-color', '-e', text];
             if (source?.type === 'git-index')
                 args.splice(1, 0, '--cached');
             if (source?.type === 'git-ref')
                 args.push(source.ref);
-            const result = spawnSync('git', args, {
-                cwd: context.repoPath,
-                encoding: 'utf-8',
-                env: { ...process.env, ...GIT_NON_INTERACTIVE_ENV },
-                stdio: ['ignore', 'pipe', 'ignore'],
-                maxBuffer: 16 * 1024 * 1024,
-            });
-            if (result.status !== 0 || typeof result.stdout !== 'string')
-                return [];
+            const result = git(context.repoPath, args, SEARCH_MAX_BUFFER);
+            // git grep exits 1 when nothing matches. Output past the buffer is cut, so keep what fit.
+            const cut = result.error !== undefined && 'code' in result.error && result.error.code === 'ENOBUFS';
+            if (result.status === 1 && !cut)
+                return { matches: [], truncated: false };
+            if (result.status !== 0 && !cut)
+                throw new Error(`warden.search: git grep failed: ${result.stderr.trim() || result.error?.message}`);
+            const rows = result.stdout.split('\n');
+            if (cut)
+                rows.pop();
             const prefix = source?.type === 'git-ref' ? `${source.ref}:` : '';
             const matches = [];
-            for (const row of result.stdout.split('\n')) {
-                if (matches.length >= MAX_SEARCH_MATCHES)
-                    break;
+            let truncated = cut;
+            for (const row of rows) {
                 const line = row.startsWith(prefix) ? row.slice(prefix.length) : row;
                 const match = /^(.+?):(\d+):(.*)$/.exec(line);
-                if (!match?.[1] || !match[2])
+                if (!match?.[1] || !match[2] || ignored(match[1]))
                     continue;
-                if (ignored(match[1]))
-                    continue;
+                if (matches.length >= MAX_SEARCH_MATCHES) {
+                    truncated = true;
+                    break;
+                }
                 matches.push({ path: match[1], line: Number(match[2]), text: match[3] ?? '' });
             }
-            return matches;
+            return { matches, truncated };
         },
-        async ask(question, options = {}) {
-            throwIfStopped();
-            const model = options.model ?? runner.auxiliaryModel;
-            const result = await queued(() => getRuntime(runtimeName).runAuxiliary({
-                task: 'reviewer_ask',
-                agentName: plugin.name,
-                apiKey: runner.apiKey,
-                prompt: question,
-                schema: AnswerSchema,
-                model,
-                effort: options.effort ?? runner.auxiliaryEffort,
-                maxRetries: runner.auxiliaryMaxRetries,
-            }));
-            ledger.auxiliaryUsage.push({ agent: 'ask', usage: result.usage, model, runtime: runtimeName });
-            if (!result.success) {
-                if (isAuthenticationErrorMessage(result.error)) {
-                    throw new WardenAuthenticationError(undefined, { runtime: runtimeName });
+        ask(question, options = {}) {
+            return recordingProviderFailures(async () => {
+                throwIfStopped();
+                const model = options.model ?? runner.auxiliaryModel;
+                const result = await queued(() => getRuntime(runtimeName).runAuxiliary({
+                    task: 'reviewer_ask',
+                    agentName: plugin.name,
+                    apiKey: runner.apiKey,
+                    prompt: question,
+                    schema: AnswerSchema,
+                    model,
+                    effort: options.effort ?? runner.auxiliaryEffort,
+                    maxRetries: runner.auxiliaryMaxRetries,
+                }));
+                ledger.auxiliaryUsage.push({ agent: 'ask', usage: result.usage, model, runtime: runtimeName });
+                if (!result.success) {
+                    if (isAuthenticationErrorMessage(result.error)) {
+                        throw new WardenAuthenticationError(undefined, { runtime: runtimeName });
+                    }
+                    throw new SkillRunnerError(`warden.ask failed: ${result.error}`, { code: 'sdk_error' });
                 }
-                throw new SkillRunnerError(`warden.ask failed: ${result.error}`, { code: 'sdk_error' });
-            }
-            return result.data.answer;
+                return result.data.answer;
+            });
         },
         async runAgent(prompt, options = {}) {
-            return Sentry.startSpan({ op: 'reviewer.run_agent', name: `run agent ${plugin.name}`, attributes: { 'warden.plugin.name': plugin.name } }, () => queued(async () => {
+            return Sentry.startSpan({ op: 'reviewer.run_agent', name: `run agent ${plugin.name}`, attributes: { 'warden.plugin.name': plugin.name } }, () => queued(() => recordingProviderFailures(async () => {
                 const runtime = getRuntime(runtimeName);
                 const systemPrompt = options.system ? `${AGENT_SYSTEM_PROMPT}\n\n${options.system}` : AGENT_SYSTEM_PROMPT;
                 const retry = { ...DEFAULT_RETRY_CONFIG, ...runner.retry };
@@ -17286,9 +17368,7 @@ function toolkit_createToolkit(input) {
                             lastError = new SkillRunnerError(message, { code: 'provider_unavailable' });
                         }
                         else {
-                            throw new SkillRunnerError(message, {
-                                code: result.status === 'turn_limit' ? 'max_turns' : result.status === 'provider_error' ? 'provider_unavailable' : 'sdk_error',
-                            });
+                            throw new SkillRunnerError(message, { code: AGENT_STATUS_CODES[result.status] ?? 'sdk_error' });
                         }
                     }
                     catch (error) {
@@ -17299,17 +17379,14 @@ function toolkit_createToolkit(input) {
                     await sleep(calculateRetryDelay(attempt, retry), runner.abortController?.signal);
                 }
                 throw lastError;
-            }));
+            })));
         },
         async runSkill(name, files) {
             const skill = await resolveSkill(name);
             const keep = new Map();
             for (const file of files) {
                 for (const hunk of file.hunks) {
-                    const origin = input.origins.get(hunk);
-                    if (!origin || origin.path !== file.path) {
-                        throw new Error(`warden.runSkill: hunks must come from pr.files (got one for ${file.path})`);
-                    }
+                    const origin = originOf(file, hunk, 'runSkill');
                     let indexes = keep.get(origin.path);
                     if (!indexes)
                         keep.set(origin.path, (indexes = new Set()));
@@ -17318,7 +17395,7 @@ function toolkit_createToolkit(input) {
                 }
             }
             const source = context.pullRequest;
-            if (!source)
+            if (!source || keep.size === 0)
                 return [];
             const changes = source.files.filter((file) => keep.has(file.filename));
             const skipHunks = new Map();
@@ -17342,10 +17419,7 @@ function toolkit_createToolkit(input) {
             return report.findings;
         },
         chunk(file) {
-            const raw = file.hunks.flatMap((hunk) => {
-                const origin = input.origins.get(hunk);
-                return origin ? [origin.hunk] : [];
-            });
+            const raw = file.hunks.map((hunk) => originOf(file, hunk, 'chunk').hunk);
             const coalesce = runner.chunking?.coalesce;
             const split = splitLargeHunks(raw, { maxChunkSize: coalesce?.maxChunkSize });
             const chunks = coalesce?.enabled === false
@@ -17507,6 +17581,8 @@ async function runReviewer(plugin, context, options = {}) {
         const result = await review(pr, warden);
         const findings = validateFindings(plugin, result?.findings);
         const { kept, dropped } = keepFindingsInFiles(findings, new Set(pr.files.map((file) => file.path)));
+        if (dropped > 0)
+            warden.log(`Warden dropped ${dropped} findings that point outside the changed files`);
         const uncoveredHunks = countUncovered(pr, result.covered);
         const inner = ledger.skillReports;
         const skippedFiles = mergeSkippedFiles(prepared.skippedFiles, inner.flatMap((report) => report.skippedFiles ?? []));
