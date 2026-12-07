@@ -905,7 +905,7 @@ describe('analyzeFile', () => {
     consoleSpy.mockRestore();
   });
 
-  describe('turn budget', () => {
+  describe('wrap-up at limits', () => {
     const skill: SkillDefinition = {
       name: 'code-review',
       description: 'Code review.',
@@ -920,7 +920,7 @@ describe('analyzeFile', () => {
           errors: [],
           usage: makeUsage(),
           numTurns: 31,
-          turnBudget: 'final_turn',
+          wrapUp: { stage: 'final_turn', limit: 'turns' },
         },
       }));
       vi.mocked(getRuntime).mockReturnValue({

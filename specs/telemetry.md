@@ -154,7 +154,8 @@ The `gen_ai.invoke_agent` span on `executeQuery()` carries attributes for Sentry
 | `warden.sdk.duration_ms` | `resultMessage.duration_ms` |
 | `warden.sdk.duration_api_ms` | `resultMessage.duration_api_ms` |
 | `warden.sdk.num_turns` | `resultMessage.num_turns` |
-| `warden.sdk.turn_budget` | Pi only. `warned` when the agent was told to wrap up and finished on its own; `final_turn` when it used every tool turn and answered in one extra turn without tools. Unset otherwise. |
+| `warden.sdk.wrap_up` | Pi only. `warned` when the agent was told to wrap up and finished on its own; `final_turn` when it reached a limit and answered in one extra turn without tools. Unset otherwise. |
+| `warden.sdk.wrap_up.limit` | Pi only. The limit that triggered the wrap-up. Only `turns` today. |
 
 ### Per-turn `gen_ai.chat` attributes
 
@@ -263,7 +264,7 @@ span context propagation.
 | `warden.hunk.line_range` | string | Creation |
 | `warden.hunk.failed` | boolean | After result |
 | `warden.finding.count` | number | After result |
-| `warden.hunk.turn_budget` | string | After result. `warned` or `final_turn` as on the agent span, or `exhausted` when the hunk failed at the turn limit. Unset when the budget never came into play. |
+| `warden.hunk.wrap_up` | string | After result. `warned` or `final_turn` as on the agent span, or `exhausted` when the hunk failed at the turn limit. Unset when no limit came into play. |
 
 Retries add a breadcrumb (`category: 'retry'`) with attempt number, error message, and delay.
 

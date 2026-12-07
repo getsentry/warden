@@ -34,12 +34,18 @@ export type SkillRunStatus =
 /** Turn cap a skill run gets when its config sets no maxTurns. */
 export const DEFAULT_MAX_TURNS = 50;
 
+/** Run limit that can make an agent wrap up. Cost and token limits can join later. */
+export type WrapUpLimit = 'turns';
+
 /**
- * How a run met its turn budget. `warned` means it was told to wrap up and
- * finished on its own. `final_turn` means it used every tool turn and answered
- * in one extra turn without tools.
+ * How a run wrapped up near a limit. `warned` means it was told to wrap up and
+ * finished on its own. `final_turn` means it reached the limit and answered in
+ * one extra turn without tools.
  */
-export type TurnBudgetOutcome = 'warned' | 'final_turn';
+export interface WrapUp {
+  stage: 'warned' | 'final_turn';
+  limit: WrapUpLimit;
+}
 
 export interface SkillRunOptions {
   maxTurns?: number;
@@ -85,8 +91,8 @@ export interface SkillRunResult {
   durationMs?: number;
   durationApiMs?: number;
   numTurns?: number;
-  /** Set when the turn budget shaped how the run ended. */
-  turnBudget?: TurnBudgetOutcome;
+  /** Set when a run limit shaped how the run ended. */
+  wrapUp?: WrapUp;
 }
 
 export interface SkillRunResponse {
