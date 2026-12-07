@@ -15980,6 +15980,7 @@ function buildTurnBudgetSection(maxTurns) {
         return undefined;
     return buildTaggedSection('turn_budget', [
         `You have ${maxTurns} turns. Each response that calls tools uses one turn.`,
+        'After your tool results you may get a `Budget remaining:` status with the turns you have left, counting your next response. It is information for pacing your work, not a request to stop.',
         'Spend them on the evidence that decides your answer, not on broad exploration, and return your final answer before they run out.',
         'If you are told your turns are nearly used up, stop calling tools and return your answer with what you have.',
     ]);
