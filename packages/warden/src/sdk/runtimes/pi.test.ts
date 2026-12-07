@@ -512,13 +512,29 @@ describe('piRuntime.runSkill', () => {
       return { result: response?.result, agentSpan };
     }
 
+    it('appends the remaining budget after every tool turn', async () => {
+      const { agentSpan } = await runWithTurns(30, [toolUseMessage, toolUseMessage, findingsMessage]);
+
+      expect(steeredText()).toEqual([
+        '<budget>Turns used: 1 of 30. Remaining: 29.</budget>',
+        '<budget>Turns used: 2 of 30. Remaining: 28.</budget>',
+      ]);
+      // Each update is a new user message after the latest tool results, so
+      // earlier messages, and the cached prefix, stay unchanged.
+      expect(piMocks.session.agent.steer).toHaveBeenCalledWith(expect.objectContaining({ role: 'user' }));
+      expect(agentSpan?.attributes?.['warden.sdk.budget_tracker']).toBe(true);
+    });
+
     it('warns the agent a fifth of the budget before the limit', async () => {
       const { result, agentSpan } = await runWithTurns(10, [
         ...Array.from({ length: 8 }, () => toolUseMessage),
         findingsMessage,
       ]);
 
-      expect(steeredText()).toEqual([expect.stringContaining('You have about 2 turns left in your 10-turn budget.')]);
+      expect(steeredText().slice(-2)).toEqual([
+        '<budget>Turns used: 7 of 10. Remaining: 3.</budget>',
+        expect.stringMatching(/^<budget>Turns used: 8 of 10\. Remaining: 2\.<\/budget>\nYou are close to your 10-turn budget\. Stop exploring/),
+      ]);
       expect(piMocks.session.abort).not.toHaveBeenCalled();
       expect(result).toMatchObject({ status: 'success', wrapUp: { stage: 'warned', limit: 'turns' }, numTurns: 9 });
       expect(agentSpan?.attributes).toMatchObject({
@@ -528,9 +544,10 @@ describe('piRuntime.runSkill', () => {
     });
 
     it('caps the warning at five turns before the limit', async () => {
-      await runWithTurns(50, [...Array.from({ length: 45 }, () => toolUseMessage), findingsMessage]);
+      await runWithTurns(50, [...Array.from({ length: 46 }, () => toolUseMessage), findingsMessage]);
 
-      expect(steeredText()).toEqual([expect.stringContaining('You have about 5 turns left in your 50-turn budget.')]);
+      const warnings = steeredText().filter((text) => text.includes('You are close to your 50-turn budget.'));
+      expect(warnings).toEqual([expect.stringContaining('Turns used: 45 of 50. Remaining: 5.')]);
     });
 
     it('keeps the answer from a final turn after the limit without changing the request', async () => {
@@ -548,8 +565,8 @@ describe('piRuntime.runSkill', () => {
       });
 
       expect(steeredText()).toEqual([
-        expect.stringContaining('You have about 1 turn left in your 2-turn budget.'),
-        expect.stringContaining('You have reached your 2-turn budget. Do not call any more tools.'),
+        expect.stringContaining('You are close to your 2-turn budget.'),
+        expect.stringMatching(/^<budget>Turns used: 2 of 2\. Remaining: 0\.<\/budget>\nYou have reached your 2-turn budget\. Do not call any more tools\./),
       ]);
       // tool_choice and the tool list stay as they were, so the cached prefix still matches.
       expect(piMocks.streamFunction).toHaveBeenCalledWith(piMocks.model, { messages: [] }, {});

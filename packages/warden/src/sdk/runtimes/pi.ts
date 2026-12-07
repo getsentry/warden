@@ -535,6 +535,8 @@ interface LimitHeadroom {
   /** Warn the agent once turnsLeft reaches this many. */
   warnAt: number;
   describe: string;
+  /** Terse used/remaining count shown to the agent after every tool turn. */
+  status: string;
 }
 
 /**
@@ -549,12 +551,22 @@ function limitHeadroom(numTurns: number, maxTurns: number): LimitHeadroom {
     // short budgets still leave room to explore.
     warnAt: Math.max(1, Math.min(MAX_WRAP_UP_WARNING_TURNS, Math.floor(maxTurns / 5))),
     describe: `${maxTurns}-turn budget`,
+    status: `Turns used: ${numTurns} of ${maxTurns}. Remaining: ${Math.max(0, maxTurns - numTurns)}.`,
   };
 }
 
+/**
+ * Message appended after each tool turn's results. A running budget count, as
+ * in Google's Budget Tracker (arXiv 2511.17006), plus the wrap-up notice when
+ * one is due. It is one message because Pi delivers one steering message per turn.
+ */
+function budgetMessage(headroom: LimitHeadroom, notice?: string): string {
+  const line = `<budget>${headroom.status}</budget>`;
+  return notice ? `${line}\n${notice}` : line;
+}
+
 function wrapUpWarningMessage(headroom: LimitHeadroom): string {
-  const turns = headroom.turnsLeft === 1 ? 'turn' : 'turns';
-  return `You have about ${headroom.turnsLeft} ${turns} left in your ${headroom.describe}. Stop exploring: run only the checks a finding you already have depends on, then return your final answer in the required format.`;
+  return `You are close to your ${headroom.describe}. Stop exploring: run only the checks a finding you already have depends on, then return your final answer in the required format.`;
 }
 
 function finalTurnMessage(headroom: LimitHeadroom): string {
@@ -875,10 +887,12 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
           // Tools stay defined and tool_choice stays unchanged: changing either
           // invalidates the provider's cached message prefix.
           wrapUp = { stage: 'final_turn', limit: headroom.limit };
-          steer(finalTurnMessage(headroom));
+          steer(budgetMessage(headroom, finalTurnMessage(headroom)));
         } else if (headroom.turnsLeft <= headroom.warnAt && !wrapUp) {
           wrapUp = { stage: 'warned', limit: headroom.limit };
-          steer(wrapUpWarningMessage(headroom));
+          steer(budgetMessage(headroom, wrapUpWarningMessage(headroom)));
+        } else {
+          steer(budgetMessage(headroom));
         }
       }
     });
@@ -1124,6 +1138,7 @@ export const piRuntime: Runtime = {
           'gen_ai.agent.name': skillName,
           ...(model ? { 'gen_ai.request.model': model } : {}),
           'warden.request.max_turns': maxTurns,
+          'warden.sdk.budget_tracker': true,
         },
       },
       async (span) => {
