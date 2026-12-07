@@ -24,6 +24,7 @@ Built:
 
 Not built yet: loading plugins named in `warden.toml`, bundling first-party
 plugins into the action, model tiers for `select`, and the `findings` hook.
+Two planned experiments build on plugins; see [Planned experiments](#planned-experiments).
 
 ## Naming
 
@@ -157,3 +158,71 @@ A `select` hook is judged on two things: what it saves and what it misses.
   Code Review Corpus Evals workflows take a `plugins` input, and Sentry Evals
   records it in run metadata, so two dispatches of the same ref compare
   directly.
+
+## Planned experiments
+
+Production spans from early December 2026 show where review spend goes. Most
+spend is on hunks that end with no findings. A file split into several hunks
+is explored once per hunk. A hunk that several skills match is explored once
+per skill, and a few long `code-review` loops cost a large share. Both
+experiments below target that. Each one ships only if the skill's evals keep
+their recall. Cost and duration alone do not decide.
+
+### 1. Triage model before review
+
+A cheap model answers one question per skill and file, or per hunk: could
+this change contain the kind of problem the skill looks for? A "no" skips
+the review. The exact question is still open.
+
+This breaks the rule that hooks do not call models, so the plugin does not
+call the model itself. The plugin declares the triage and Warden runs it:
+
+- The skill or plugin supplies a short scope: what the skill looks for and
+  what it never reports. The triage prompt uses that scope, so one Warden
+  prompt serves every skill.
+- `select` gains a third answer: skip, review, or ask the triage model. Rule
+  skips still run first and cost nothing. Only the hunks they keep are sent to
+  triage.
+- Warden owns the model tier, the budget, retries, and telemetry. A triage
+  failure means review, never skip.
+- The triage view needs the whole file diff, not one hunk, so a file is
+  judged once. That is a new read-only view next to the hunk view.
+- A triage answer depends on the model, so its skips are reported apart from
+  `pluginSelect`, and they block an incremental baseline the same way
+  `hunkGate` skips do.
+
+Measuring: a triage skip is a silent miss. The eval arms are triage on and
+off. Recall must not drop. Savings are the review cost of the skipped units
+minus the triage cost.
+
+### 2. Fewer, larger review units
+
+Today each skill runs one fresh agent loop per hunk. Two changes to test:
+
+- Group per file: one loop per skill and file, with every hunk of the file,
+  instead of one loop per split hunk. A plugin can choose this for its own
+  skills with a `group` hook (input: the file's kept hunks; output: groups to
+  review together). The default stays as it is now.
+- Orchestrate across skills: one loop explores a file once, then checks each
+  matching skill's concerns, or hands targeted questions to per-skill loops.
+  Plugin hooks only apply to the skills a plugin lists, so this crosses plugin
+  lines and belongs to Warden core, not to a plugin. Plugins give it the same
+  skill scope that triage uses.
+
+Measuring: the code-review and security-review evals, per arm. Larger units
+can lower recall when the model spreads its attention, so a drop in recall
+rules a variant out even when it costs less.
+
+### Plugin API needs
+
+| Need | For |
+|------|-----|
+| A skill scope: what it looks for and never reports | Triage prompt, orchestrator |
+| `select` result: skip, review, or triage | Experiment 1 |
+| A read-only file view with all hunks of the file | Triage per file, `group` |
+| `group` hook | Experiment 2, per-file units |
+| Separate telemetry and report fields for triage skips and cost | Measuring both |
+
+Separate from plugins: an incremental baseline is dropped without a log line
+when a run has failed, gate-skipped, or content-skipped hunks. Log or record
+why, so repeated full reviews of unchanged pushes can be traced.
