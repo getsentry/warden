@@ -1332,6 +1332,8 @@ function createCheckoutFileTools(checkoutPath, toolNames, skillRoot) {
     return tools;
 }
 
+// EXTERNAL MODULE: ./src/sdk/runtimes/types.ts
+var types = __webpack_require__(84641);
 ;// CONCATENATED MODULE: ./src/sdk/runtimes/pi.ts
 /**
  * Pi runtime adapter.
@@ -1354,12 +1356,15 @@ function createCheckoutFileTools(checkoutPath, toolNames, skillRoot) {
 
 
 
+
 const READ_ONLY_TOOLS = ['Read', 'Grep', 'Glob'];
 const MUTATING_TOOLS = ['Write', 'Edit', 'Bash'];
 const UNSUPPORTED_TOOLS = ['WebFetch', 'WebSearch'];
 const DEFAULT_PI_PROVIDER_MAX_RETRIES = 2;
 const PI_SKILL_PROVIDER_MAX_RETRIES = 0;
 const PI_MODEL_REFRESH_TIMEOUT_MS = 15_000;
+/** Most turns of warning a skill run gets before its budget runs out. */
+const MAX_WRAP_UP_WARNING_TURNS = 5;
 const activeProviderCatalogRefreshes = new Map();
 const PI_TOOL_NAMES = {
     Read: ['read'],
@@ -1689,7 +1694,21 @@ function normalizePiResult(run, maxTokens) {
         sessionId: run.sessionId,
         durationMs: run.durationMs,
         numTurns: run.numTurns,
+        ...(run.turnBudget ? { turnBudget: run.turnBudget } : {}),
     };
+}
+/**
+ * Turns of warning before the limit: a fifth of the budget, between 1 and
+ * MAX_WRAP_UP_WARNING_TURNS, so short budgets still leave room to explore.
+ */
+function wrapUpWarningTurns(maxTurns) {
+    return Math.max(1, Math.min(MAX_WRAP_UP_WARNING_TURNS, Math.floor(maxTurns / 5)));
+}
+function wrapUpWarningMessage(turnsLeft, maxTurns) {
+    return `You have ${turnsLeft} of your ${maxTurns} turns left. Stop exploring: run only the checks a finding you already have depends on, then return your final answer in the required format.`;
+}
+function finalTurnMessage(maxTurns) {
+    return `You have used all ${maxTurns} turns, and tools are now disabled. Return your final answer in the required format now, using only the evidence you already gathered. Leave out anything you could not confirm.`;
 }
 function buildSettingsManager(timeout, maxRetries) {
     const providerMaxRetries = maxRetries ?? DEFAULT_PI_PROVIDER_MAX_RETRIES;
@@ -1766,6 +1785,11 @@ async function runPiPrompt(options) {
     let lastAssistant;
     let numTurns = 0;
     let hitMaxTurns = false;
+    let turnBudget;
+    const maxTurns = options.maxTurns;
+    const warningTurn = options.wrapUpAtTurnLimit && maxTurns !== undefined
+        ? maxTurns - wrapUpWarningTurns(maxTurns)
+        : undefined;
     const startedAt = Date.now();
     const activeToolSpans = new Map();
     const conversationMessages = [{ role: 'user', content: options.userPrompt }];
@@ -1896,18 +1920,27 @@ async function runPiPrompt(options) {
             settingsManager,
         });
         session = result.session;
-        if (options.maxTokens !== undefined) {
+        if (options.maxTokens !== undefined || options.wrapUpAtTurnLimit) {
             // Preserve Pi's provider/auth wrapper while forwarding the caller's cap.
             // Otherwise structured calls silently use the model's full output limit.
+            // The final budget turn keeps the tool list, so the prompt cache still
+            // hits, and blocks calls with tool_choice instead.
             const stream = session.agent.streamFunction.bind(session.agent);
             session.agent.streamFunction = (model, context, streamOptions) => stream(model, context, {
                 ...streamOptions,
-                maxTokens: options.maxTokens,
+                ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
+                ...(turnBudget === 'final_turn' ? { toolChoice: 'none' } : {}),
             });
         }
         if (result.modelFallbackMessage) {
             warnings.push(result.modelFallbackMessage);
         }
+        const agent = session.agent;
+        // Pi delivers steering before the next model call. Queue it on the agent
+        // directly: session.steer() is async, and this listener must finish first.
+        const steer = (text) => {
+            agent.steer({ role: 'user', content: [{ type: 'text', text }], timestamp: Date.now() });
+        };
         const unsubscribe = session.subscribe((event) => {
             if (event.type === 'turn_start') {
                 turnStartedAt = Date.now() / 1000;
@@ -1937,13 +1970,23 @@ async function runPiPrompt(options) {
                     recordTurnSpan(event.message, event.toolResults);
                 }
                 numTurns++;
-                if (options.maxTurns !== undefined
-                    && numTurns >= options.maxTurns
-                    && isAssistantMessage(event.message)
-                    && event.message.stopReason === 'toolUse') {
+                if (maxTurns === undefined
+                    || !isAssistantMessage(event.message)
+                    || event.message.stopReason !== 'toolUse') {
+                    return;
+                }
+                if (options.wrapUpAtTurnLimit && numTurns === maxTurns) {
+                    turnBudget = 'final_turn';
+                    steer(finalTurnMessage(maxTurns));
+                }
+                else if (numTurns >= maxTurns) {
                     hitMaxTurns = true;
                     lastAssistant = event.message;
                     void session?.abort();
+                }
+                else if (numTurns === warningTurn) {
+                    turnBudget = 'warned';
+                    steer(wrapUpWarningMessage(maxTurns - numTurns, maxTurns));
                 }
             }
         });
@@ -1969,6 +2012,13 @@ async function runPiPrompt(options) {
         finishOpenToolSpans('aborted');
         session?.dispose();
     }
+    // A final turn that answers with nothing leaves no findings to keep, so it
+    // fails like a run that never got the final turn.
+    if (turnBudget === 'final_turn'
+        && lastAssistant?.stopReason === 'stop'
+        && textFromAssistant(lastAssistant).trim() === '') {
+        hitMaxTurns = true;
+    }
     if (!lastAssistant && agentEndMessages) {
         for (const message of agentEndMessages) {
             if (isAssistantMessage(message)) {
@@ -1985,6 +2035,7 @@ async function runPiPrompt(options) {
         durationMs: Date.now() - startedAt,
         numTurns,
         hitMaxTurns,
+        ...(turnBudget ? { turnBudget } : {}),
         warnings,
     };
 }
@@ -2109,7 +2160,7 @@ const piRuntime = {
     name: 'pi',
     async runSkill(request) {
         const { systemPrompt, userPrompt, repoPath, apiKey, options, skillName, tools, allowMutatingTools, } = request;
-        const { maxTurns = 50, model, effort, abortController } = options;
+        const { maxTurns = types/* DEFAULT_MAX_TURNS */.y, model, effort, abortController } = options;
         const skillTools = resolvePiSkillTools(tools, allowMutatingTools);
         return (0,sentry_trace/* startTracedSpan */.wZ)({
             op: 'gen_ai.invoke_agent',
@@ -2136,6 +2187,7 @@ const piRuntime = {
                     legacyAnthropicApiKey: apiKey,
                     toolNames: skillTools.toolNames,
                     maxTurns,
+                    wrapUpAtTurnLimit: true,
                     effort,
                     maxRetries: PI_SKILL_PROVIDER_MAX_RETRIES,
                     abortController,
@@ -2172,6 +2224,9 @@ const piRuntime = {
                     if (result.numTurns !== undefined) {
                         span.setAttribute('warden.sdk.num_turns', result.numTurns);
                     }
+                    if (result.turnBudget) {
+                        span.setAttribute('warden.sdk.turn_budget', result.turnBudget);
+                    }
                 }
                 return {
                     result,
@@ -2196,6 +2251,36 @@ const piRuntime = {
         return runStructured({ kind: 'synthesis', ...request });
     },
 };
+
+
+/***/ }),
+
+/***/ 84641:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   H: () => (/* binding */ RuntimeNameSchema),
+/* harmony export */   y: () => (/* binding */ DEFAULT_MAX_TURNS)
+/* harmony export */ });
+/* harmony import */ var zod__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(51737);
+/**
+ * Runtime contract for model-backed providers.
+ *
+ * Warden's analysis pipeline builds prompts, handles retry policy, parses
+ * findings, and aggregates report data. Runtime interfaces are backend
+ * capabilities underneath that pipeline. Runtimes expose skill execution,
+ * auxiliary model tasks, and synthesis tasks.
+ *
+ * Runtime implementations are responsible for backend-specific execution
+ * details such as model identifiers, stream events, authentication side
+ * channels, stderr/diagnostics, telemetry attributes, tool loops, and usage
+ * normalization. Callers should be able to switch runtimes without changing
+ * hunk parsing, extraction repair, deduplication, fix gates, or reporting.
+ */
+
+const RuntimeNameSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* ["enum"] */ .k5n(['claude', 'pi']);
+/** Turn cap a skill run gets when its config sets no maxTurns. */
+const DEFAULT_MAX_TURNS = 50;
 
 
 /***/ }),
