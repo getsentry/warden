@@ -63,9 +63,12 @@ export interface ReviewFile {
   /** Language Warden detected for the file, such as `python` or `typescript`. */
   language: string;
   hunks: readonly ReviewHunk[];
-  /** The whole file before the change, or undefined when it did not exist or cannot be read. */
+  /**
+   * The whole file before the change, at its old path for a rename. Undefined
+   * for an added file. Throws when Warden cannot rebuild it.
+   */
   before(): Promise<string | undefined>;
-  /** The whole file after the change, or undefined when it was removed or cannot be read. */
+  /** The whole file after the change. Undefined for a removed file. Throws when Warden cannot read it. */
   after(): Promise<string | undefined>;
 }
 
@@ -95,6 +98,21 @@ export interface SearchMatch {
   line: number;
   text: string;
 }
+
+/** What `warden.search` found. */
+export interface SearchResult {
+  matches: SearchMatch[];
+  /** True when there were more matches than Warden returns. Search for something narrower. */
+  truncated: boolean;
+}
+
+/** Why `warden.readFile` returned no text. */
+export type ReadFileSkipReason = 'not_found' | 'ignored' | 'outside_repo' | 'too_large';
+
+/** What `warden.readFile` read: the text, or the reason there is none. */
+export type ReadFileResult =
+  | { ok: true; text: string }
+  | { ok: false; reason: ReadFileSkipReason };
 
 /** A piece of a file's diff as the built-in loop would send it to a model. */
 export interface ReviewChunk {
@@ -142,10 +160,14 @@ export interface ReviewerSettings {
 
 /** The tools Warden gives a reviewer. */
 export interface WardenToolkit<Options = undefined> {
-  /** Read a file at the head commit. Undefined when it is missing, outside the repo, or ignored. */
-  readFile(path: string): Promise<string | undefined>;
-  /** Find lines that contain `text` at the head commit, skipping ignored files. */
-  search(text: string): Promise<SearchMatch[]>;
+  /**
+   * Read a file at the head commit. Returns `{ ok: false, reason }` for a
+   * file that is missing, ignored, outside the repo, or too large. Throws
+   * when git fails.
+   */
+  readFile(path: string): Promise<ReadFileResult>;
+  /** Find lines that contain `text` at the head commit, skipping ignored files. Throws when git fails. */
+  search(text: string): Promise<SearchResult>;
   /** Ask a model one question with no tools, and get its answer as text. */
   ask(question: string, options?: AskOptions): Promise<string>;
   /** Run a prompt as an agent that can read the repo, and get its final answer as text. */

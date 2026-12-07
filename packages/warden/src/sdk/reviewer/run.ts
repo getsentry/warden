@@ -148,6 +148,7 @@ export async function runReviewer(
       const result = await review(pr, warden);
       const findings = validateFindings(plugin, result?.findings);
       const { kept, dropped } = keepFindingsInFiles(findings, new Set(pr.files.map((file) => file.path)));
+      if (dropped > 0) warden.log(`Warden dropped ${dropped} findings that point outside the changed files`);
       const uncoveredHunks = countUncovered(pr, result.covered);
 
       const inner = ledger.skillReports;

@@ -48,6 +48,7 @@ beforeAll(() => {
   write({
     'src/app.ts': `// old note\nexport const limit = 1;\n${filler(20)}\nexport const floor = 1;\n`,
     'src/other.ts': 'export const other = 1;\n',
+    'src/many.ts': Array.from({ length: 201 }, (_, i) => `export const n${i} = 'needle';`).join('\n'),
   });
   git('add', '.');
   git('commit', '-q', '-m', 'base');
@@ -239,13 +240,24 @@ describe('runReviewer', () => {
 
     await runReviewer(plugin, context, { ignore: { paths: ['src/other.ts'] }, filters: { ignorePaths: ['**/*.yaml'] } });
 
-    expect(await warden!.readFile('src/app.ts')).toContain('export const floor = 2;');
-    expect(await warden!.readFile('src/other.ts')).toBeUndefined();
-    expect(await warden!.readFile('pnpm-lock.yaml')).toBeUndefined();
-    expect(await warden!.readFile('../etc/passwd')).toBeUndefined();
-    expect(await warden!.search('floor')).toEqual([{ path: 'src/app.ts', line: 23, text: 'export const floor = 2;' }]);
-    expect(await warden!.search('other')).toEqual([]);
+    const read = await warden!.readFile('src/app.ts');
+    expect(read.ok && read.text).toContain('export const floor = 2;');
+    expect(await warden!.readFile('src/other.ts')).toEqual({ ok: false, reason: 'ignored' });
+    expect(await warden!.readFile('pnpm-lock.yaml')).toEqual({ ok: false, reason: 'ignored' });
+    expect(await warden!.readFile('src/missing.ts')).toEqual({ ok: false, reason: 'not_found' });
+    expect(await warden!.readFile('../etc/passwd')).toEqual({ ok: false, reason: 'outside_repo' });
+    expect(await warden!.readFile('src/../../etc/passwd')).toEqual({ ok: false, reason: 'outside_repo' });
+    expect(await warden!.search('floor')).toEqual({
+      matches: [{ path: 'src/app.ts', line: 23, text: 'export const floor = 2;' }],
+      truncated: false,
+    });
+    expect(await warden!.search('other')).toEqual({ matches: [], truncated: false });
+    const many = await warden!.search('needle');
+    expect(many.matches).toHaveLength(200);
+    expect(many.truncated).toBe(true);
+    await expect(warden!.search('')).rejects.toThrow('text must not be empty');
     expect(warden!.chunk(app!).map((chunk) => [chunk.newStart, chunk.newCount])).toEqual([[1, 23]]);
+    expect(() => warden!.chunk({ ...app!, hunks: [{ ...app!.hunks[0]! }] })).toThrow('hunks must come from pr.files');
   });
 
   it('routes ask and runAgent through the configured models and records cost', async () => {
@@ -281,6 +293,67 @@ describe('runReviewer', () => {
     expect(report.auxiliaryUsage?.['ask']?.costUSD).toBe(0.01);
     expect(report.model).toBe('m-agent');
     expect(lines).toEqual(['checked { files: 2 }']);
+  });
+
+  it('rebuilds the old file from the diff, including for a rename', async () => {
+    write({ 'src/renamed.ts': "export const keep = 1;\nexport const value = 'new';\n" });
+    const files: FileChange[] = [
+      {
+        filename: 'src/renamed.ts',
+        status: 'renamed',
+        additions: 1,
+        deletions: 1,
+        patch: "@@ -1,2 +1,2 @@\n export const keep = 1;\n-export const value = 'old';\n+export const value = 'new';\n",
+      },
+      {
+        filename: 'src/other.ts',
+        status: 'modified',
+        additions: 1,
+        deletions: 1,
+        patch: '@@ -1 +1 @@\n-export const other = 0;\n+export const other = 3;\n',
+      },
+    ];
+    let before: (string | undefined)[] = [];
+    const errors: string[] = [];
+    const plugin = defineWardenPlugin({
+      name: 'history',
+      async review(pr) {
+        before = [await pr.files[0]!.before()];
+        await pr.files[1]!.before().catch((error: Error) => errors.push(error.message));
+        return { findings: [] };
+      },
+    });
+
+    try {
+      await runReviewer(plugin, { ...context, pullRequest: { ...context.pullRequest!, files } });
+    } finally {
+      rmSync(join(repo, 'src/renamed.ts'));
+    }
+
+    expect(before).toEqual(["export const keep = 1;\nexport const value = 'old';\n"]);
+    expect(errors).toEqual(['file.before(): src/other.ts does not match its diff, so Warden cannot rebuild the old version']);
+  });
+
+  it('reports agent failures with their real cause and trips the stop switch', async () => {
+    const circuitBreaker = { reason: undefined, recordSuccess: vi.fn(), recordFailure: vi.fn() };
+    const failure = (status: string) => ({ result: { status, text: '', errors: ['boom'], usage: usage(0) } });
+    runtimeMock.runSkill.mockResolvedValueOnce(failure('aborted')).mockResolvedValueOnce(failure('provider_error'));
+    const codes: string[] = [];
+    const plugin = defineWardenPlugin({
+      name: 'agent',
+      async review(_pr, warden) {
+        for (let i = 0; i < 2; i++) {
+          await warden.runAgent('Look').catch((error: { code: string }) => codes.push(error.code));
+        }
+        return { findings: [] };
+      },
+    });
+
+    await runReviewer(plugin, context, { retry: { maxRetries: 0, initialDelayMs: 0, backoffMultiplier: 1, maxDelayMs: 0 }, circuitBreaker: circuitBreaker as never });
+
+    expect(codes).toEqual(['aborted', 'provider_unavailable']);
+    expect(circuitBreaker.recordFailure).toHaveBeenCalledTimes(1);
+    expect(circuitBreaker.recordFailure).toHaveBeenCalledWith('provider_unavailable', expect.stringContaining('boom'));
   });
 
   it('does not call the reviewer when no file is left to review', async () => {

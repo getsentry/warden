@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { inspect } from 'node:util';
 import { z } from 'zod';
 import type {
@@ -9,6 +9,7 @@ import type {
   ReviewFinding,
   ReviewHunk,
   ReviewerModels,
+  ReadFileResult,
   ReviewerSettings,
   SearchMatch,
   WardenPlugin,
@@ -19,14 +20,15 @@ import { coalesceHunks, parsePatch, splitLargeHunks } from '../../diff/index.js'
 import { Sentry, logger } from '../../sentry.js';
 import { resolveSkillAsync } from '../../skills/loader.js';
 import { matchGlob } from '../../triggers/matcher.js';
-import type { EventContext, Finding, SkillReport, UsageStats, VerifierRejections } from '../../types/index.js';
+import type { ErrorCode, EventContext, Finding, SkillReport, UsageStats, VerifierRejections } from '../../types/index.js';
 import { GIT_NON_INTERACTIVE_ENV } from '../../utils/exec.js';
 import { isRepoRelativePath, normalizePath } from '../../utils/path.js';
 import { runSkill } from '../analyze.js';
-import { SkillRunnerError, WardenAuthenticationError, isAuthenticationErrorMessage, isRetryableError } from '../errors.js';
+import { SkillRunnerError, WardenAuthenticationError, classifyError, isAuthenticationErrorMessage, isRetryableError, sanitizeErrorMessage } from '../errors.js';
 import { generateShortId } from '../extract.js';
 import { DEFAULT_RETRY_CONFIG, calculateRetryDelay, sleep } from '../retry.js';
 import { getRuntime, getRuntimeProviderOptions } from '../runtimes/index.js';
+import type { SkillRunStatus } from '../runtimes/types.js';
 import { isIgnoredPath } from '../scan-policy.js';
 import type { AuxiliaryUsageEntry, SkillRunnerOptions, SkipHunks } from '../types.js';
 import { verifyFindings } from '../verify.js';
@@ -63,8 +65,53 @@ export interface ToolkitOptions {
 }
 
 const AnswerSchema = z.object({ answer: z.string() });
+
+/** Error codes for agent runs that did not succeed. Other statuses are `sdk_error`. */
+const AGENT_STATUS_CODES: Partial<Record<SkillRunStatus, ErrorCode>> = {
+  turn_limit: 'max_turns',
+  provider_error: 'provider_unavailable',
+  auth_error: 'auth_failed',
+  aborted: 'aborted',
+};
 const MAX_SEARCH_MATCHES = 200;
 const MAX_READ_BYTES = 1_048_576;
+const SEARCH_MAX_BUFFER = 16 * 1024 * 1024;
+
+interface GitResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  error?: Error;
+}
+
+function git(repoPath: string, args: string[], maxBuffer = MAX_READ_BYTES * 2): GitResult {
+  const result = spawnSync('git', args, {
+    cwd: repoPath,
+    encoding: 'utf-8',
+    env: { ...process.env, ...GIT_NON_INTERACTIVE_ENV },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer,
+  });
+  return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', error: result.error };
+}
+
+/** The path relative to the repo root, or undefined when it points outside the repo. */
+function repoRelative(repoPath: string, path: string): string | undefined {
+  const root = resolve(repoPath);
+  const relativePath = normalizePath(relative(root, resolve(root, path)));
+  return isRepoRelativePath(relativePath) ? relativePath : undefined;
+}
+
+function readWorkingTreeFile(repoPath: string, path: string): ReadFileResult {
+  const full = join(repoPath, path);
+  if (!existsSync(full) || !statSync(full).isFile()) return { ok: false, reason: 'not_found' };
+  // A symlink can point outside the repo, so check where the file really is.
+  if (repoRelative(realpathSync(repoPath), realpathSync(full)) === undefined) {
+    return { ok: false, reason: 'outside_repo' };
+  }
+  if (statSync(full).size > MAX_READ_BYTES) return { ok: false, reason: 'too_large' };
+  return { ok: true, text: readFileSync(full, 'utf-8') };
+}
 
 const AGENT_SYSTEM_PROMPT = `<role>
 You are a Warden reviewer agent. Use read-only tools to inspect the repository. Never change files.
@@ -128,6 +175,27 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
       }
     : undefined;
 
+  // Auth and provider failures count toward the run's shared stop switch, as they do in the built-in loop.
+  const recordingProviderFailures = async <T>(work: () => Promise<T>): Promise<T> => {
+    try {
+      return await work();
+    } catch (error) {
+      const { code, message } = classifyError(error);
+      if (code === 'auth_failed' || code === 'provider_unavailable') {
+        runner.circuitBreaker?.recordFailure(code, sanitizeErrorMessage(message));
+      }
+      throw error;
+    }
+  };
+
+  const originOf = (file: ReviewFile, hunk: ReviewHunk, tool: string): HunkOrigin => {
+    const origin = input.origins.get(hunk);
+    if (!origin || origin.path !== file.path) {
+      throw new Error(`warden.${tool}: hunks must come from pr.files (got one for ${file.path})`);
+    }
+    return origin;
+  };
+
   const throwIfStopped = (): void => {
     const reason = runner.circuitBreaker?.reason;
     if (reason) throw new SkillRunnerError(reason.message, { code: reason.code });
@@ -140,83 +208,81 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
     settings: input.settings,
 
     async readFile(path) {
-      const relative = normalizePath(path);
-      if (!isRepoRelativePath(relative) || ignored(relative)) return undefined;
+      const relative = repoRelative(context.repoPath, path);
+      if (relative === undefined) return { ok: false, reason: 'outside_repo' };
+      if (ignored(relative)) return { ok: false, reason: 'ignored' };
       const source = context.diffContextSource ?? { type: 'working-tree' };
-      if (source.type === 'working-tree') {
-        const full = join(context.repoPath, relative);
-        try {
-          if (!existsSync(full) || !statSync(full).isFile() || statSync(full).size > MAX_READ_BYTES) return undefined;
-          return readFileSync(full, 'utf-8');
-        } catch {
-          return undefined;
-        }
-      }
+      if (source.type === 'working-tree') return readWorkingTreeFile(context.repoPath, relative);
       const spec = source.type === 'git-index' ? `:${relative}` : `${source.ref}:${relative}`;
-      const result = spawnSync('git', ['show', spec], {
-        cwd: context.repoPath,
-        encoding: 'utf-8',
-        env: { ...process.env, ...GIT_NON_INTERACTIVE_ENV },
-        stdio: ['ignore', 'pipe', 'ignore'],
-        maxBuffer: MAX_READ_BYTES,
-      });
-      return result.status === 0 ? result.stdout : undefined;
+      const type = git(context.repoPath, ['cat-file', '-t', spec]);
+      if (type.status !== 0 && type.stderr.includes('does not exist')) return { ok: false, reason: 'not_found' };
+      if (type.status !== 0) throw new Error(`warden.readFile: git cat-file ${spec} failed: ${type.stderr.trim()}`);
+      if (type.stdout.trim() !== 'blob') return { ok: false, reason: 'not_found' };
+      const size = git(context.repoPath, ['cat-file', '-s', spec]);
+      if (Number(size.stdout.trim()) > MAX_READ_BYTES) return { ok: false, reason: 'too_large' };
+      const shown = git(context.repoPath, ['cat-file', 'blob', spec]);
+      if (shown.status !== 0) throw new Error(`warden.readFile: git cat-file ${spec} failed: ${shown.stderr.trim()}`);
+      return { ok: true, text: shown.stdout };
     },
 
     async search(text) {
-      if (text.length === 0) return [];
+      if (text.length === 0) throw new Error('warden.search: text must not be empty');
       const source = context.diffContextSource;
       const args = ['grep', '-n', '-I', '-F', '--no-color', '-e', text];
       if (source?.type === 'git-index') args.splice(1, 0, '--cached');
       if (source?.type === 'git-ref') args.push(source.ref);
-      const result = spawnSync('git', args, {
-        cwd: context.repoPath,
-        encoding: 'utf-8',
-        env: { ...process.env, ...GIT_NON_INTERACTIVE_ENV },
-        stdio: ['ignore', 'pipe', 'ignore'],
-        maxBuffer: 16 * 1024 * 1024,
-      });
-      if (result.status !== 0 || typeof result.stdout !== 'string') return [];
+      const result = git(context.repoPath, args, SEARCH_MAX_BUFFER);
+      // git grep exits 1 when nothing matches. Output past the buffer is cut, so keep what fit.
+      const cut = result.error !== undefined && 'code' in result.error && result.error.code === 'ENOBUFS';
+      if (result.status === 1 && !cut) return { matches: [], truncated: false };
+      if (result.status !== 0 && !cut) throw new Error(`warden.search: git grep failed: ${result.stderr.trim() || result.error?.message}`);
+      const rows = result.stdout.split('\n');
+      if (cut) rows.pop();
       const prefix = source?.type === 'git-ref' ? `${source.ref}:` : '';
       const matches: SearchMatch[] = [];
-      for (const row of result.stdout.split('\n')) {
-        if (matches.length >= MAX_SEARCH_MATCHES) break;
+      let truncated = cut;
+      for (const row of rows) {
         const line = row.startsWith(prefix) ? row.slice(prefix.length) : row;
         const match = /^(.+?):(\d+):(.*)$/.exec(line);
-        if (!match?.[1] || !match[2]) continue;
-        if (ignored(match[1])) continue;
+        if (!match?.[1] || !match[2] || ignored(match[1])) continue;
+        if (matches.length >= MAX_SEARCH_MATCHES) {
+          truncated = true;
+          break;
+        }
         matches.push({ path: match[1], line: Number(match[2]), text: match[3] ?? '' });
       }
-      return matches;
+      return { matches, truncated };
     },
 
-    async ask(question, options = {}) {
-      throwIfStopped();
-      const model = options.model ?? runner.auxiliaryModel;
-      const result = await queued(() => getRuntime(runtimeName).runAuxiliary({
-        task: 'reviewer_ask',
-        agentName: plugin.name,
-        apiKey: runner.apiKey,
-        prompt: question,
-        schema: AnswerSchema,
-        model,
-        effort: options.effort ?? runner.auxiliaryEffort,
-        maxRetries: runner.auxiliaryMaxRetries,
-      }));
-      ledger.auxiliaryUsage.push({ agent: 'ask', usage: result.usage, model, runtime: runtimeName });
-      if (!result.success) {
-        if (isAuthenticationErrorMessage(result.error)) {
-          throw new WardenAuthenticationError(undefined, { runtime: runtimeName });
+    ask(question, options = {}) {
+      return recordingProviderFailures(async () => {
+        throwIfStopped();
+        const model = options.model ?? runner.auxiliaryModel;
+        const result = await queued(() => getRuntime(runtimeName).runAuxiliary({
+          task: 'reviewer_ask',
+          agentName: plugin.name,
+          apiKey: runner.apiKey,
+          prompt: question,
+          schema: AnswerSchema,
+          model,
+          effort: options.effort ?? runner.auxiliaryEffort,
+          maxRetries: runner.auxiliaryMaxRetries,
+        }));
+        ledger.auxiliaryUsage.push({ agent: 'ask', usage: result.usage, model, runtime: runtimeName });
+        if (!result.success) {
+          if (isAuthenticationErrorMessage(result.error)) {
+            throw new WardenAuthenticationError(undefined, { runtime: runtimeName });
+          }
+          throw new SkillRunnerError(`warden.ask failed: ${result.error}`, { code: 'sdk_error' });
         }
-        throw new SkillRunnerError(`warden.ask failed: ${result.error}`, { code: 'sdk_error' });
-      }
-      return result.data.answer;
+        return result.data.answer;
+      });
     },
 
     async runAgent(prompt, options = {}) {
       return Sentry.startSpan(
         { op: 'reviewer.run_agent', name: `run agent ${plugin.name}`, attributes: { 'warden.plugin.name': plugin.name } },
-        () => queued(async () => {
+        () => queued(() => recordingProviderFailures(async () => {
           const runtime = getRuntime(runtimeName);
           const systemPrompt = options.system ? `${AGENT_SYSTEM_PROMPT}\n\n${options.system}` : AGENT_SYSTEM_PROMPT;
           const retry = { ...DEFAULT_RETRY_CONFIG, ...runner.retry };
@@ -256,9 +322,7 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
               if (result.status === 'provider_error' && attempt < retry.maxRetries) {
                 lastError = new SkillRunnerError(message, { code: 'provider_unavailable' });
               } else {
-                throw new SkillRunnerError(message, {
-                  code: result.status === 'turn_limit' ? 'max_turns' : result.status === 'provider_error' ? 'provider_unavailable' : 'sdk_error',
-                });
+                throw new SkillRunnerError(message, { code: AGENT_STATUS_CODES[result.status] ?? 'sdk_error' });
               }
             } catch (error) {
               if (!isRetryableError(error) || attempt >= retry.maxRetries) throw error;
@@ -267,7 +331,7 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
             await sleep(calculateRetryDelay(attempt, retry), runner.abortController?.signal);
           }
           throw lastError;
-        }),
+        })),
       );
     },
 
@@ -276,17 +340,14 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
       const keep = new Map<string, Set<number>>();
       for (const file of files) {
         for (const hunk of file.hunks) {
-          const origin = input.origins.get(hunk);
-          if (!origin || origin.path !== file.path) {
-            throw new Error(`warden.runSkill: hunks must come from pr.files (got one for ${file.path})`);
-          }
+          const origin = originOf(file, hunk, 'runSkill');
           let indexes = keep.get(origin.path);
           if (!indexes) keep.set(origin.path, (indexes = new Set()));
           if (!input.skipHunks?.get(origin.path)?.has(origin.index)) indexes.add(origin.index);
         }
       }
       const source = context.pullRequest;
-      if (!source) return [];
+      if (!source || keep.size === 0) return [];
       const changes = source.files.filter((file) => keep.has(file.filename));
       const skipHunks = new Map<string, Set<number>>();
       for (const change of changes) {
@@ -307,10 +368,7 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
     },
 
     chunk(file: ReviewFile): ReviewChunk[] {
-      const raw = file.hunks.flatMap((hunk) => {
-        const origin = input.origins.get(hunk);
-        return origin ? [origin.hunk] : [];
-      });
+      const raw = file.hunks.map((hunk) => originOf(file, hunk, 'chunk').hunk);
       const coalesce = runner.chunking?.coalesce;
       const split = splitLargeHunks(raw, { maxChunkSize: coalesce?.maxChunkSize });
       const chunks = coalesce?.enabled === false

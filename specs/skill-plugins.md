@@ -109,7 +109,7 @@ size limits. A reviewer never sees a file the config excludes.
 | `pr.title`, `pr.body`, `pr.base`, `pr.head` | the pull request and its two commits |
 | `pr.files` | changed files: path, status, language, and hunks |
 | `file.hunks` | diff hunks, each with line numbers, lines, and `commentOnly` |
-| `file.before()`, `file.after()` | the whole file on each side, read when asked |
+| `file.before()`, `file.after()` | the whole file on each side, read when asked. `before()` is rebuilt from `after()` and the diff, so it needs no git history and follows renames |
 | `pr.reviewedBefore(file, hunk)` | true when an earlier run already reviewed this hunk with this reviewer |
 
 `commentOnly` is true when a hunk changes only comments or whitespace. Warden
@@ -122,7 +122,8 @@ code. Warden parses TypeScript and Python. Other languages are never flagged.
 
 | Member | Does |
 |--------|------|
-| `warden.readFile(path)`, `warden.search(text)` | read and search the repo at the head commit, within the ignore rules |
+| `warden.readFile(path)` | reads a file at the head commit: `{ ok: true, text }`, or `{ ok: false, reason }` when it is missing, ignored, outside the repo, or too large |
+| `warden.search(text)` | finds lines with `text` at the head commit, within the ignore rules: `{ matches, truncated }` |
 | `warden.ask(question, options)` | asks a model one question, with no tools |
 | `warden.runAgent(prompt, options)` | runs a prompt as an agent that can read the repo |
 | `warden.runSkill(skill, files)` | runs the built-in review loop for a skill on the files or hunks you pass |
@@ -150,7 +151,12 @@ staying a full reviewer.
   `verification` is off.
 - `warden.ask` returns the model's answer as text. `warden.runAgent` returns
   the agent's final answer as text. Both throw when the model call fails,
-  after Warden's retries.
+  after Warden's retries. Auth and provider failures also count toward the
+  run's stop switch, the same as in the built-in loop.
+- Errors are loud. A tool returns a result with a reason for normal outcomes,
+  such as a missing file, and throws for real failures, such as git failing
+  or hunks that did not come from `pr.files`. Warden logs findings it drops
+  for pointing outside the changed files.
 
 ### What the reviewer returns
 

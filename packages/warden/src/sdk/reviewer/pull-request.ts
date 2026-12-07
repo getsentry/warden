@@ -1,8 +1,6 @@
-import { spawnSync } from 'node:child_process';
 import type { ReviewFile, ReviewHunk, ReviewPullRequest } from '@sentry/warden-plugin-api';
 import { classifyFile, detectLanguage, parseFileDiff, readSourceFileLines, type DiffHunk } from '../../diff/index.js';
 import type { EventContext, SkippedFile } from '../../types/index.js';
-import { GIT_NON_INTERACTIVE_ENV } from '../../utils/exec.js';
 import { findInertHunks } from '../inert-hunks.js';
 import { applyScanPolicy } from '../scan-policy.js';
 import type { AnalysisChunkingConfig, SkipHunks } from '../types.js';
@@ -43,15 +41,37 @@ const STATUS: Record<string, ReviewFile['status']> = {
   unchanged: 'modified',
 };
 
-function gitShow(repoPath: string, spec: string): string | undefined {
-  const result = spawnSync('git', ['show', spec], {
-    cwd: repoPath,
-    encoding: 'utf-8',
-    env: { ...process.env, ...GIT_NON_INTERACTIVE_ENV },
-    stdio: ['ignore', 'pipe', 'ignore'],
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return result.status === 0 && typeof result.stdout === 'string' ? result.stdout : undefined;
+/**
+ * Rebuild the old version of a file from its new lines and its diff. This
+ * needs no git history, so it works in shallow checkouts, after the base
+ * branch moved on, and for renames. Throws when the new lines do not match
+ * the diff.
+ */
+function rebuildOldFile(path: string, newLines: readonly string[], hunks: readonly DiffHunk[]): string {
+  const old: string[] = [];
+  let next = 0;
+  const mismatch = (): Error =>
+    new Error(`file.before(): ${path} does not match its diff, so Warden cannot rebuild the old version`);
+  for (const hunk of hunks) {
+    // A hunk that adds no lines starts after line newStart instead of at it.
+    const start = hunk.newCount === 0 ? hunk.newStart : hunk.newStart - 1;
+    if (start < next || start > newLines.length) throw mismatch();
+    old.push(...newLines.slice(next, start));
+    next = start;
+    for (const line of hunk.lines) {
+      const kind = line[0];
+      const text = line.slice(1);
+      if (kind === '-') {
+        old.push(text);
+      } else if (kind === ' ' || kind === '+') {
+        if (newLines[next] !== text) throw mismatch();
+        if (kind === ' ') old.push(text);
+        next++;
+      }
+    }
+  }
+  old.push(...newLines.slice(next));
+  return old.join('\n');
 }
 
 /**
@@ -114,19 +134,18 @@ export function preparePullRequest(
       });
 
       const path = change.filename;
-      const repoPath = context.repoPath;
-      const baseSha = source.baseSha;
-      const diffSource = context.diffContextSource;
+      const readNewLines = (): readonly string[] => {
+        if (status === 'removed') return [];
+        if (!newLines) throw new Error(`Warden cannot read ${path} at the head commit`);
+        return newLines;
+      };
       files.push({
         path,
         status,
         language: detectLanguage(path),
         hunks,
-        before: async () => (status === 'added' ? undefined : gitShow(repoPath, `${baseSha}:${path}`)),
-        after: async () => {
-          if (status === 'removed') return undefined;
-          return readSourceFileLines(repoPath, path, diffSource)?.join('\n') ?? undefined;
-        },
+        before: async () => (status === 'added' ? undefined : rebuildOldFile(path, readNewLines(), diff.hunks)),
+        after: async () => (status === 'removed' ? undefined : readNewLines().join('\n')),
       });
     }
   }
