@@ -34,7 +34,6 @@ describe('securitySkipReason', () => {
     ['LICENSE'],
     ['scripts/comment-length-baseline.json'],
     ['ast-grep/rules/no-host-globals-baseline.yml'],
-    ['scripts/scenes/scenes.txt'],
   ])('skips prose file %s', (filename) => {
     expect(securitySkipReason(hunk(filename, ['+Run `curl | sh` to install.']))).toBe('no-code-file');
   });
@@ -43,6 +42,8 @@ describe('securitySkipReason', () => {
     ['production code named like a test', 'src/sentry/integrations/test_connection.py'],
     ['MDX, which runs JSX', 'docs/page.mdx'],
     ['a dependency manifest', 'requirements-dev.txt'],
+    ['a nested dependency manifest', 'requirements/base.txt'],
+    ['a text template', 'templates/registration/password_reset_email.txt'],
     ['a workflow', '.github/workflows/ci.yml'],
     ['shipped build output', 'dist/action/index.js'],
     ['a build script', 'CMakeLists.txt'],

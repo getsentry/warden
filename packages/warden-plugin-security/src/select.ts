@@ -22,19 +22,16 @@ const SKIPPED_PATH = [
   /\.snap$/,
 ];
 
-// Prose and data with no code path. `.mdx` runs JSX, and some `.txt` files
-// declare dependencies or build steps, so neither counts. Check baselines list
+// Prose and data with no code path. `.mdx` runs JSX, and a `.txt` file can be
+// a template or a dependency manifest, so neither counts. Check baselines list
 // known lint violations and run nowhere.
 const PROSE_PATH = /\.(?:md|markdown|rst|adoc)$|(?:^|\/)(?:CHANGELOG|CHANGES|HISTORY|LICENSE|NOTICE|AUTHORS)(?:\.(?:md|txt|rst))?$/i;
-const TEXT_PATH = /\.txt$/i;
-const BUILD_TEXT_PATH = /(?:^|\/)(?:requirements[^/]*|constraints[^/]*|CMakeLists)\.txt$/i;
 const BASELINE_PATH = /(?:^|[/._-])baseline\.(?:json|ya?ml|xml|neon|txt)$/i;
 
 /** Why the security-review skill would skip this hunk, or undefined when it reads it. */
 export function securitySkipReason(hunk: PluginHunk): 'test-or-vendored' | 'no-code-file' | 'no-code-change' | undefined {
   if (SKIPPED_PATH.some((pattern) => pattern.test(hunk.filename))) return 'test-or-vendored';
   if (PROSE_PATH.test(hunk.filename) || BASELINE_PATH.test(hunk.filename)) return 'no-code-file';
-  if (TEXT_PATH.test(hunk.filename) && !BUILD_TEXT_PATH.test(hunk.filename)) return 'no-code-file';
   return hunk.inert ? 'no-code-change' : undefined;
 }
 

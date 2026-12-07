@@ -342,13 +342,17 @@ const LEXERS: Record<string, { lex: Lexer; indentation: boolean }> = {
 function withLineMarkers(tokens: Token[], lines: string[], indentation: boolean): Token[] {
   const result: Token[] = [];
   let previous: Token | undefined;
+  // A directive followed by code on its line, such as
+  // `/* eslint-disable-next-line */ foo();`, still acts on the next line.
+  let directiveEndLine: number | undefined;
   for (const token of tokens) {
     if (token.line !== previous?.endLine) {
       const indent = indentation ? (/^[ \t]*/.exec(lines[token.line - 1] ?? '')?.[0] ?? '') : '';
-      const breaks = previous?.directive ? token.line - previous.endLine : 1;
+      const breaks = previous && directiveEndLine === previous.endLine ? token.line - previous.endLine : 1;
       result.push({ text: `${'\n'.repeat(breaks)}${indent}`, line: token.line, endLine: token.line });
     }
     result.push(token);
+    if (token.directive) directiveEndLine = token.endLine;
     previous = token;
   }
   return result;

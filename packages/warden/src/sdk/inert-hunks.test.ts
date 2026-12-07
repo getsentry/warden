@@ -88,6 +88,11 @@ describe('findInertHunks', () => {
     expect(inertHunks('gap.py', `${filler(5)}\n# pyright: ignore\nx = 1\n`, `${filler(5)}\n# pyright: ignore\n\nx = 1\n`).inert).toEqual([]);
   });
 
+  it('keeps lines added after an inline next-line directive followed by code', () => {
+    const before = `${filler(5)}\n/* eslint-disable-next-line no-eval */ setup();\neval(source);\n${filler(5)}\n`;
+    expect(inertHunks('inline.ts', before, before.replace('setup();\n', 'setup();\n\n')).inert).toEqual([]);
+  });
+
   it('keeps nothing when edits on both ends turn the code between them into a comment', () => {
     const before = `start(); // open\n\n\n\n${filler(10)}\n\n\n\nfinish(); // close\n`;
     const after = `start(); /* open\n\n\n\n${filler(10)}\n\n\n\n*/ finish();\n`;
