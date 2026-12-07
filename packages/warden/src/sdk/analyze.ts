@@ -349,8 +349,8 @@ async function analyzeHunk(
       const runtimeName = options.runtime ?? 'pi';
       const traceRecorder = options.captureTraces ? startTraceRecorder(span) : undefined;
 
-      const systemPrompt = buildHunkSystemPrompt(skill, options.historicalEvidence);
-      const userPrompt = buildHunkUserPrompt(skill, hunkCtx, prContext);
+      const systemPrompt = buildHunkSystemPrompt(skill);
+      const userPrompt = buildHunkUserPrompt(skill, hunkCtx, prContext, options.historicalEvidence);
 
       // Report prompt size information
       const systemChars = systemPrompt.length;
