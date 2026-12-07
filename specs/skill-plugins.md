@@ -37,6 +37,10 @@ Built:
   `runReviewer` and `runLocalReviewer`, and turns its result into the same
   report a skill produces, so comments, check runs, dedupe, and incremental
   review work the same way.
+- Skills run as reviewers. A `SKILL.md` skill runs through a built-in
+  reviewer whose hooks are all defaults, so the CLI, the action, and the SDK
+  review skills and plugins with the same loop. The default `review` shown
+  above is the code that reviews every skill.
 
 The old `select` hook (`hooks.select` next to a `skills` list) is a stopgap.
 It reaches into the skill loop instead of being a step of the plugin's own
