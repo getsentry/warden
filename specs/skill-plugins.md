@@ -22,8 +22,9 @@ Built:
 - Registration through the SDK: `runSkill` and `runLocalSkill` take
   `plugins`. The evals register the plugins this way.
 
-Not built yet: loading plugins named in `warden.toml`, bundling first-party
-plugins into the action, model tiers for `select`, and the `findings` hook.
+Not built yet: the `units`, `review`, and `run` hooks and their `ctx`,
+loading plugins named in `warden.toml`, and bundling first-party plugins into
+the action.
 Two planned experiments build on plugins; see [Planned experiments](#planned-experiments).
 
 ## Naming
@@ -69,14 +70,89 @@ export default defineWardenPlugin({
 
 ## Hooks
 
-Hooks get Warden-owned, read-only views and return plain data. They do not
-call models, the network, or the environment, and their answer depends only
-on their input.
+A skill run has three stages. A plugin can replace the whole run, or one of
+the two stages inside it, for the skills it lists:
 
-| Hook | Input | Output | Status |
-|------|-------|--------|--------|
-| `select` | raw hunk | `false` to skip the hunk | Built. Model tiers and replacing the hardcoded `integrity-review` gate in `sdk/integrity-gate.ts` come next |
-| `findings` | hunk | findings that a rule proves without a model, such as a verified secret | Later |
+```text
+Warden: event, triggers, scan policy, ignore, incremental skips
+  run      files -> findings                  (default: units, then review)
+    units  one file's hunks -> review units   (default: select, split, coalesce)
+    review one review unit -> findings        (default: one agent loop)
+Warden: finding checks, verification, dedupe, report, baseline
+```
+
+| Hook | Replaces | Input | Output | Status |
+|------|----------|-------|--------|--------|
+| `select` | nothing; filters the default `units` | raw hunk | `false` to skip the hunk | Built |
+| `units` | hunking | one file's raw hunks | review units | Planned |
+| `review` | the skill step | one review unit | findings | Planned |
+| `run` | the whole run | every prepared file, for all of the plugin's matched skills | findings | Planned |
+
+Each default is a plain function that Warden also hands to the plugin
+through `ctx`: `ctx.units(file)`, `ctx.review(unit)`, and `ctx.run(files)`.
+A plugin wraps the default instead of copying it. A triage experiment is a
+`review` hook that asks a cheap model first and then calls
+`ctx.review(unit)`. A per-file experiment is a `units` hook that returns one
+unit per file. The default `run` calls whatever `units` and `review` resolve
+to, so a plugin that sets only `units` still gets the default review.
+
+A plugin sets at most one hook per stage. `run` is called once per event with
+all of the plugin's skills that the event matched, so a plugin that lists
+several skills can explore a file once for all of them. A plugin never sees
+another plugin's skills.
+
+### What Warden keeps
+
+These stay in Warden whichever hooks a plugin sets:
+
+- Before: triggers, scan policy, `ignore`, size budgets, and the incremental
+  skip set. A plugin only sees files and hunks Warden already allowed.
+- Model access: hooks call models only through `ctx`, never directly. Warden
+  owns credentials, the model tiers, the run budget, retries, cancellation,
+  and usage and cost accounting, so spend stays visible per skill.
+- After: Warden checks every returned unit and finding against its schema. A
+  finding must name one of the plugin's skills and lines inside the reviewed
+  diff, or it is dropped and counted. Verification, dedupe, the report, and
+  comments run as they do now.
+- Telemetry: each hook call gets a span (`plugin.run`, `plugin.units`,
+  `plugin.review`) with `warden.plugin.name` and the skill.
+
+### Purity and baselines
+
+`select` stays pure: no I/O and no model calls, so its answer depends only on
+the hunk and its file, and its skips never block an incremental baseline.
+
+`units`, `review`, and `run` are async and can call models through `ctx`. Their
+results can change from run to run. A unit they drop without review blocks an
+incremental baseline, the same way `hunkGate` skips do, unless the hook
+reports it as a deterministic skip.
+
+### Context
+
+`ctx` is a Warden-owned object. Every hook except `select` gets it:
+
+| Member | For |
+|--------|-----|
+| `ctx.units`, `ctx.review`, `ctx.run` | the default stages, to wrap |
+| `ctx.agent(...)` | an agent loop with the repo tools, a skill prompt, and a model tier |
+| `ctx.complete(...)` | one model call without tools, such as triage |
+| `ctx.readFile(path)` | read-only repo access, inside the scan policy |
+| `ctx.skill(name)` | the skill's instructions and its scope: what it looks for and never reports |
+| `ctx.log` | log lines and span attributes on the current hook span |
+
+A review unit is a Warden type: a file, one or more hunks with context, and the
+lines it covers. `units` builds units only from the hunks it was given.
+
+### Build order
+
+1. `review` with `ctx.review`, `ctx.complete`, and `ctx.skill`. This unlocks
+   triage and rule-proven findings, and it moves the agent loop behind a
+   function that the other stages reuse.
+2. `units` with `ctx.units`. This unlocks per-file units.
+3. `run` with `ctx.run` and `ctx.agent`. This unlocks cross-skill
+   orchestration, and it needs the first two as its defaults.
+
+### `select`
 
 `select` sees each hunk as the patch has it, before Warden splits large
 hunks and joins nearby ones. It skips only guaranteed waste: hunks the skill's
@@ -174,22 +250,15 @@ A cheap model answers one question per skill and file, or per hunk: could
 this change contain the kind of problem the skill looks for? A "no" skips
 the review. The exact question is still open.
 
-This breaks the rule that hooks do not call models, so the plugin does not
-call the model itself. The plugin declares the triage and Warden runs it:
+It is a `review` hook that calls `ctx.complete` with the skill scope from
+`ctx.skill(name)`, then calls `ctx.review(unit)` on a "yes":
 
-- The skill or plugin supplies a short scope: what the skill looks for and
-  what it never reports. The triage prompt uses that scope, so one Warden
-  prompt serves every skill.
-- `select` gains a third answer: skip, review, or ask the triage model. Rule
-  skips still run first and cost nothing. Only the hunks they keep are sent to
-  triage.
-- Warden owns the model tier, the budget, retries, and telemetry. A triage
-  failure means review, never skip.
-- The triage view needs the whole file diff, not one hunk, so a file is
-  judged once. That is a new read-only view next to the hunk view.
-- A triage answer depends on the model, so its skips are reported apart from
-  `pluginSelect`, and they block an incremental baseline the same way
-  `hunkGate` skips do.
+- Rule skips (`select`) still run first and cost nothing. Only the units they
+  keep reach triage.
+- A triage failure means review, never skip.
+- Triage per file needs a per-file unit, so it pairs with a `units` hook that
+  returns one unit per file.
+- Triage skips depend on a model, so they block an incremental baseline.
 
 Measuring: a triage skip is a silent miss. The eval arms are triage on and
 off. Recall must not drop. Savings are the review cost of the skipped units
@@ -199,29 +268,29 @@ minus the triage cost.
 
 Today each skill runs one fresh agent loop per hunk. Two changes to test:
 
-- Group per file: one loop per skill and file, with every hunk of the file,
-  instead of one loop per split hunk. A plugin can choose this for its own
-  skills with a `group` hook (input: the file's kept hunks; output: groups to
-  review together). The default stays as it is now.
-- Orchestrate across skills: one loop explores a file once, then checks each
-  matching skill's concerns, or hands targeted questions to per-skill loops.
-  Plugin hooks only apply to the skills a plugin lists, so this crosses plugin
-  lines and belongs to Warden core, not to a plugin. Plugins give it the same
-  skill scope that triage uses.
+- Group per file: a `units` hook returns one unit per file, with every hunk
+  of the file, instead of one unit per split hunk.
+- Orchestrate across skills: a `run` hook explores a file once with
+  `ctx.agent`, then checks each matched skill's concerns, or hands targeted
+  questions to per-skill loops. It covers the skills that one plugin lists.
+  Orchestrating skills from different plugins needs a plugin that ships
+  all of them.
 
 Measuring: the code-review and security-review evals, per arm. Larger units
 can lower recall when the model spreads its attention, so a drop in recall
 rules a variant out even when it costs less.
 
-### Plugin API needs
+### How they map to hooks
 
-| Need | For |
-|------|-----|
-| A skill scope: what it looks for and never reports | Triage prompt, orchestrator |
-| `select` result: skip, review, or triage | Experiment 1 |
-| A read-only file view with all hunks of the file | Triage per file, `group` |
-| `group` hook | Experiment 2, per-file units |
-| Separate telemetry and report fields for triage skips and cost | Measuring both |
+| Experiment | Hook | Wraps |
+|------------|------|-------|
+| Triage before review | `review` | asks `ctx.complete`, then `ctx.review(unit)` or no findings |
+| Group per file | `units` | returns one unit per file from the given hunks |
+| Orchestrate across skills | `run` | one `ctx.agent` per file for all the plugin's skills |
+| Rule-proven findings (was `findings`) | `review` | adds rule findings to `ctx.review(unit)` |
+
+Each experiment is a plugin variant. The eval arms register the variant or
+the plain plugin, so only the hook differs.
 
 Separate from plugins: an incremental baseline is dropped without a log line
 when a run has failed, gate-skipped, or content-skipped hunks. Log or record
