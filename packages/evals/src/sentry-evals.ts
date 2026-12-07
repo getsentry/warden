@@ -90,6 +90,17 @@ function unmatchedFindingCount(scores: { metadata?: Json }[] | undefined): numbe
   return counts.length > 0 ? counts.reduce((sum, count) => sum + count, 0) : null;
 }
 
+/**
+ * Most agent turns spent on a hunk behind a finding that met an expected bug,
+ * or null when no matched finding has a turn count.
+ */
+function maxMatchedFindingTurns(scores: { metadata?: Json }[] | undefined): number | null {
+  const turns = (scores ?? [])
+    .flatMap((score) => score.metadata?.['matchedFindingTurns'])
+    .filter((count): count is number => typeof count === 'number');
+  return turns.length > 0 ? Math.max(...turns) : null;
+}
+
 /** Count model and tool spans in a case's recorded traces. Omit them when nothing was traced. */
 function traceMetrics(traces: Trace[] | undefined): Record<string, number> {
   const spans = (traces ?? []).flatMap((trace) => trace.spans ?? []);
@@ -154,6 +165,7 @@ function scenarioResult(file: string, assertion: Assertion): Scenario {
       model: usage?.model,
       provider: usage?.provider,
       unmatched_findings: unmatchedFindingCount(evaluation?.scores),
+      matched_finding_turns: maxMatchedFindingTurns(evaluation?.scores),
     },
     duration_seconds: (assertion.duration ?? 0) / 1000,
     otel_metrics: usage?.model
