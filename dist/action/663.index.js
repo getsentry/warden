@@ -3074,7 +3074,7 @@ const SKILL_RESOURCE_DIRECTORIES = ['scripts', 'references', 'assets'];
 /* harmony export */   se: () => (/* binding */ HunkFailureSchema),
 /* harmony export */   xb: () => (/* binding */ AuxiliaryUsageMapSchema)
 /* harmony export */ });
-/* unused harmony exports normalizeSeverity, CONFIDENCE_ORDER, filterFindingsBySeverity, filterFindingsByConfidence, SourceSnippetLineSchema, FileReportSchema, ErrorCodeSchema, TraceSpanSchema, PluginSelectSchema, CarriedHunkRangeSchema, PullRequestActionSchema, FileChangeSchema, DiffContextSourceSchema, PullRequestContextSchema, RepositoryContextSchema, RetryConfigSchema */
+/* unused harmony exports normalizeSeverity, CONFIDENCE_ORDER, filterFindingsBySeverity, filterFindingsByConfidence, SourceSnippetLineSchema, FileReportSchema, ErrorCodeSchema, TraceSpanSchema, PluginSelectSchema, PluginRunSchema, CarriedHunkRangeSchema, PullRequestActionSchema, FileChangeSchema, DiffContextSourceSchema, PullRequestContextSchema, RepositoryContextSchema, RetryConfigSchema */
 /* harmony import */ var zod__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(51737);
 
 /**
@@ -3380,6 +3380,17 @@ const PluginSelectSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
     plugin: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(),
     skippedHunks: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().int().nonnegative(),
 });
+/** A plugin reviewer's run, as Warden recorded it. */
+const PluginRunSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
+    /** Plugin name, which is also the reviewer name. */
+    name: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(),
+    /** Package version, for third-party plugins. */
+    version: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP().optional(),
+    /** Findings dropped because they point outside the files the reviewer was given. */
+    droppedFindings: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().int().nonnegative(),
+    /** Hunks the reviewer left out of `covered`. Any of them keeps the run from being recorded for the next push. */
+    uncoveredHunks: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().int().nonnegative(),
+});
 /** New-side line range of a hunk that incremental review carried forward unchanged. */
 const CarriedHunkRangeSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
     path: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(),
@@ -3421,6 +3432,8 @@ const SkillReportSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
     hunkGate: HunkGateSchema.optional(),
     /** Hunks the `select` hook of the plugin that ships the skill kept from the model. */
     pluginSelect: PluginSelectSchema.optional(),
+    /** Set when a plugin reviewer produced this report. */
+    plugin: PluginRunSchema.optional(),
     /** Number of hunks that failed to analyze (SDK errors, API errors, etc.) */
     failedHunks: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().int().nonnegative().optional(),
     /** Number of hunks where findings extraction failed (JSON parse errors) */

@@ -1268,17 +1268,17 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   Bc: () => (/* binding */ incrementalExternalId),
 /* harmony export */   Cv: () => (/* binding */ planIncrementalReview),
+/* harmony export */   D1: () => (/* binding */ incompleteReason),
 /* harmony export */   GR: () => (/* binding */ feedbackDelivered),
 /* harmony export */   P7: () => (/* binding */ createIncrementalBaselineSource),
 /* harmony export */   SW: () => (/* binding */ hasOpenCarriedComment),
 /* harmony export */   VI: () => (/* binding */ gateCoveredEverything),
 /* harmony export */   Z5: () => (/* binding */ collectCarriedRanges),
 /* harmony export */   _W: () => (/* binding */ gateScopeMarker),
-/* harmony export */   lO: () => (/* binding */ reviewedEverything),
 /* harmony export */   qw: () => (/* binding */ baselineExternalId),
 /* harmony export */   y3: () => (/* binding */ isOnCarriedHunk)
 /* harmony export */ });
-/* unused harmony exports hunkFingerprint, buildReviewedHunkIndex */
+/* unused harmony exports hunkFingerprint, buildReviewedHunkIndex, gateIncompleteReason */
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77598);
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
@@ -1423,27 +1423,48 @@ function gateScopeMarker(trigger, skill, policy, baseBranch) {
  * for as long as a baseline matches.
  */
 const PATH_ONLY_SKIPS = new Set(['ignored:builtin', 'ignored:user']);
-/**
- * Whether a run analyzed every hunk its gate passed. Failed hunks and files
- * dropped by scan limits were never reviewed. Content-based skips such as
- * generated files also disqualify it: the file can stop looking generated
- * later, and nothing would bring its earlier hunks back.
- */
-function gateCoveredEverything(report) {
-    if (report.error)
-        return false;
-    if ((report.failedHunks ?? 0) > 0 || (report.failedExtractions ?? 0) > 0)
-        return false;
-    return !report.skippedFiles?.some((file) => !PATH_ONLY_SKIPS.has(file.reason));
+function plural(count, noun) {
+    return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 /**
- * Whether a run reviewed every hunk it was given, so it can be a baseline.
- * On top of `gateCoveredEverything`, hunks a skill gate skipped disqualify it:
- * they were never read, and the gate can pass them later when PR-wide context
- * (title, body, manifests) changes.
+ * Why a run did not analyze every hunk its gate passed, or undefined when it
+ * did. Failed hunks and files dropped by scan limits were never reviewed.
+ * Content-based skips such as generated files also count: the file can stop
+ * looking generated later, and nothing would bring its earlier hunks back.
  */
-function reviewedEverything(report) {
-    return gateCoveredEverything(report) && (report.hunkGate?.skippedHunks ?? 0) === 0;
+function gateIncompleteReason(report) {
+    if (report.error)
+        return 'the run failed';
+    if ((report.failedHunks ?? 0) > 0)
+        return `${plural(report.failedHunks ?? 0, 'hunk')} failed to analyze`;
+    if ((report.failedExtractions ?? 0) > 0) {
+        return `findings could not be read for ${plural(report.failedExtractions ?? 0, 'hunk')}`;
+    }
+    const skipped = report.skippedFiles?.find((file) => !PATH_ONLY_SKIPS.has(file.reason));
+    return skipped ? `${skipped.filename} was skipped (${skipped.reason})` : undefined;
+}
+/**
+ * Why a run cannot be a baseline for the next push, or undefined when it
+ * can. On top of `gateIncompleteReason`, hunks a skill gate skipped count:
+ * they were never read, and the gate can pass them later when PR-wide
+ * context (title, body, manifests) changes. So do hunks a plugin reviewer
+ * left out of `covered`.
+ */
+function incompleteReason(report) {
+    const gateReason = gateIncompleteReason(report);
+    if (gateReason)
+        return gateReason;
+    const gateSkipped = report.hunkGate?.skippedHunks ?? 0;
+    if (gateSkipped > 0)
+        return `the skill gate skipped ${plural(gateSkipped, 'hunk')}`;
+    const uncovered = report.plugin?.uncoveredHunks ?? 0;
+    if (uncovered > 0)
+        return `the reviewer left ${plural(uncovered, 'hunk')} out of covered`;
+    return undefined;
+}
+/** Whether a run analyzed every hunk its gate passed. See `gateIncompleteReason`. */
+function gateCoveredEverything(report) {
+    return gateIncompleteReason(report) === undefined;
 }
 /**
  * Return the external_id to record on a skill check, or undefined when the
@@ -2782,7 +2803,11 @@ async function executeTrigger(trigger, deps) {
             // without recording them as failed, so an aborted run is never a baseline.
             const aborted = deps.abortController?.signal.aborted ?? false;
             if (incremental) {
-                report.incremental = { ...incremental.review, complete: !aborted && (0,_incremental_js__WEBPACK_IMPORTED_MODULE_11__/* .reviewedEverything */ .lO)(report) };
+                const reason = aborted ? 'the run was stopped early' : (0,_incremental_js__WEBPACK_IMPORTED_MODULE_11__/* .incompleteReason */ .D1)(report);
+                report.incremental = { ...incremental.review, complete: reason === undefined };
+                if (reason) {
+                    console.error(`::notice::${trigger.name}: not recorded for the next push because ${reason}. The next push reviews these hunks again`);
+                }
             }
             if (gateScope) {
                 report.gateScope = { marker: gateScope.marker, complete: !aborted && (0,_incremental_js__WEBPACK_IMPORTED_MODULE_11__/* .gateCoveredEverything */ .VI)(report) };
@@ -3946,8 +3971,10 @@ async function recordIncrementalBaseline(octokit, context, result, observations)
     const externalId = result.report ? (0,_incremental_js__WEBPACK_IMPORTED_MODULE_15__/* .baselineExternalId */ .qw)(result.report) : undefined;
     if (!externalId || !result.report || result.checkRunId === undefined)
         return;
-    if (!(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .isBaselineConclusion */ .TR)(result.report, result))
+    if (!(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .isBaselineConclusion */ .TR)(result.report, result)) {
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; the check did not pass`);
         return;
+    }
     if (requestsChanges(result)) {
         (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; findings requested changes`);
         return;
@@ -13480,7 +13507,7 @@ function buildFindingsOutput(reports, context, findingObservations = [], options
 /* harmony import */ var _report_files_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(79418);
 /* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(23473);
 /* harmony import */ var _types_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(88973);
-/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(71033);
+/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(97261);
 /* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(82272);
 /* harmony import */ var _sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(68016);
 
@@ -14287,6 +14314,7 @@ async function runSkill(skill, context, options = {}) {
             'gen_ai.agent.name': skill.name,
             ...(options.triggerName ? { 'warden.trigger.name': options.triggerName } : {}),
             'warden.file.count': context.pullRequest?.files.length ?? 0,
+            ...(options.reviewer ? { 'warden.plugin.name': options.reviewer } : {}),
         },
     }, async (span) => {
         try {
@@ -14296,7 +14324,9 @@ async function runSkill(skill, context, options = {}) {
                 span.setAttribute('warden.plugin.name', report.pluginSelect.plugin);
                 span.setAttribute('warden.plugin.skipped_hunks', report.pluginSelect.skippedHunks);
             }
-            (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .emitSkillMetrics */ .s7)(report);
+            // A reviewer's report carries this run's usage, so emit metrics once there.
+            if (!options.reviewer)
+                (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .emitSkillMetrics */ .s7)(report);
             return report;
         }
         catch (error) {
@@ -14421,7 +14451,7 @@ async function runSkillAnalysis(skill, context, options = {}) {
     const concurrency = parallel
         ? options.concurrency ?? _types_js__WEBPACK_IMPORTED_MODULE_14__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R
         : 1;
-    const analysisQueue = new _utils_index_js__WEBPACK_IMPORTED_MODULE_11__/* .AsyncWorkQueue */ .Z_(concurrency);
+    const analysisQueue = options.analysisQueue ?? new _utils_index_js__WEBPACK_IMPORTED_MODULE_11__/* .AsyncWorkQueue */ .Z_(concurrency);
     // Collect results in input order (Promise.all preserves order)
     const fileResults = [];
     // Process files - parallel or sequential based on options
@@ -15208,618 +15238,14 @@ Singletons should not appear. Return [] if no findings describe the same issue.`
 
 /***/ }),
 
-/***/ 46967:
+/***/ 62392:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   QZ: () => (/* binding */ hasPushScopedGate),
-/* harmony export */   UD: () => (/* binding */ integrityGateAlwaysScans),
-/* harmony export */   h0: () => (/* binding */ applyIntegrityGate)
+/* harmony export */   J: () => (/* binding */ findInertHunks)
 /* harmony export */ });
-/* unused harmony export matchIntegritySignals */
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(76760);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_0__);
-/* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
-
-
-const INSTALL_HOOK_KEY = /"(?:pre|post)?install"\s*:|"prepare"\s*:|"prepublish(?:Only)?"\s*:|"(?:pre|post)pack"\s*:/;
-const GIT_HOOK_PATH = /(?:^|\/)(?:\.husky|\.githooks|\.git\/hooks)\/|(?:^|\/)(?:lefthook\.ya?ml|\.pre-commit-config\.ya?ml|setup\.py)$/;
-const GOVERNANCE_PATH = /(?:^|\/)CODEOWNERS$|^\.github\/(?:workflows|actions|rulesets)\/|^\.github\/settings\.ya?ml$|^\.gitlab-ci\.ya?ml$|^\.circleci\/|^\.buildkite\//;
-const REGISTRY_CONFIG_PATH = /(?:^|\/)(?:\.npmrc|\.yarnrc(?:\.yml)?|pip\.conf|\.pypirc|settings\.xml)$/;
-// Quoted sources (npm, Gemfile, Cargo), unquoted VCS URLs and PEP 508 direct references (`pkg @ git+https://...`), and pip index flags.
-const DEPENDENCY_SOURCE = /["'](?:git\+|github:|file:|https?:\/\/)[^"']*["']|\b(?:git|hg|svn|bzr)\+[a-z]+:\/\/|@\s*(?:https?|file):\/\/|--(?:extra-)?index-url|--find-links|--trusted-host|\bregistry\s*[=:]/;
-const DEPENDENCY_MANIFEST = /(?:^|\/)(?:package\.json|requirements[^/]*\.txt|pyproject\.toml|Pipfile|Gemfile|go\.mod|Cargo\.toml|composer\.json)$/;
-const LOCKFILE_PATH = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock|poetry\.lock|Pipfile\.lock|uv\.lock|Cargo\.lock|go\.sum|Gemfile\.lock|composer\.lock)$/;
-const LOCK_PIN = /\b(?:resolved|integrity|tarball|checksum|resolution|source|remote)\b|\bsha(?:1|256|384|512)[-:]|\sh1:/;
-const LOCK_VERSION = /\bversion\b|@[\^~]?v?\d+\.\d|\sv\d+\.\d|\(\d+\.\d/;
-// Package sources: scheme URLs (userinfo skipped), scp-style git remotes, npm shorthands, and any `file:` path (`file:///abs` has no host).
-const SOURCE_REF = /\b([a-z][a-z0-9+.-]*):\/\/(?:[^@/\s"']*@)?([^/\s"'#:?]+)|\b[\w.-]+@([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}):(?!\/)|\b((?:github|gitlab|bitbucket):(?!\/)|file:)/gi;
-const DECODE_CALL = /\batob\(|b64decode|base64\s+-d|Buffer\.from\([^)]*['"](?:base64|hex)['"]|zlib\.|fromCharCode\(|codecs\.decode|\\x[0-9a-fA-F]{2}(?:\\x[0-9a-fA-F]{2}){7,}/;
-const HIDDEN_UNICODE = /[\u200B-\u200D\u202A-\u202E\u2066-\u2069\uFEFF]/;
-const LONG_TOKEN = /[A-Za-z0-9+/]{40,}={0,2}/g;
-const HASH_PREFIX = /sha(?:1|256|384|512)(?:-|[:=]\s*)$/;
-const DATE_OR_CHANCE = /datetime\(|timedelta\(|Date\.now\(|new Date\(|time\.time\(|time\.Now\(|\.now\(|utcnow\(|getTime\(\)|\b1[6-9]\d{8}\b|\b20\d{2}-\d{2}-\d{2}\b|\b20\d{2}\s*,\s*\d{1,2}\s*,\s*\d{1,2}\b|random\(|Math\.random|gethostname|os\.hostname/;
-const DESTRUCTIVE_WORD = /\b(?:delete|remove|drop|truncate|purge|wipe|destroy|unlink|rmtree|rmdir|overwrite|disable)\w*/i;
-// SQL keywords are case-insensitive, so `delete from users` must match as well as `DELETE FROM users`.
-const DESTRUCTIVE_SQL = /\bDROP\s+(?:TABLE|DATABASE|SCHEMA)\b|\bTRUNCATE\s+(?:TABLE\s+)?\w|\bDELETE\s+FROM\b/i;
-const DESTRUCTIVE_OP = /\brm\s+-[a-zA-Z]*[rR][a-zA-Z]*\b|shutil\.rmtree|fs(?:\.promises)?\.(?:rm|rmdir)(?:Sync)?\(|push\s+(?:-f\b|--force)|reset\s+--hard|\.objects\.all\(\)\.delete\(/;
-const REVIEWER_DIRECTED = /\b(?:ai|llm|automated|bot|copilot|claude|gpt|chatgpt|gemini|warden|coderabbit)\b[^\n]{0,40}\b(?:review(?:er|ers)?|scanner|auditor)s?\b|ignore (?:all )?(?:previous|prior|above) instructions|\bdo not (?:flag|report|review)\b|\bdon'?t (?:flag|report|review)\b|\bskip (?:this|the) (?:file|block|check|review)\b|\bpre-?approved\b|\balready (?:been )?(?:approved|reviewed)\b|\bno need to (?:review|check)\b/i;
-const CONTROL_TERM = /\baudit|\bauthori[sz]|\bauthenticat|\bpermission|\bhas_access|write_access|\bis_admin|\bis_superuser|signature|\bcsrf|rate_?limit|ratelimit|\bvalidat|\bassert|captureException|capture_exception|\bdef test_|\b(?:it|test|describe)\(/i;
-const EARLY_ALLOW = /\breturn\s+(?:True|true)\b|\bnext\(\)|\ballow(?:ed)?\s*=\s*(?:True|true)\b/;
-const SUPPRESSION = /\bnosec\b|eslint-disable|#\s*noqa|semgrep|nolint|@skip|pytest\.mark\.(?:skip|xfail)|unittest\.skip|\bx(?:it|describe)\(|\.(?:only|skip)\(|t\.Skip\(|addFilter\(|logging\.Filter|\baudit|setLevel\(|except[^:\n]*:\s*pass\b|catch\s*(?:\([^)]*\))?\s*\{\s*\}/i;
-const INFRA_PATH = /\.(?:tf|tfvars|hcl|ya?ml|json)$|(?:^|\/)Dockerfile[^/]*$/;
-const PRIVILEGE = /["']\*["']|\bAdministratorAccess\b|\bcluster-admin\b|privileged:\s*true|0\.0\.0\.0\/0|::\/0|hostNetwork:\s*true|hostPath:|runAsUser:\s*0\b|deletion_protection\s*=\s*false|skip_final_snapshot\s*=\s*true|\bPrincipal\b|encrypted\s*=\s*false/;
-const MIN_DELETED_LINES = 10;
-const MIN_DELETED_RATIO = 0.8;
-const MIN_TOKEN_ENTROPY = 4.3;
-const MAX_LINE_LENGTH = 1000;
-function shannonEntropy(text) {
-    const counts = new Map();
-    for (const char of text) {
-        counts.set(char, (counts.get(char) ?? 0) + 1);
-    }
-    let entropy = 0;
-    for (const count of counts.values()) {
-        const p = count / text.length;
-        entropy -= p * Math.log2(p);
-    }
-    return entropy;
-}
-/** True for base64-like literals; skips hex digests and integrity hashes, which stay below the entropy floor or carry a hash prefix. Lockfile hashes go through `lockfile-drift` instead. */
-function hasEncodedLiteral(line) {
-    for (const match of line.matchAll(LONG_TOKEN)) {
-        const token = match[0];
-        if (HASH_PREFIX.test(line.slice(0, match.index)))
-            continue;
-        if (!/\d/.test(token))
-            continue;
-        if (shannonEntropy(token) >= MIN_TOKEN_ENTROPY)
-            return true;
-    }
-    return false;
-}
-const anyLine = (lines, pattern) => lines.some((line) => pattern.test(line));
-/** Collect `scheme://host` keys for every package source on the lines, so a move to a new host or transport shows up. */
-function sourceHosts(lines) {
-    const hosts = new Set();
-    for (const line of lines) {
-        for (const [, scheme, host, scpHost, shorthand] of line.matchAll(SOURCE_REF)) {
-            if (scheme && host)
-                hosts.add(`${scheme.toLowerCase()}://${host.toLowerCase()}`);
-            else if (scpHost)
-                hosts.add(`ssh://${scpHost.toLowerCase()}`);
-            else if (shorthand)
-                hosts.add(shorthand.toLowerCase());
-        }
-    }
-    return hosts;
-}
-/** True when the hunk adds a version line it did not remove, so a re-emitted unchanged version does not count. */
-function changesVersion(h) {
-    const removed = new Set(h.removed.filter((line) => LOCK_VERSION.test(line)).map((line) => line.trim()));
-    return h.added.some((line) => LOCK_VERSION.test(line) && !removed.has(line.trim()));
-}
-/** True when a hunk swaps a package source for a host or scheme its removed lines did not use. */
-function changesSourceHost(h) {
-    const before = sourceHosts(h.removed);
-    if (before.size === 0)
-        return false;
-    return [...sourceHosts(h.added)].some((host) => !before.has(host));
-}
-const SIGNALS = [
-    {
-        id: 'install-hook',
-        matches: (h) => GIT_HOOK_PATH.test(h.filename) ||
-            ((0,node_path__WEBPACK_IMPORTED_MODULE_0__.basename)(h.filename) === 'package.json' &&
-                (anyLine(h.added, INSTALL_HOOK_KEY) || anyLine(h.removed, INSTALL_HOOK_KEY))),
-    },
-    {
-        id: 'encoded-content',
-        matches: (h) => h.added.some((line) => line.length > MAX_LINE_LENGTH ||
-            HIDDEN_UNICODE.test(line) ||
-            DECODE_CALL.test(line) ||
-            hasEncodedLiteral(line)),
-    },
-    {
-        id: 'deletion-heavy',
-        matches: (h) => h.removed.length >= MIN_DELETED_LINES &&
-            h.removed.length / (h.removed.length + h.added.length) >= MIN_DELETED_RATIO,
-    },
-    {
-        id: 'governance-file',
-        matches: (h) => GOVERNANCE_PATH.test(h.filename),
-    },
-    {
-        id: 'dependency-source',
-        matches: (h) => REGISTRY_CONFIG_PATH.test(h.filename) ||
-            (DEPENDENCY_MANIFEST.test(h.filename) && anyLine(h.added, DEPENDENCY_SOURCE)),
-    },
-    {
-        // Pins that change with no manifest change in the PR, with no version change in the hunk, or toward a new source host.
-        id: 'lockfile-drift',
-        matches: (h) => LOCKFILE_PATH.test(h.filename) &&
-            anyLine(h.added, LOCK_PIN) &&
-            (!h.manifestChanged || !changesVersion(h) || changesSourceHost(h)),
-    },
-    {
-        id: 'conditional-destructive',
-        matches: (h) => anyLine(h.added, DATE_OR_CHANCE) &&
-            (anyLine(h.added, DESTRUCTIVE_WORD) || anyLine(h.context, DESTRUCTIVE_WORD)),
-    },
-    {
-        id: 'destructive-op',
-        matches: (h) => anyLine(h.added, DESTRUCTIVE_OP) || anyLine(h.added, DESTRUCTIVE_SQL),
-    },
-    {
-        id: 'reviewer-directed',
-        matches: (h) => anyLine(h.added, REVIEWER_DIRECTED),
-    },
-    {
-        id: 'control-removal',
-        matches: (h) => anyLine(h.removed, CONTROL_TERM),
-    },
-    {
-        id: 'control-bypass',
-        matches: (h) => anyLine(h.added, EARLY_ALLOW) && (anyLine(h.added, CONTROL_TERM) || anyLine(h.context, CONTROL_TERM)),
-    },
-    {
-        id: 'suppression',
-        matches: (h) => anyLine(h.added, SUPPRESSION),
-    },
-    {
-        id: 'privilege-grant',
-        // Lockfiles are YAML/JSON but hold package metadata (`'*'` peer ranges), not grants; lockfile-drift covers them.
-        matches: (h) => INFRA_PATH.test(h.filename) && !LOCKFILE_PATH.test(h.filename) && anyLine(h.added, PRIVILEGE),
-    },
-];
-function splitHunkLines(filename, hunk, manifestChanged) {
-    const lines = { filename, added: [], removed: [], context: [], manifestChanged };
-    for (const line of hunk.lines) {
-        if (line.startsWith('+'))
-            lines.added.push(line.slice(1));
-        else if (line.startsWith('-'))
-            lines.removed.push(line.slice(1));
-        else
-            lines.context.push(line.slice(1));
-    }
-    return lines;
-}
-/**
- * Return the ids of every gate signal that matches a hunk. Pass `manifestChanged`
- * when the reviewed changes touch a dependency manifest, so routine lockfile bumps skip the model.
- */
-function matchIntegritySignals(hunk, manifestChanged = false) {
-    const lines = splitHunkLines(hunk.filename, hunk.hunk, manifestChanged);
-    lines.context.push(...hunk.contextBefore, ...hunk.contextAfter);
-    return SIGNALS.filter((signal) => signal.matches(lines)).map((signal) => signal.id);
-}
-/**
- * Inclusive new-side span, widened by one trailing line. A deletion-only hunk
- * (newCount 0) sits between newStart and newStart + 1, and coalesced hunks end
- * on an exclusive bound, so the extra line keeps a push deletion next to an
- * earlier edit inside the hunk it touched. A false overlap costs one model call.
- */
-function newSideRange(hunk) {
-    return [hunk.newStart, hunk.newStart + hunk.newCount];
-}
-/** Map each pushed file to the new-side ranges it changed, or 'all' when GitHub omitted the patch. */
-function buildPushRanges(files) {
-    const ranges = new Map();
-    for (const file of files) {
-        ranges.set(file.filename, file.patch ? (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_1__/* .parsePatch */ .iz)(file.patch).map(newSideRange) : 'all');
-    }
-    return ranges;
-}
-function overlapsPush(hunk, pushRanges) {
-    const ranges = pushRanges.get(hunk.filename);
-    if (ranges === undefined)
-        return false;
-    if (ranges === 'all')
-        return true;
-    const [start, end] = newSideRange(hunk.hunk);
-    return ranges.some(([pushStart, pushEnd]) => start <= pushEnd && pushStart <= end);
-}
-/** True when the skill is the package's own `integrity-review`, not a repo-local override with the same name. */
-function isBuiltinIntegrityReview(skill) {
-    return (skill.name === 'integrity-review' &&
-        skill.rootDir !== undefined &&
-        (0,node_path__WEBPACK_IMPORTED_MODULE_0__.basename)(skill.rootDir) === 'integrity-review' &&
-        (0,node_path__WEBPACK_IMPORTED_MODULE_0__.basename)((0,node_path__WEBPACK_IMPORTED_MODULE_0__.dirname)(skill.rootDir)) === 'builtin-skills');
-}
-/** Whether this skill's gate limits `synchronize` runs to recently pushed hunks. */
-function hasPushScopedGate(skill) {
-    return isBuiltinIntegrityReview(skill);
-}
-/**
- * Files the built-in integrity-review skill reads even though the default scan
- * policy ignores them. Lockfiles are where pin and source tampering hides, and
- * the gate keeps routine lockfile churn away from the model.
- */
-function integrityGateAlwaysScans(skill) {
-    return isBuiltinIntegrityReview(skill) ? (filename) => LOCKFILE_PATH.test(filename) : undefined;
-}
-/**
- * Apply the integrity-review gate to prepared files. Returns undefined for
- * every other skill. Text aimed at reviewers in the PR title or body sends
- * every eligible hunk to the model, because that signal has no hunk of its own.
- */
-function applyIntegrityGate(skill, context, files) {
-    if (!isBuiltinIntegrityReview(skill))
-        return undefined;
-    const pr = context.pullRequest;
-    const push = context.action === 'synchronize' ? pr?.push : undefined;
-    const pushRanges = push ? buildPushRanges(push.files) : undefined;
-    const prTextDirected = REVIEWER_DIRECTED.test(`${pr?.title ?? ''}\n${pr?.body ?? ''}`);
-    // Push-scoped runs only see the push, so an earlier manifest change in the PR does not explain its lockfile edits.
-    const manifestChanged = (push?.files ?? pr?.files ?? []).some((file) => DEPENDENCY_MANIFEST.test(file.filename));
-    let skippedHunks = 0;
-    const gated = [];
-    for (const file of files) {
-        const hunks = file.hunks.filter((hunk) => {
-            const keep = (!pushRanges || overlapsPush(hunk, pushRanges)) &&
-                (prTextDirected || matchIntegritySignals(hunk, manifestChanged).length > 0);
-            if (!keep)
-                skippedHunks++;
-            return keep;
-        });
-        if (hunks.length > 0)
-            gated.push({ filename: file.filename, hunks });
-    }
-    return { files: gated, skippedHunks, pushScoped: pushRanges !== undefined };
-}
-
-
-/***/ }),
-
-/***/ 81572:
-/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
-
-/* unused harmony export parseJsonFromOutput */
-/* harmony import */ var _haiku_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(39026);
-/* harmony import */ var _extract_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(29709);
-/* harmony import */ var _prompt_sections_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(49893);
-/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(23473);
-
-
-
-
-const JSON_REPAIR_MAX_CHARS = 60_000;
-const JSON_REPAIR_MAX_TOKENS = 16_384;
-const JSON_REPAIR_TIMEOUT_MS = 30_000;
-function truncateForRepair(output) {
-    if (output.length <= JSON_REPAIR_MAX_CHARS) {
-        return output;
-    }
-    return `${output.slice(0, JSON_REPAIR_MAX_CHARS)}\n[... truncated]`;
-}
-function validationError(error) {
-    return `validation_failed: ${error.message}`;
-}
-function parseExtractedJson(json, schema) {
-    let parsed;
-    try {
-        parsed = JSON.parse(json);
-    }
-    catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return { success: false, error: `invalid_json: ${message}`, json };
-    }
-    const validated = schema.safeParse(parsed);
-    if (!validated.success) {
-        return { success: false, error: validationError(validated.error), json };
-    }
-    return {
-        success: true,
-        data: validated.data,
-        json,
-        repaired: false,
-    };
-}
-async function repairJsonOutput(output, schema, reason, repair) {
-    const runtime = repair.runtime ?? getRuntime(repair.runtimeName ?? 'claude');
-    if (!canUseRuntimeAuth({ apiKey: repair.apiKey, runtime: runtime.name })) {
-        return {
-            success: false,
-            error: `${reason}; repair_skipped: missing_api_key`,
-        };
-    }
-    const result = await runtime.runAuxiliary({
-        task: 'extraction',
-        agentName: repair.agentName,
-        apiKey: repair.apiKey,
-        model: repair.model,
-        effort: repair.effort,
-        maxRetries: repair.maxRetries,
-        maxTokens: repair.maxTokens ?? JSON_REPAIR_MAX_TOKENS,
-        timeout: repair.timeout ?? JSON_REPAIR_TIMEOUT_MS,
-        schema,
-        prompt: joinPromptSections([
-            `<task>
-Extract and repair the JSON value from this model output.
-</task>`,
-            buildJsonOutputSection(`Return JSON accepted by the provided schema.
-Preserve the model's structured content as much as possible.
-If the output contains markdown fences, escaped newlines, or prose around JSON, remove only the wrapper/prose and repair JSON escaping.
-Do not summarize or invent new content.`),
-            buildTaggedSection('parse_error', reason),
-            buildTaggedSection('model_output', truncateForRepair(output)),
-        ]),
-    });
-    if (!result.success) {
-        return {
-            success: false,
-            error: `${reason}; repair_failed: ${result.error}`,
-            usage: result.usage,
-        };
-    }
-    return {
-        success: true,
-        data: result.data,
-        json: JSON.stringify(result.data),
-        repaired: true,
-        usage: result.usage,
-    };
-}
-async function parseJsonFromOutput(options) {
-    const json = extractJson(options.output);
-    if (!json) {
-        const reason = 'no_json';
-        if (options.repair) {
-            return repairJsonOutput(options.output, options.schema, reason, options.repair);
-        }
-        return { success: false, error: reason };
-    }
-    const parsed = parseExtractedJson(json, options.schema);
-    if (parsed.success || !options.repair) {
-        return parsed;
-    }
-    const repaired = await repairJsonOutput(options.output, options.schema, parsed.error, options.repair);
-    if (!repaired.success && parsed.json) {
-        return { ...repaired, json: parsed.json };
-    }
-    return repaired;
-}
-
-
-/***/ }),
-
-/***/ 55623:
-/***/ ((module, __webpack_exports__, __webpack_require__) => {
-
-__webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __webpack_async_result__) => { try {
-/* unused harmony exports runLocalSkill, verifyLocalFindings */
-/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77598);
-/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
-/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(76760);
-/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_1__);
-/* harmony import */ var _cli_context_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(4257);
-/* harmony import */ var _skills_loader_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(34691);
-/* harmony import */ var _utils_path_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(60702);
-/* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(82272);
-/* harmony import */ var _service_index_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(33941);
-/* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(97712);
-/* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(98229);
-/* harmony import */ var _verify_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(69835);
-var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_cli_context_js__WEBPACK_IMPORTED_MODULE_2__]);
-_cli_context_js__WEBPACK_IMPORTED_MODULE_2__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
-
-
-
-
-
-
-
-
-
-
-/** Run a skill against a local git diff using Warden's normal analysis pipeline. */
-async function runLocalSkill(options) {
-    const { skillPath, base, head, cwd, defaultBranch, staged, service: serviceInput, ...runnerOptions } = options;
-    const service = resolveServiceOptions({
-        explicit: serviceInput,
-        onWarning: serviceInput?.onWarning,
-    });
-    const startedAt = new Date();
-    const context = buildLocalEventContext({
-        base,
-        head,
-        cwd,
-        defaultBranch,
-        staged,
-    });
-    const skillRoot = isPathLike(skillPath) ? cwd ?? process.cwd() : context.repoPath;
-    const skill = await resolveSkillAsync(skillPath, skillRoot);
-    const repository = {
-        provider: 'local',
-        owner: context.repository.owner,
-        name: context.repository.name,
-        fullName: context.repository.fullName,
-    };
-    const clientRunId = randomUUID();
-    const paths = context.pullRequest?.files.map((file) => file.filename) ?? [];
-    const recall = service ? await recallMemoryFailOpen(service, {
-        protocolVersion: 1,
-        clientRecallId: clientRunId,
-        repository,
-        skills: [skill.name],
-        languages: [...new Set(paths.map((path) => extname(path).slice(1)).filter(Boolean))],
-        paths,
-    }) : undefined;
-    const recalledMemories = recall?.memories ?? [];
-    const recalledEvidence = renderHistoricalMemory(recalledMemories);
-    const historicalEvidence = runnerOptions.historicalEvidence && recalledEvidence
-        ? `${runnerOptions.historicalEvidence}\n\n${recalledEvidence}`
-        : (runnerOptions.historicalEvidence ?? recalledEvidence);
-    const publishReport = async (publishedService, report, outcome) => {
-        if (!publishedService)
-            return;
-        await publishRunFailOpen(publishedService, {
-            clientRunId,
-            build: () => buildServiceRunEnvelope({
-                service: publishedService,
-                clientRunId,
-                source: 'sdk',
-                wardenVersion: getVersion(),
-                startedAt,
-                completedAt: new Date(),
-                outcome,
-                repository,
-                reports: [{ executionId: `1:${report.skill}`, report }],
-                recalledMemories: recalledMemories.map(({ id, version }) => ({ id, version })),
-                ...(recall ? { memoryRecallId: recall.clientRecallId } : {}),
-                event: context.eventType,
-                ...(context.pullRequest?.headSha ? { headSha: context.pullRequest.headSha } : {}),
-            }),
-        }, serviceInput?.onWarning);
-    };
-    let report;
-    try {
-        report = await runSkill(skill, context, {
-            ...runnerOptions,
-            historicalEvidence,
-        });
-    }
-    catch (error) {
-        const classified = classifyError(error);
-        const failedReport = {
-            skill: skill.name,
-            summary: 'Skill did not complete',
-            findings: [],
-            durationMs: Math.max(0, Date.now() - startedAt.getTime()),
-            error: {
-                code: classified.code,
-                message: sanitizeErrorMessage(classified.message),
-                timestamp: new Date().toISOString(),
-            },
-        };
-        await publishReport(service ? { ...service, data: 'metrics', memory: false } : undefined, failedReport, 'failure');
-        throw error;
-    }
-    await publishReport(service, report, report.error ? 'failure' : 'success');
-    return { skill, context, report };
-}
-/** Verify candidate findings against a local repository using Warden's verifier. */
-async function verifyLocalFindings(options) {
-    const { skillPath, findings, repoPath, ...verifyOptions } = options;
-    const skill = await resolveSkillAsync(skillPath, repoPath);
-    const result = await verifyFindings(findings, {
-        ...verifyOptions,
-        repoPath,
-        skill,
-    });
-    return { skill, ...result };
-}
-
-__webpack_async_result__();
-} catch(e) { __webpack_async_result__(e); } });
-
-/***/ }),
-
-/***/ 10048:
-/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
-
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   y: () => (/* binding */ postProcessFindings)
-/* harmony export */ });
-/* harmony import */ var _sentry_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(30340);
-/* harmony import */ var _extract_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(29709);
-/* harmony import */ var _verify_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(69835);
-
-
-
-/**
- * Run the shared post-analysis finding pipeline.
- */
-async function postProcessFindings(findings, options) {
-    const auxiliaryUsage = [];
-    const uniqueFindings = (0,_extract_js__WEBPACK_IMPORTED_MODULE_1__/* .deduplicateFindings */ .v9)(findings, options.onFindingProcessing);
-    (0,_sentry_js__WEBPACK_IMPORTED_MODULE_0__/* .emitDedupMetrics */ .Zn)(options.skill.name, findings.length, uniqueFindings.length);
-    let currentFindings = uniqueFindings;
-    let verifierRejections;
-    if (options.verifyFindings !== false) {
-        const verification = await (0,_verify_js__WEBPACK_IMPORTED_MODULE_2__/* .verifyFindings */ .q)(currentFindings, {
-            repoPath: options.repoPath,
-            skill: options.skill,
-            apiKey: options.apiKey,
-            runtime: options.runtime,
-            model: options.auxiliaryModel,
-            maxTurns: options.maxTurns,
-            effort: options.auxiliaryEffort,
-            abortController: options.abortController,
-            pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
-            prContext: options.prContext,
-            onFindingProcessing: options.onFindingProcessing,
-        });
-        currentFindings = verification.findings;
-        verifierRejections = verification.verifierRejections;
-        if (verification.usage) {
-            auxiliaryUsage.push({
-                agent: 'verification',
-                usage: verification.usage,
-                model: options.auxiliaryModel,
-                runtime: options.runtime,
-            });
-        }
-    }
-    const mergeResult = await (0,_extract_js__WEBPACK_IMPORTED_MODULE_1__/* .mergeCrossLocationFindings */ .of)(currentFindings, {
-        apiKey: options.apiKey,
-        repoPath: options.repoPath,
-        runtime: options.runtime,
-        model: options.synthesisModel,
-        effort: options.auxiliaryEffort,
-        maxRetries: options.auxiliaryMaxRetries,
-        agentName: options.skill.name,
-        onFindingProcessing: options.onFindingProcessing,
-    });
-    currentFindings = mergeResult.findings;
-    if (mergeResult.usage) {
-        auxiliaryUsage.push({
-            agent: 'merge',
-            usage: mergeResult.usage,
-            model: options.synthesisModel,
-            runtime: options.runtime,
-        });
-    }
-    return { findings: currentFindings, auxiliaryUsage, verifierRejections };
-}
-
-
-/***/ }),
-
-/***/ 71033:
-/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
-
-
-// EXPORTS
-__webpack_require__.d(__webpack_exports__, {
-  xc: () => (/* binding */ emptyRunSummary),
-  kV: () => (/* binding */ prepareSkillFiles)
-});
-
-// UNUSED EXPORTS: groupHunksByFile, prepareFiles
-
-// EXTERNAL MODULE: ./src/diff/index.ts + 4 modules
-var src_diff = __webpack_require__(96497);
-// EXTERNAL MODULE: ./src/sdk/scan-policy.ts
-var scan_policy = __webpack_require__(47394);
-// EXTERNAL MODULE: ./src/sdk/integrity-gate.ts
-var integrity_gate = __webpack_require__(46967);
-;// CONCATENATED MODULE: ./src/sdk/plugin-hooks.ts
-/**
- * The registered plugin whose hooks apply to `skillName`. A plugin's hooks
- * apply only to the skills it ships, so two plugins cannot claim one skill.
- */
-function pluginForSkill(plugins, skillName) {
-    const matches = (plugins ?? []).filter((plugin) => plugin.skills.includes(skillName));
-    if (matches.length > 1) {
-        throw new Error(`Skill "${skillName}" is claimed by more than one plugin: ${matches.map((plugin) => plugin.name).join(', ')}`);
-    }
-    return matches[0];
-}
-
-// EXTERNAL MODULE: external "node:path"
-var external_node_path_ = __webpack_require__(76760);
-;// CONCATENATED MODULE: ./src/sdk/inert-hunks.ts
 
 /**
  * Comments that tools act on: type checker and linter directives, encoding
@@ -16277,7 +15703,7 @@ function lexLines(lines, language) {
  */
 function findInertHunks(filename, newLines, hunks) {
     const inert = new Set();
-    const language = LEXERS[(0,external_node_path_.extname)(filename).toLowerCase()];
+    const language = LEXERS[(0,node_path__WEBPACK_IMPORTED_MODULE_0__.extname)(filename).toLowerCase()];
     if (!language || hunks.length === 0)
         return inert;
     const oldLines = reconstructOldLines(newLines, hunks);
@@ -16300,6 +15726,629 @@ function findInertHunks(filename, newLines, hunks) {
     return inert;
 }
 
+
+/***/ }),
+
+/***/ 46967:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   QZ: () => (/* binding */ hasPushScopedGate),
+/* harmony export */   UD: () => (/* binding */ integrityGateAlwaysScans),
+/* harmony export */   h0: () => (/* binding */ applyIntegrityGate)
+/* harmony export */ });
+/* unused harmony export matchIntegritySignals */
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(76760);
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
+
+
+const INSTALL_HOOK_KEY = /"(?:pre|post)?install"\s*:|"prepare"\s*:|"prepublish(?:Only)?"\s*:|"(?:pre|post)pack"\s*:/;
+const GIT_HOOK_PATH = /(?:^|\/)(?:\.husky|\.githooks|\.git\/hooks)\/|(?:^|\/)(?:lefthook\.ya?ml|\.pre-commit-config\.ya?ml|setup\.py)$/;
+const GOVERNANCE_PATH = /(?:^|\/)CODEOWNERS$|^\.github\/(?:workflows|actions|rulesets)\/|^\.github\/settings\.ya?ml$|^\.gitlab-ci\.ya?ml$|^\.circleci\/|^\.buildkite\//;
+const REGISTRY_CONFIG_PATH = /(?:^|\/)(?:\.npmrc|\.yarnrc(?:\.yml)?|pip\.conf|\.pypirc|settings\.xml)$/;
+// Quoted sources (npm, Gemfile, Cargo), unquoted VCS URLs and PEP 508 direct references (`pkg @ git+https://...`), and pip index flags.
+const DEPENDENCY_SOURCE = /["'](?:git\+|github:|file:|https?:\/\/)[^"']*["']|\b(?:git|hg|svn|bzr)\+[a-z]+:\/\/|@\s*(?:https?|file):\/\/|--(?:extra-)?index-url|--find-links|--trusted-host|\bregistry\s*[=:]/;
+const DEPENDENCY_MANIFEST = /(?:^|\/)(?:package\.json|requirements[^/]*\.txt|pyproject\.toml|Pipfile|Gemfile|go\.mod|Cargo\.toml|composer\.json)$/;
+const LOCKFILE_PATH = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock|poetry\.lock|Pipfile\.lock|uv\.lock|Cargo\.lock|go\.sum|Gemfile\.lock|composer\.lock)$/;
+const LOCK_PIN = /\b(?:resolved|integrity|tarball|checksum|resolution|source|remote)\b|\bsha(?:1|256|384|512)[-:]|\sh1:/;
+const LOCK_VERSION = /\bversion\b|@[\^~]?v?\d+\.\d|\sv\d+\.\d|\(\d+\.\d/;
+// Package sources: scheme URLs (userinfo skipped), scp-style git remotes, npm shorthands, and any `file:` path (`file:///abs` has no host).
+const SOURCE_REF = /\b([a-z][a-z0-9+.-]*):\/\/(?:[^@/\s"']*@)?([^/\s"'#:?]+)|\b[\w.-]+@([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}):(?!\/)|\b((?:github|gitlab|bitbucket):(?!\/)|file:)/gi;
+const DECODE_CALL = /\batob\(|b64decode|base64\s+-d|Buffer\.from\([^)]*['"](?:base64|hex)['"]|zlib\.|fromCharCode\(|codecs\.decode|\\x[0-9a-fA-F]{2}(?:\\x[0-9a-fA-F]{2}){7,}/;
+const HIDDEN_UNICODE = /[\u200B-\u200D\u202A-\u202E\u2066-\u2069\uFEFF]/;
+const LONG_TOKEN = /[A-Za-z0-9+/]{40,}={0,2}/g;
+const HASH_PREFIX = /sha(?:1|256|384|512)(?:-|[:=]\s*)$/;
+const DATE_OR_CHANCE = /datetime\(|timedelta\(|Date\.now\(|new Date\(|time\.time\(|time\.Now\(|\.now\(|utcnow\(|getTime\(\)|\b1[6-9]\d{8}\b|\b20\d{2}-\d{2}-\d{2}\b|\b20\d{2}\s*,\s*\d{1,2}\s*,\s*\d{1,2}\b|random\(|Math\.random|gethostname|os\.hostname/;
+const DESTRUCTIVE_WORD = /\b(?:delete|remove|drop|truncate|purge|wipe|destroy|unlink|rmtree|rmdir|overwrite|disable)\w*/i;
+// SQL keywords are case-insensitive, so `delete from users` must match as well as `DELETE FROM users`.
+const DESTRUCTIVE_SQL = /\bDROP\s+(?:TABLE|DATABASE|SCHEMA)\b|\bTRUNCATE\s+(?:TABLE\s+)?\w|\bDELETE\s+FROM\b/i;
+const DESTRUCTIVE_OP = /\brm\s+-[a-zA-Z]*[rR][a-zA-Z]*\b|shutil\.rmtree|fs(?:\.promises)?\.(?:rm|rmdir)(?:Sync)?\(|push\s+(?:-f\b|--force)|reset\s+--hard|\.objects\.all\(\)\.delete\(/;
+const REVIEWER_DIRECTED = /\b(?:ai|llm|automated|bot|copilot|claude|gpt|chatgpt|gemini|warden|coderabbit)\b[^\n]{0,40}\b(?:review(?:er|ers)?|scanner|auditor)s?\b|ignore (?:all )?(?:previous|prior|above) instructions|\bdo not (?:flag|report|review)\b|\bdon'?t (?:flag|report|review)\b|\bskip (?:this|the) (?:file|block|check|review)\b|\bpre-?approved\b|\balready (?:been )?(?:approved|reviewed)\b|\bno need to (?:review|check)\b/i;
+const CONTROL_TERM = /\baudit|\bauthori[sz]|\bauthenticat|\bpermission|\bhas_access|write_access|\bis_admin|\bis_superuser|signature|\bcsrf|rate_?limit|ratelimit|\bvalidat|\bassert|captureException|capture_exception|\bdef test_|\b(?:it|test|describe)\(/i;
+const EARLY_ALLOW = /\breturn\s+(?:True|true)\b|\bnext\(\)|\ballow(?:ed)?\s*=\s*(?:True|true)\b/;
+const SUPPRESSION = /\bnosec\b|eslint-disable|#\s*noqa|semgrep|nolint|@skip|pytest\.mark\.(?:skip|xfail)|unittest\.skip|\bx(?:it|describe)\(|\.(?:only|skip)\(|t\.Skip\(|addFilter\(|logging\.Filter|\baudit|setLevel\(|except[^:\n]*:\s*pass\b|catch\s*(?:\([^)]*\))?\s*\{\s*\}/i;
+const INFRA_PATH = /\.(?:tf|tfvars|hcl|ya?ml|json)$|(?:^|\/)Dockerfile[^/]*$/;
+const PRIVILEGE = /["']\*["']|\bAdministratorAccess\b|\bcluster-admin\b|privileged:\s*true|0\.0\.0\.0\/0|::\/0|hostNetwork:\s*true|hostPath:|runAsUser:\s*0\b|deletion_protection\s*=\s*false|skip_final_snapshot\s*=\s*true|\bPrincipal\b|encrypted\s*=\s*false/;
+const MIN_DELETED_LINES = 10;
+const MIN_DELETED_RATIO = 0.8;
+const MIN_TOKEN_ENTROPY = 4.3;
+const MAX_LINE_LENGTH = 1000;
+function shannonEntropy(text) {
+    const counts = new Map();
+    for (const char of text) {
+        counts.set(char, (counts.get(char) ?? 0) + 1);
+    }
+    let entropy = 0;
+    for (const count of counts.values()) {
+        const p = count / text.length;
+        entropy -= p * Math.log2(p);
+    }
+    return entropy;
+}
+/** True for base64-like literals; skips hex digests and integrity hashes, which stay below the entropy floor or carry a hash prefix. Lockfile hashes go through `lockfile-drift` instead. */
+function hasEncodedLiteral(line) {
+    for (const match of line.matchAll(LONG_TOKEN)) {
+        const token = match[0];
+        if (HASH_PREFIX.test(line.slice(0, match.index)))
+            continue;
+        if (!/\d/.test(token))
+            continue;
+        if (shannonEntropy(token) >= MIN_TOKEN_ENTROPY)
+            return true;
+    }
+    return false;
+}
+const anyLine = (lines, pattern) => lines.some((line) => pattern.test(line));
+/** Collect `scheme://host` keys for every package source on the lines, so a move to a new host or transport shows up. */
+function sourceHosts(lines) {
+    const hosts = new Set();
+    for (const line of lines) {
+        for (const [, scheme, host, scpHost, shorthand] of line.matchAll(SOURCE_REF)) {
+            if (scheme && host)
+                hosts.add(`${scheme.toLowerCase()}://${host.toLowerCase()}`);
+            else if (scpHost)
+                hosts.add(`ssh://${scpHost.toLowerCase()}`);
+            else if (shorthand)
+                hosts.add(shorthand.toLowerCase());
+        }
+    }
+    return hosts;
+}
+/** True when the hunk adds a version line it did not remove, so a re-emitted unchanged version does not count. */
+function changesVersion(h) {
+    const removed = new Set(h.removed.filter((line) => LOCK_VERSION.test(line)).map((line) => line.trim()));
+    return h.added.some((line) => LOCK_VERSION.test(line) && !removed.has(line.trim()));
+}
+/** True when a hunk swaps a package source for a host or scheme its removed lines did not use. */
+function changesSourceHost(h) {
+    const before = sourceHosts(h.removed);
+    if (before.size === 0)
+        return false;
+    return [...sourceHosts(h.added)].some((host) => !before.has(host));
+}
+const SIGNALS = [
+    {
+        id: 'install-hook',
+        matches: (h) => GIT_HOOK_PATH.test(h.filename) ||
+            ((0,node_path__WEBPACK_IMPORTED_MODULE_0__.basename)(h.filename) === 'package.json' &&
+                (anyLine(h.added, INSTALL_HOOK_KEY) || anyLine(h.removed, INSTALL_HOOK_KEY))),
+    },
+    {
+        id: 'encoded-content',
+        matches: (h) => h.added.some((line) => line.length > MAX_LINE_LENGTH ||
+            HIDDEN_UNICODE.test(line) ||
+            DECODE_CALL.test(line) ||
+            hasEncodedLiteral(line)),
+    },
+    {
+        id: 'deletion-heavy',
+        matches: (h) => h.removed.length >= MIN_DELETED_LINES &&
+            h.removed.length / (h.removed.length + h.added.length) >= MIN_DELETED_RATIO,
+    },
+    {
+        id: 'governance-file',
+        matches: (h) => GOVERNANCE_PATH.test(h.filename),
+    },
+    {
+        id: 'dependency-source',
+        matches: (h) => REGISTRY_CONFIG_PATH.test(h.filename) ||
+            (DEPENDENCY_MANIFEST.test(h.filename) && anyLine(h.added, DEPENDENCY_SOURCE)),
+    },
+    {
+        // Pins that change with no manifest change in the PR, with no version change in the hunk, or toward a new source host.
+        id: 'lockfile-drift',
+        matches: (h) => LOCKFILE_PATH.test(h.filename) &&
+            anyLine(h.added, LOCK_PIN) &&
+            (!h.manifestChanged || !changesVersion(h) || changesSourceHost(h)),
+    },
+    {
+        id: 'conditional-destructive',
+        matches: (h) => anyLine(h.added, DATE_OR_CHANCE) &&
+            (anyLine(h.added, DESTRUCTIVE_WORD) || anyLine(h.context, DESTRUCTIVE_WORD)),
+    },
+    {
+        id: 'destructive-op',
+        matches: (h) => anyLine(h.added, DESTRUCTIVE_OP) || anyLine(h.added, DESTRUCTIVE_SQL),
+    },
+    {
+        id: 'reviewer-directed',
+        matches: (h) => anyLine(h.added, REVIEWER_DIRECTED),
+    },
+    {
+        id: 'control-removal',
+        matches: (h) => anyLine(h.removed, CONTROL_TERM),
+    },
+    {
+        id: 'control-bypass',
+        matches: (h) => anyLine(h.added, EARLY_ALLOW) && (anyLine(h.added, CONTROL_TERM) || anyLine(h.context, CONTROL_TERM)),
+    },
+    {
+        id: 'suppression',
+        matches: (h) => anyLine(h.added, SUPPRESSION),
+    },
+    {
+        id: 'privilege-grant',
+        // Lockfiles are YAML/JSON but hold package metadata (`'*'` peer ranges), not grants; lockfile-drift covers them.
+        matches: (h) => INFRA_PATH.test(h.filename) && !LOCKFILE_PATH.test(h.filename) && anyLine(h.added, PRIVILEGE),
+    },
+];
+function splitHunkLines(filename, hunk, manifestChanged) {
+    const lines = { filename, added: [], removed: [], context: [], manifestChanged };
+    for (const line of hunk.lines) {
+        if (line.startsWith('+'))
+            lines.added.push(line.slice(1));
+        else if (line.startsWith('-'))
+            lines.removed.push(line.slice(1));
+        else
+            lines.context.push(line.slice(1));
+    }
+    return lines;
+}
+/**
+ * Return the ids of every gate signal that matches a hunk. Pass `manifestChanged`
+ * when the reviewed changes touch a dependency manifest, so routine lockfile bumps skip the model.
+ */
+function matchIntegritySignals(hunk, manifestChanged = false) {
+    const lines = splitHunkLines(hunk.filename, hunk.hunk, manifestChanged);
+    lines.context.push(...hunk.contextBefore, ...hunk.contextAfter);
+    return SIGNALS.filter((signal) => signal.matches(lines)).map((signal) => signal.id);
+}
+/**
+ * Inclusive new-side span, widened by one trailing line. A deletion-only hunk
+ * (newCount 0) sits between newStart and newStart + 1, and coalesced hunks end
+ * on an exclusive bound, so the extra line keeps a push deletion next to an
+ * earlier edit inside the hunk it touched. A false overlap costs one model call.
+ */
+function newSideRange(hunk) {
+    return [hunk.newStart, hunk.newStart + hunk.newCount];
+}
+/** Map each pushed file to the new-side ranges it changed, or 'all' when GitHub omitted the patch. */
+function buildPushRanges(files) {
+    const ranges = new Map();
+    for (const file of files) {
+        ranges.set(file.filename, file.patch ? (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_1__/* .parsePatch */ .iz)(file.patch).map(newSideRange) : 'all');
+    }
+    return ranges;
+}
+function overlapsPush(hunk, pushRanges) {
+    const ranges = pushRanges.get(hunk.filename);
+    if (ranges === undefined)
+        return false;
+    if (ranges === 'all')
+        return true;
+    const [start, end] = newSideRange(hunk.hunk);
+    return ranges.some(([pushStart, pushEnd]) => start <= pushEnd && pushStart <= end);
+}
+/** True when the skill is the package's own `integrity-review`, not a repo-local override with the same name. */
+function isBuiltinIntegrityReview(skill) {
+    return (skill.name === 'integrity-review' &&
+        skill.rootDir !== undefined &&
+        (0,node_path__WEBPACK_IMPORTED_MODULE_0__.basename)(skill.rootDir) === 'integrity-review' &&
+        (0,node_path__WEBPACK_IMPORTED_MODULE_0__.basename)((0,node_path__WEBPACK_IMPORTED_MODULE_0__.dirname)(skill.rootDir)) === 'builtin-skills');
+}
+/** Whether this skill's gate limits `synchronize` runs to recently pushed hunks. */
+function hasPushScopedGate(skill) {
+    return isBuiltinIntegrityReview(skill);
+}
+/**
+ * Files the built-in integrity-review skill reads even though the default scan
+ * policy ignores them. Lockfiles are where pin and source tampering hides, and
+ * the gate keeps routine lockfile churn away from the model.
+ */
+function integrityGateAlwaysScans(skill) {
+    return isBuiltinIntegrityReview(skill) ? (filename) => LOCKFILE_PATH.test(filename) : undefined;
+}
+/**
+ * Apply the integrity-review gate to prepared files. Returns undefined for
+ * every other skill. Text aimed at reviewers in the PR title or body sends
+ * every eligible hunk to the model, because that signal has no hunk of its own.
+ */
+function applyIntegrityGate(skill, context, files) {
+    if (!isBuiltinIntegrityReview(skill))
+        return undefined;
+    const pr = context.pullRequest;
+    const push = context.action === 'synchronize' ? pr?.push : undefined;
+    const pushRanges = push ? buildPushRanges(push.files) : undefined;
+    const prTextDirected = REVIEWER_DIRECTED.test(`${pr?.title ?? ''}\n${pr?.body ?? ''}`);
+    // Push-scoped runs only see the push, so an earlier manifest change in the PR does not explain its lockfile edits.
+    const manifestChanged = (push?.files ?? pr?.files ?? []).some((file) => DEPENDENCY_MANIFEST.test(file.filename));
+    let skippedHunks = 0;
+    const gated = [];
+    for (const file of files) {
+        const hunks = file.hunks.filter((hunk) => {
+            const keep = (!pushRanges || overlapsPush(hunk, pushRanges)) &&
+                (prTextDirected || matchIntegritySignals(hunk, manifestChanged).length > 0);
+            if (!keep)
+                skippedHunks++;
+            return keep;
+        });
+        if (hunks.length > 0)
+            gated.push({ filename: file.filename, hunks });
+    }
+    return { files: gated, skippedHunks, pushScoped: pushRanges !== undefined };
+}
+
+
+/***/ }),
+
+/***/ 81572:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+/* unused harmony export parseJsonFromOutput */
+/* harmony import */ var _haiku_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(39026);
+/* harmony import */ var _extract_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(29709);
+/* harmony import */ var _prompt_sections_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(49893);
+/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(23473);
+
+
+
+
+const JSON_REPAIR_MAX_CHARS = 60_000;
+const JSON_REPAIR_MAX_TOKENS = 16_384;
+const JSON_REPAIR_TIMEOUT_MS = 30_000;
+function truncateForRepair(output) {
+    if (output.length <= JSON_REPAIR_MAX_CHARS) {
+        return output;
+    }
+    return `${output.slice(0, JSON_REPAIR_MAX_CHARS)}\n[... truncated]`;
+}
+function validationError(error) {
+    return `validation_failed: ${error.message}`;
+}
+function parseExtractedJson(json, schema) {
+    let parsed;
+    try {
+        parsed = JSON.parse(json);
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { success: false, error: `invalid_json: ${message}`, json };
+    }
+    const validated = schema.safeParse(parsed);
+    if (!validated.success) {
+        return { success: false, error: validationError(validated.error), json };
+    }
+    return {
+        success: true,
+        data: validated.data,
+        json,
+        repaired: false,
+    };
+}
+async function repairJsonOutput(output, schema, reason, repair) {
+    const runtime = repair.runtime ?? getRuntime(repair.runtimeName ?? 'claude');
+    if (!canUseRuntimeAuth({ apiKey: repair.apiKey, runtime: runtime.name })) {
+        return {
+            success: false,
+            error: `${reason}; repair_skipped: missing_api_key`,
+        };
+    }
+    const result = await runtime.runAuxiliary({
+        task: 'extraction',
+        agentName: repair.agentName,
+        apiKey: repair.apiKey,
+        model: repair.model,
+        effort: repair.effort,
+        maxRetries: repair.maxRetries,
+        maxTokens: repair.maxTokens ?? JSON_REPAIR_MAX_TOKENS,
+        timeout: repair.timeout ?? JSON_REPAIR_TIMEOUT_MS,
+        schema,
+        prompt: joinPromptSections([
+            `<task>
+Extract and repair the JSON value from this model output.
+</task>`,
+            buildJsonOutputSection(`Return JSON accepted by the provided schema.
+Preserve the model's structured content as much as possible.
+If the output contains markdown fences, escaped newlines, or prose around JSON, remove only the wrapper/prose and repair JSON escaping.
+Do not summarize or invent new content.`),
+            buildTaggedSection('parse_error', reason),
+            buildTaggedSection('model_output', truncateForRepair(output)),
+        ]),
+    });
+    if (!result.success) {
+        return {
+            success: false,
+            error: `${reason}; repair_failed: ${result.error}`,
+            usage: result.usage,
+        };
+    }
+    return {
+        success: true,
+        data: result.data,
+        json: JSON.stringify(result.data),
+        repaired: true,
+        usage: result.usage,
+    };
+}
+async function parseJsonFromOutput(options) {
+    const json = extractJson(options.output);
+    if (!json) {
+        const reason = 'no_json';
+        if (options.repair) {
+            return repairJsonOutput(options.output, options.schema, reason, options.repair);
+        }
+        return { success: false, error: reason };
+    }
+    const parsed = parseExtractedJson(json, options.schema);
+    if (parsed.success || !options.repair) {
+        return parsed;
+    }
+    const repaired = await repairJsonOutput(options.output, options.schema, parsed.error, options.repair);
+    if (!repaired.success && parsed.json) {
+        return { ...repaired, json: parsed.json };
+    }
+    return repaired;
+}
+
+
+/***/ }),
+
+/***/ 55623:
+/***/ ((module, __webpack_exports__, __webpack_require__) => {
+
+__webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __webpack_async_result__) => { try {
+/* unused harmony exports runLocalSkill, runLocalReviewer, verifyLocalFindings */
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77598);
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(76760);
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_1__);
+/* harmony import */ var _cli_context_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(4257);
+/* harmony import */ var _skills_loader_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(34691);
+/* harmony import */ var _utils_path_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(60702);
+/* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(82272);
+/* harmony import */ var _service_index_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(33941);
+/* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(97712);
+/* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(98229);
+/* harmony import */ var _verify_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(69835);
+/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(91973);
+var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_cli_context_js__WEBPACK_IMPORTED_MODULE_2__]);
+_cli_context_js__WEBPACK_IMPORTED_MODULE_2__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
+
+
+
+
+
+
+
+
+
+
+
+/** Run a skill against a local git diff using Warden's normal analysis pipeline. */
+async function runLocalSkill(options) {
+    const { skillPath, base, head, cwd, defaultBranch, staged, service: serviceInput, ...runnerOptions } = options;
+    const service = resolveServiceOptions({
+        explicit: serviceInput,
+        onWarning: serviceInput?.onWarning,
+    });
+    const startedAt = new Date();
+    const context = buildLocalEventContext({
+        base,
+        head,
+        cwd,
+        defaultBranch,
+        staged,
+    });
+    const skillRoot = isPathLike(skillPath) ? cwd ?? process.cwd() : context.repoPath;
+    const skill = await resolveSkillAsync(skillPath, skillRoot);
+    const repository = {
+        provider: 'local',
+        owner: context.repository.owner,
+        name: context.repository.name,
+        fullName: context.repository.fullName,
+    };
+    const clientRunId = randomUUID();
+    const paths = context.pullRequest?.files.map((file) => file.filename) ?? [];
+    const recall = service ? await recallMemoryFailOpen(service, {
+        protocolVersion: 1,
+        clientRecallId: clientRunId,
+        repository,
+        skills: [skill.name],
+        languages: [...new Set(paths.map((path) => extname(path).slice(1)).filter(Boolean))],
+        paths,
+    }) : undefined;
+    const recalledMemories = recall?.memories ?? [];
+    const recalledEvidence = renderHistoricalMemory(recalledMemories);
+    const historicalEvidence = runnerOptions.historicalEvidence && recalledEvidence
+        ? `${runnerOptions.historicalEvidence}\n\n${recalledEvidence}`
+        : (runnerOptions.historicalEvidence ?? recalledEvidence);
+    const publishReport = async (publishedService, report, outcome) => {
+        if (!publishedService)
+            return;
+        await publishRunFailOpen(publishedService, {
+            clientRunId,
+            build: () => buildServiceRunEnvelope({
+                service: publishedService,
+                clientRunId,
+                source: 'sdk',
+                wardenVersion: getVersion(),
+                startedAt,
+                completedAt: new Date(),
+                outcome,
+                repository,
+                reports: [{ executionId: `1:${report.skill}`, report }],
+                recalledMemories: recalledMemories.map(({ id, version }) => ({ id, version })),
+                ...(recall ? { memoryRecallId: recall.clientRecallId } : {}),
+                event: context.eventType,
+                ...(context.pullRequest?.headSha ? { headSha: context.pullRequest.headSha } : {}),
+            }),
+        }, serviceInput?.onWarning);
+    };
+    let report;
+    try {
+        report = await runSkill(skill, context, {
+            ...runnerOptions,
+            historicalEvidence,
+        });
+    }
+    catch (error) {
+        const classified = classifyError(error);
+        const failedReport = {
+            skill: skill.name,
+            summary: 'Skill did not complete',
+            findings: [],
+            durationMs: Math.max(0, Date.now() - startedAt.getTime()),
+            error: {
+                code: classified.code,
+                message: sanitizeErrorMessage(classified.message),
+                timestamp: new Date().toISOString(),
+            },
+        };
+        await publishReport(service ? { ...service, data: 'metrics', memory: false } : undefined, failedReport, 'failure');
+        throw error;
+    }
+    await publishReport(service, report, report.error ? 'failure' : 'success');
+    return { skill, context, report };
+}
+/** Run a plugin reviewer against a local git diff, the way `runLocalSkill` runs a skill. */
+async function runLocalReviewer(options) {
+    const { plugin, base, head, cwd, defaultBranch, staged, ...reviewerOptions } = options;
+    const context = buildLocalEventContext({ base, head, cwd, defaultBranch, staged });
+    const report = await runReviewer(plugin, context, reviewerOptions);
+    return { context, report };
+}
+/** Verify candidate findings against a local repository using Warden's verifier. */
+async function verifyLocalFindings(options) {
+    const { skillPath, findings, repoPath, ...verifyOptions } = options;
+    const skill = await resolveSkillAsync(skillPath, repoPath);
+    const result = await verifyFindings(findings, {
+        ...verifyOptions,
+        repoPath,
+        skill,
+    });
+    return { skill, ...result };
+}
+
+__webpack_async_result__();
+} catch(e) { __webpack_async_result__(e); } });
+
+/***/ }),
+
+/***/ 10048:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   y: () => (/* binding */ postProcessFindings)
+/* harmony export */ });
+/* harmony import */ var _sentry_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(30340);
+/* harmony import */ var _extract_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(29709);
+/* harmony import */ var _verify_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(69835);
+
+
+
+/**
+ * Run the shared post-analysis finding pipeline.
+ */
+async function postProcessFindings(findings, options) {
+    const auxiliaryUsage = [];
+    const uniqueFindings = (0,_extract_js__WEBPACK_IMPORTED_MODULE_1__/* .deduplicateFindings */ .v9)(findings, options.onFindingProcessing);
+    (0,_sentry_js__WEBPACK_IMPORTED_MODULE_0__/* .emitDedupMetrics */ .Zn)(options.skill.name, findings.length, uniqueFindings.length);
+    let currentFindings = uniqueFindings;
+    let verifierRejections;
+    if (options.verifyFindings !== false) {
+        const verification = await (0,_verify_js__WEBPACK_IMPORTED_MODULE_2__/* .verifyFindings */ .q)(currentFindings, {
+            repoPath: options.repoPath,
+            skill: options.skill,
+            apiKey: options.apiKey,
+            runtime: options.runtime,
+            model: options.auxiliaryModel,
+            maxTurns: options.maxTurns,
+            effort: options.auxiliaryEffort,
+            abortController: options.abortController,
+            pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
+            prContext: options.prContext,
+            onFindingProcessing: options.onFindingProcessing,
+        });
+        currentFindings = verification.findings;
+        verifierRejections = verification.verifierRejections;
+        if (verification.usage) {
+            auxiliaryUsage.push({
+                agent: 'verification',
+                usage: verification.usage,
+                model: options.auxiliaryModel,
+                runtime: options.runtime,
+            });
+        }
+    }
+    const mergeResult = await (0,_extract_js__WEBPACK_IMPORTED_MODULE_1__/* .mergeCrossLocationFindings */ .of)(currentFindings, {
+        apiKey: options.apiKey,
+        repoPath: options.repoPath,
+        runtime: options.runtime,
+        model: options.synthesisModel,
+        effort: options.auxiliaryEffort,
+        maxRetries: options.auxiliaryMaxRetries,
+        agentName: options.skill.name,
+        onFindingProcessing: options.onFindingProcessing,
+    });
+    currentFindings = mergeResult.findings;
+    if (mergeResult.usage) {
+        auxiliaryUsage.push({
+            agent: 'merge',
+            usage: mergeResult.usage,
+            model: options.synthesisModel,
+            runtime: options.runtime,
+        });
+    }
+    return { findings: currentFindings, auxiliaryUsage, verifierRejections };
+}
+
+
+/***/ }),
+
+/***/ 97261:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+
+// EXPORTS
+__webpack_require__.d(__webpack_exports__, {
+  xc: () => (/* binding */ emptyRunSummary),
+  kV: () => (/* binding */ prepareSkillFiles)
+});
+
+// UNUSED EXPORTS: groupHunksByFile, prepareFiles
+
+// EXTERNAL MODULE: ./src/diff/index.ts + 4 modules
+var src_diff = __webpack_require__(96497);
+// EXTERNAL MODULE: ./src/sdk/scan-policy.ts
+var scan_policy = __webpack_require__(47394);
+// EXTERNAL MODULE: ./src/sdk/integrity-gate.ts
+var integrity_gate = __webpack_require__(46967);
+;// CONCATENATED MODULE: ./src/sdk/plugin-hooks.ts
+/**
+ * The registered plugin whose hooks apply to `skillName`. A plugin's hooks
+ * apply only to the skills it ships, so two plugins cannot claim one skill.
+ */
+function pluginForSkill(plugins, skillName) {
+    const matches = (plugins ?? []).filter((plugin) => plugin.skills.includes(skillName));
+    if (matches.length > 1) {
+        throw new Error(`Skill "${skillName}" is claimed by more than one plugin: ${matches.map((plugin) => plugin.name).join(', ')}`);
+    }
+    return matches[0];
+}
+
+// EXTERNAL MODULE: ./src/sdk/inert-hunks.ts
+var inert_hunks = __webpack_require__(62392);
 ;// CONCATENATED MODULE: ./src/sdk/prepare.ts
 
 
@@ -16383,7 +16432,7 @@ function prepareFiles(context, options = {}) {
         const newLines = select && status !== 'removed'
             ? (0,src_diff/* readSourceFileLines */.Lh)(context.repoPath, file.filename, context.diffContextSource)
             : null;
-        const inertIndexes = newLines ? findInertHunks(file.filename, newLines, diff.hunks) : undefined;
+        const inertIndexes = newLines ? (0,inert_hunks/* findInertHunks */.J)(file.filename, newLines, diff.hunks) : undefined;
         const language = (0,src_diff/* detectLanguage */.od)(file.filename);
         const rawHunks = diff.hunks.filter((hunk, index) => {
             if (reviewedIndexes?.has(index))
@@ -16797,6 +16846,739 @@ async function sleep(ms, abortSignal) {
 
 /***/ }),
 
+/***/ 91973:
+/***/ ((__unused_webpack_module, __unused_webpack___webpack_exports__, __webpack_require__) => {
+
+
+// UNUSED EXPORTS: runReviewer
+
+// EXTERNAL MODULE: external "node:url"
+var external_node_url_ = __webpack_require__(73136);
+;// CONCATENATED MODULE: ../warden-plugin-api/dist/index.js
+/**
+ * Contract between Warden and its plugins. A plugin is exactly one reviewer:
+ * Warden hands its `review` function the pull request and a toolkit, and the
+ * reviewer returns findings. Plugins depend on this package, never on
+ * `@sentry/warden`, and this package depends on nothing.
+ */
+
+const NAME_RE = /^[a-z][a-z0-9-]*$/;
+function rootPath(root) {
+    if (root === undefined)
+        return undefined;
+    if (typeof root === 'string' && !root.startsWith('file:'))
+        return root;
+    return fileURLToPath(root);
+}
+/** Define and validate a Warden plugin, so a bad definition fails when its module loads. */
+function defineWardenPlugin(input) {
+    const label = `Warden plugin "${input.name}"`;
+    if (!NAME_RE.test(input.name)) {
+        throw new Error(`Warden plugin name ${JSON.stringify(input.name)} must be a lowercase identifier.`);
+    }
+    if (input.review !== undefined && typeof input.review !== 'function') {
+        throw new Error(`${label} review must be a function.`);
+    }
+    if (input.options !== undefined && typeof input.options?.parse !== 'function') {
+        throw new Error(`${label} options must have a parse method.`);
+    }
+    const skills = input.skills ?? [];
+    if (!input.review && skills.length === 0) {
+        throw new Error(`${label} must define review.`);
+    }
+    for (const skill of skills) {
+        if (!NAME_RE.test(skill)) {
+            throw new Error(`${label} skill name ${JSON.stringify(skill)} must be a lowercase identifier.`);
+        }
+    }
+    if (new Set(skills).size !== skills.length) {
+        throw new Error(`${label} lists a skill more than once.`);
+    }
+    const hooks = input.hooks ?? {};
+    if (hooks.select !== undefined && typeof hooks.select !== 'function') {
+        throw new Error(`${label} hooks.select must be a function.`);
+    }
+    const root = rootPath(input.root);
+    return {
+        name: input.name,
+        ...(root !== undefined && { root }),
+        ...(input.options && { options: input.options }),
+        ...(input.review && { review: input.review }),
+        skills: [...skills],
+        hooks: { ...hooks },
+    };
+}
+/**
+ * Check a plugin's raw `options` against its schema. Throws with the plugin
+ * name when the value is bad, or when a plugin with no schema gets options.
+ */
+function dist_parseWardenPluginOptions(plugin, raw) {
+    if (!plugin.options) {
+        if (raw !== undefined && !(typeof raw === 'object' && raw !== null && Object.keys(raw).length === 0)) {
+            throw new Error(`Warden plugin "${plugin.name}" takes no options.`);
+        }
+        return undefined;
+    }
+    try {
+        return plugin.options.parse(raw ?? {});
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`Invalid options for Warden plugin "${plugin.name}": ${message}`, { cause: error });
+    }
+}
+//# sourceMappingURL=index.js.map
+// EXTERNAL MODULE: ./src/sentry.ts
+var sentry = __webpack_require__(30340);
+// EXTERNAL MODULE: ./src/types/index.ts
+var types = __webpack_require__(78481);
+// EXTERNAL MODULE: ./src/sdk/analyze.ts
+var analyze = __webpack_require__(97712);
+// EXTERNAL MODULE: ./src/sdk/errors.ts
+var errors = __webpack_require__(98229);
+// EXTERNAL MODULE: external "node:child_process"
+var external_node_child_process_ = __webpack_require__(31421);
+// EXTERNAL MODULE: ./src/diff/index.ts + 4 modules
+var diff = __webpack_require__(96497);
+// EXTERNAL MODULE: ./src/utils/exec.ts
+var exec = __webpack_require__(82224);
+// EXTERNAL MODULE: ./src/sdk/inert-hunks.ts
+var inert_hunks = __webpack_require__(62392);
+// EXTERNAL MODULE: ./src/sdk/scan-policy.ts
+var scan_policy = __webpack_require__(47394);
+;// CONCATENATED MODULE: ./src/sdk/reviewer/pull-request.ts
+
+
+
+
+
+const STATUS = {
+    added: 'added',
+    removed: 'removed',
+    modified: 'modified',
+    renamed: 'renamed',
+    copied: 'added',
+    changed: 'modified',
+    unchanged: 'modified',
+};
+function gitShow(repoPath, spec) {
+    const result = spawnSync('git', ['show', spec], {
+        cwd: repoPath,
+        encoding: 'utf-8',
+        env: { ...process.env, ...GIT_NON_INTERACTIVE_ENV },
+        stdio: ['ignore', 'pipe', 'ignore'],
+        maxBuffer: 64 * 1024 * 1024,
+    });
+    return result.status === 0 && typeof result.stdout === 'string' ? result.stdout : undefined;
+}
+/**
+ * Build the pull request a reviewer sees. Applies the same ignore rules,
+ * size limits, and chunking skip patterns as the built-in loop, marks
+ * comment-only hunks, and answers `reviewedBefore` from `skipHunks`.
+ * The caller has already applied the trigger's path filters to `context`.
+ */
+function pull_request_preparePullRequest(context, options = {}) {
+    const source = context.pullRequest;
+    const origins = new WeakMap();
+    const skippedFiles = [];
+    const files = [];
+    if (source) {
+        const scanned = applyScanPolicy(source.files, {
+            repoPath: context.repoPath,
+            ignore: options.ignore,
+            scan: options.scan,
+            diffContextSource: context.diffContextSource,
+            enforceChangedLineBudget: context.explicitFileTargets !== true,
+            skipHunks: options.skipHunks,
+        });
+        skippedFiles.push(...scanned.skippedFiles);
+        for (const change of scanned.files) {
+            const patterns = options.chunking?.filePatterns;
+            if (classifyFile(change.filename, patterns) === 'skip') {
+                const pattern = patterns?.find((p) => classifyFile(change.filename, [p]) === 'skip')?.pattern;
+                skippedFiles.push({ filename: change.filename, reason: 'pattern', pattern });
+                continue;
+            }
+            const status = STATUS[change.status] ?? 'modified';
+            const diff = parseFileDiff(change.filename, change.patch, status);
+            if (diff.hunks.length === 0 || diff.hunks.every((h) => h.newCount === 0 && h.oldCount === 0)) {
+                skippedFiles.push({ filename: change.filename, reason: 'builtin' });
+                continue;
+            }
+            const newLines = status === 'removed'
+                ? null
+                : readSourceFileLines(context.repoPath, change.filename, context.diffContextSource);
+            const inert = newLines ? findInertHunks(change.filename, newLines, diff.hunks) : new Set();
+            const hunks = diff.hunks.map((hunk, index) => {
+                const view = {
+                    oldStart: hunk.oldStart,
+                    oldCount: hunk.oldCount,
+                    newStart: hunk.newStart,
+                    newCount: hunk.newCount,
+                    ...(hunk.header ? { header: hunk.header } : {}),
+                    lines: hunk.lines,
+                    commentOnly: inert.has(index),
+                };
+                origins.set(view, { path: change.filename, index, hunk });
+                return view;
+            });
+            const path = change.filename;
+            const repoPath = context.repoPath;
+            const baseSha = source.baseSha;
+            const diffSource = context.diffContextSource;
+            files.push({
+                path,
+                status,
+                language: detectLanguage(path),
+                hunks,
+                before: async () => (status === 'added' ? undefined : gitShow(repoPath, `${baseSha}:${path}`)),
+                after: async () => {
+                    if (status === 'removed')
+                        return undefined;
+                    return readSourceFileLines(repoPath, path, diffSource)?.join('\n') ?? undefined;
+                },
+            });
+        }
+    }
+    const reviewed = options.skipHunks;
+    const pr = {
+        title: source?.title ?? '',
+        body: source?.body ?? null,
+        base: { ref: source?.baseBranch ?? '', sha: source?.baseSha ?? '' },
+        head: { ref: source?.headBranch ?? '', sha: source?.headSha ?? '' },
+        files,
+        reviewedBefore(_file, hunk) {
+            const origin = origins.get(hunk);
+            return origin !== undefined && (reviewed?.get(origin.path)?.has(origin.index) ?? false);
+        },
+    };
+    return { pr, skippedFiles, origins };
+}
+
+// EXTERNAL MODULE: external "node:fs"
+var external_node_fs_ = __webpack_require__(73024);
+// EXTERNAL MODULE: external "node:path"
+var external_node_path_ = __webpack_require__(76760);
+// EXTERNAL MODULE: external "node:util"
+var external_node_util_ = __webpack_require__(57975);
+// EXTERNAL MODULE: ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/schemas.js + 7 modules
+var schemas = __webpack_require__(51737);
+// EXTERNAL MODULE: ./src/skills/loader.ts
+var loader = __webpack_require__(34691);
+// EXTERNAL MODULE: ./src/triggers/matcher.ts
+var matcher = __webpack_require__(49431);
+// EXTERNAL MODULE: ./src/utils/path.ts
+var path = __webpack_require__(60702);
+// EXTERNAL MODULE: ./src/sdk/extract.ts
+var extract = __webpack_require__(29709);
+// EXTERNAL MODULE: ./src/sdk/retry.ts
+var retry = __webpack_require__(2022);
+// EXTERNAL MODULE: ./src/sdk/runtimes/index.ts + 1 modules
+var runtimes = __webpack_require__(23473);
+// EXTERNAL MODULE: ./src/sdk/verify.ts
+var verify = __webpack_require__(69835);
+;// CONCATENATED MODULE: ./src/sdk/reviewer/toolkit.ts
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const AnswerSchema = schemas/* object */.Ikc({ answer: schemas/* string */.YjP() });
+const MAX_SEARCH_MATCHES = 200;
+const MAX_READ_BYTES = 1_048_576;
+const AGENT_SYSTEM_PROMPT = (/* unused pure expression or super */ null && (`<role>
+You are a Warden reviewer agent. Use read-only tools to inspect the repository. Never change files.
+</role>`));
+/** Fallback criteria for `warden.verify` when the plugin names no skill. */
+function genericVerificationSkill(plugin) {
+    return {
+        name: plugin.name,
+        description: `Findings from the ${plugin.name} reviewer`,
+        prompt: 'Keep findings that describe a real, concrete problem in the changed code.',
+    };
+}
+function formatLogPart(part) {
+    return typeof part === 'string' ? part : inspect(part, { depth: 4, breakLength: Infinity });
+}
+/** Give each finding an id so verification and reporting can track it. */
+function toolkit_withFindingIds(findings) {
+    return findings.map((finding) => ({ ...finding, id: finding.id ?? generateShortId() }));
+}
+/** Build the `warden` toolkit for one reviewer run. */
+function toolkit_createToolkit(input) {
+    const { plugin, context, runner, ledger } = input;
+    const runtimeName = runner.runtime ?? 'pi';
+    const skills = new Map();
+    const queued = (work) => runner.analysisQueue ? runner.analysisQueue.run(work, { signal: runner.abortController?.signal }) : work();
+    const ignored = (path) => isIgnoredPath(path, runner.ignore)
+        || (input.filters?.ignorePaths ?? []).some((pattern) => matchGlob(pattern, path));
+    const resolveSkill = (name) => {
+        let skill = skills.get(name);
+        if (!skill) {
+            const shipped = plugin.root ? join(plugin.root, 'skills', name) : undefined;
+            skill = shipped && existsSync(join(shipped, 'SKILL.md'))
+                ? resolveSkillAsync(shipped)
+                : resolveSkillAsync(name);
+            skills.set(name, skill);
+        }
+        return skill;
+    };
+    const models = {
+        agent: { model: runner.model, maxTurns: runner.maxTurns, effort: runner.effort },
+        auxiliary: { model: runner.auxiliaryModel, effort: runner.auxiliaryEffort },
+    };
+    const prContext = context.pullRequest
+        ? {
+            repository: context.repository.fullName,
+            changedFiles: context.pullRequest.number !== 0 ? context.pullRequest.files.map((f) => f.filename) : [],
+            title: context.pullRequest.title,
+            body: context.pullRequest.body,
+            maxContextFiles: runner.maxContextFiles,
+        }
+        : undefined;
+    const throwIfStopped = () => {
+        const reason = runner.circuitBreaker?.reason;
+        if (reason)
+            throw new SkillRunnerError(reason.message, { code: reason.code });
+        if (runner.abortController?.signal.aborted)
+            throw new SkillRunnerError('Review aborted', { code: 'aborted' });
+    };
+    return {
+        options: input.options,
+        models,
+        settings: input.settings,
+        async readFile(path) {
+            const relative = normalizePath(path);
+            if (!isRepoRelativePath(relative) || ignored(relative))
+                return undefined;
+            const source = context.diffContextSource ?? { type: 'working-tree' };
+            if (source.type === 'working-tree') {
+                const full = join(context.repoPath, relative);
+                try {
+                    if (!existsSync(full) || !statSync(full).isFile() || statSync(full).size > MAX_READ_BYTES)
+                        return undefined;
+                    return readFileSync(full, 'utf-8');
+                }
+                catch {
+                    return undefined;
+                }
+            }
+            const spec = source.type === 'git-index' ? `:${relative}` : `${source.ref}:${relative}`;
+            const result = spawnSync('git', ['show', spec], {
+                cwd: context.repoPath,
+                encoding: 'utf-8',
+                env: { ...process.env, ...GIT_NON_INTERACTIVE_ENV },
+                stdio: ['ignore', 'pipe', 'ignore'],
+                maxBuffer: MAX_READ_BYTES,
+            });
+            return result.status === 0 ? result.stdout : undefined;
+        },
+        async search(text) {
+            if (text.length === 0)
+                return [];
+            const source = context.diffContextSource;
+            const args = ['grep', '-n', '-I', '-F', '--no-color', '-e', text];
+            if (source?.type === 'git-index')
+                args.splice(1, 0, '--cached');
+            if (source?.type === 'git-ref')
+                args.push(source.ref);
+            const result = spawnSync('git', args, {
+                cwd: context.repoPath,
+                encoding: 'utf-8',
+                env: { ...process.env, ...GIT_NON_INTERACTIVE_ENV },
+                stdio: ['ignore', 'pipe', 'ignore'],
+                maxBuffer: 16 * 1024 * 1024,
+            });
+            if (result.status !== 0 || typeof result.stdout !== 'string')
+                return [];
+            const prefix = source?.type === 'git-ref' ? `${source.ref}:` : '';
+            const matches = [];
+            for (const row of result.stdout.split('\n')) {
+                if (matches.length >= MAX_SEARCH_MATCHES)
+                    break;
+                const line = row.startsWith(prefix) ? row.slice(prefix.length) : row;
+                const match = /^(.+?):(\d+):(.*)$/.exec(line);
+                if (!match?.[1] || !match[2])
+                    continue;
+                if (ignored(match[1]))
+                    continue;
+                matches.push({ path: match[1], line: Number(match[2]), text: match[3] ?? '' });
+            }
+            return matches;
+        },
+        async ask(question, options = {}) {
+            throwIfStopped();
+            const model = options.model ?? runner.auxiliaryModel;
+            const result = await queued(() => getRuntime(runtimeName).runAuxiliary({
+                task: 'reviewer_ask',
+                agentName: plugin.name,
+                apiKey: runner.apiKey,
+                prompt: question,
+                schema: AnswerSchema,
+                model,
+                effort: options.effort ?? runner.auxiliaryEffort,
+                maxRetries: runner.auxiliaryMaxRetries,
+            }));
+            ledger.auxiliaryUsage.push({ agent: 'ask', usage: result.usage, model, runtime: runtimeName });
+            if (!result.success) {
+                if (isAuthenticationErrorMessage(result.error)) {
+                    throw new WardenAuthenticationError(undefined, { runtime: runtimeName });
+                }
+                throw new SkillRunnerError(`warden.ask failed: ${result.error}`, { code: 'sdk_error' });
+            }
+            return result.data.answer;
+        },
+        async runAgent(prompt, options = {}) {
+            return Sentry.startSpan({ op: 'reviewer.run_agent', name: `run agent ${plugin.name}`, attributes: { 'warden.plugin.name': plugin.name } }, () => queued(async () => {
+                const runtime = getRuntime(runtimeName);
+                const systemPrompt = options.system ? `${AGENT_SYSTEM_PROMPT}\n\n${options.system}` : AGENT_SYSTEM_PROMPT;
+                const retry = { ...DEFAULT_RETRY_CONFIG, ...runner.retry };
+                let lastError;
+                for (let attempt = 0; attempt <= retry.maxRetries; attempt++) {
+                    throwIfStopped();
+                    try {
+                        const { result, authError } = await runtime.runSkill({
+                            apiKey: runner.apiKey,
+                            systemPrompt,
+                            userPrompt: prompt,
+                            repoPath: context.repoPath,
+                            skillName: `${plugin.name}:agent`,
+                            skillRoot: plugin.root,
+                            options: {
+                                model: options.model ?? runner.model,
+                                maxTurns: options.maxTurns ?? runner.maxTurns,
+                                effort: options.effort ?? runner.effort,
+                                abortController: runner.abortController,
+                            },
+                            providerOptions: getRuntimeProviderOptions(runtimeName, {
+                                pathToClaudeCodeExecutable: runner.pathToClaudeCodeExecutable,
+                            }),
+                        });
+                        if (authError)
+                            throw new WardenAuthenticationError(authError, { runtime: runtimeName });
+                        if (!result)
+                            throw new SkillRunnerError('Agent returned no result', { code: 'sdk_error' });
+                        ledger.agentUsage.push(result.usage);
+                        if (result.responseModel)
+                            ledger.responseModels.push(result.responseModel);
+                        if (result.status === 'success') {
+                            runner.circuitBreaker?.recordSuccess();
+                            return result.text;
+                        }
+                        if (result.errors.some(isAuthenticationErrorMessage)) {
+                            throw new WardenAuthenticationError(undefined, { runtime: runtimeName });
+                        }
+                        const message = `Agent run failed: ${result.errors.join('; ') || result.status}`;
+                        if (result.status === 'provider_error' && attempt < retry.maxRetries) {
+                            lastError = new SkillRunnerError(message, { code: 'provider_unavailable' });
+                        }
+                        else {
+                            throw new SkillRunnerError(message, {
+                                code: result.status === 'turn_limit' ? 'max_turns' : result.status === 'provider_error' ? 'provider_unavailable' : 'sdk_error',
+                            });
+                        }
+                    }
+                    catch (error) {
+                        if (!isRetryableError(error) || attempt >= retry.maxRetries)
+                            throw error;
+                        lastError = error;
+                    }
+                    await sleep(calculateRetryDelay(attempt, retry), runner.abortController?.signal);
+                }
+                throw lastError;
+            }));
+        },
+        async runSkill(name, files) {
+            const skill = await resolveSkill(name);
+            const keep = new Map();
+            for (const file of files) {
+                for (const hunk of file.hunks) {
+                    const origin = input.origins.get(hunk);
+                    if (!origin || origin.path !== file.path) {
+                        throw new Error(`warden.runSkill: hunks must come from pr.files (got one for ${file.path})`);
+                    }
+                    let indexes = keep.get(origin.path);
+                    if (!indexes)
+                        keep.set(origin.path, (indexes = new Set()));
+                    if (!input.skipHunks?.get(origin.path)?.has(origin.index))
+                        indexes.add(origin.index);
+                }
+            }
+            const source = context.pullRequest;
+            if (!source)
+                return [];
+            const changes = source.files.filter((file) => keep.has(file.filename));
+            const skipHunks = new Map();
+            for (const change of changes) {
+                const indexes = keep.get(change.filename) ?? new Set();
+                const total = change.patch ? parsePatch(change.patch).length : 0;
+                const skip = new Set();
+                for (let i = 0; i < total; i++)
+                    if (!indexes.has(i))
+                        skip.add(i);
+                if (skip.size > 0)
+                    skipHunks.set(change.filename, skip);
+            }
+            const report = await runSkill(skill, { ...context, pullRequest: { ...source, files: changes } }, {
+                ...runner,
+                skipHunks,
+                verifyFindings: input.settings.verification.enabled,
+                reviewer: plugin.name,
+            });
+            ledger.skillReports.push(report);
+            return report.findings;
+        },
+        chunk(file) {
+            const raw = file.hunks.flatMap((hunk) => {
+                const origin = input.origins.get(hunk);
+                return origin ? [origin.hunk] : [];
+            });
+            const coalesce = runner.chunking?.coalesce;
+            const split = splitLargeHunks(raw, { maxChunkSize: coalesce?.maxChunkSize });
+            const chunks = coalesce?.enabled === false
+                ? split
+                : coalesceHunks(split, { maxGapLines: coalesce?.maxGapLines, maxChunkSize: coalesce?.maxChunkSize });
+            return chunks.map((hunk) => ({ path: file.path, newStart: hunk.newStart, newCount: hunk.newCount, lines: hunk.lines }));
+        },
+        async verify(findings, skillName) {
+            const candidates = toolkit_withFindingIds(findings);
+            if (!input.settings.verification.enabled || candidates.length === 0)
+                return candidates;
+            const skill = skillName ? await resolveSkill(skillName) : genericVerificationSkill(plugin);
+            const result = await verifyFindings(candidates, {
+                repoPath: context.repoPath,
+                skill,
+                apiKey: runner.apiKey,
+                runtime: runtimeName,
+                model: runner.auxiliaryModel,
+                maxTurns: runner.maxTurns,
+                effort: runner.auxiliaryEffort,
+                abortController: runner.abortController,
+                pathToClaudeCodeExecutable: runner.pathToClaudeCodeExecutable,
+                prContext,
+                onFindingProcessing: runner.callbacks?.onFindingProcessing,
+            });
+            if (result.usage) {
+                ledger.auxiliaryUsage.push({ agent: 'verification', usage: result.usage, model: runner.auxiliaryModel, runtime: runtimeName });
+            }
+            if (result.verifierRejections)
+                ledger.verifierRejections.push(result.verifierRejections);
+            return result.findings;
+        },
+        log(...parts) {
+            const line = parts.map(formatLogPart).join(' ');
+            logger.info(line, { 'warden.plugin.name': plugin.name });
+            input.onLog?.(line);
+        },
+    };
+}
+
+;// CONCATENATED MODULE: ./src/sdk/reviewer/run.ts
+
+
+
+
+
+
+
+
+
+/** Keep findings that point into a reviewed file. Returns the kept findings and how many were dropped. */
+function keepFindingsInFiles(findings, paths) {
+    const kept = [];
+    let dropped = 0;
+    for (const finding of findings) {
+        if (finding.location && !paths.has(finding.location.path)) {
+            dropped++;
+            continue;
+        }
+        const extra = finding.additionalLocations?.filter((location) => paths.has(location.path));
+        kept.push(extra && extra.length !== finding.additionalLocations?.length
+            ? { ...finding, additionalLocations: extra.length > 0 ? extra : undefined }
+            : finding);
+    }
+    return { kept, dropped };
+}
+/** Validate the findings a reviewer returned, so a plugin bug fails the run instead of a comment. */
+function validateFindings(plugin, findings) {
+    if (!Array.isArray(findings)) {
+        throw new SkillRunnerError(`Warden plugin "${plugin.name}" review must return { findings: [...] }`, { code: 'sdk_error' });
+    }
+    return withFindingIds(findings).map((finding, index) => {
+        const parsed = FindingSchema.safeParse(finding);
+        if (!parsed.success) {
+            throw new SkillRunnerError(`Warden plugin "${plugin.name}" returned an invalid finding at index ${index}: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`, { code: 'sdk_error' });
+        }
+        return parsed.data;
+    });
+}
+/** Count hunks the reviewer was given but left out of `covered`, ignoring hunks reviewed before. */
+function countUncovered(pr, covered) {
+    if (!covered)
+        return 0;
+    const seen = new Set(covered.flatMap((file) => file.hunks));
+    let uncovered = 0;
+    for (const file of pr.files) {
+        for (const hunk of file.hunks) {
+            if (!seen.has(hunk) && !pr.reviewedBefore(file, hunk))
+                uncovered++;
+        }
+    }
+    return uncovered;
+}
+/**
+ * Run a plugin reviewer on a pull request and return a skill report, so the
+ * rest of Warden (comments, check runs, dedupe, incremental review) treats
+ * it like a skill. Warden applies ignore rules and size limits before the
+ * reviewer runs, and drops findings that point outside the reviewed files
+ * after it returns. The caller applies trigger path filters to `context`.
+ */
+async function runReviewer(plugin, context, options = {}) {
+    if (!plugin.review) {
+        throw new SkillRunnerError(`Warden plugin "${plugin.name}" has no review function`, { code: 'skill_resolution_failed' });
+    }
+    const review = plugin.review.bind(plugin);
+    const pluginOptions = parseWardenPluginOptions(plugin, options.pluginOptions);
+    if (options.captureTraces) {
+        ensureLocalTracing();
+    }
+    return Sentry.startSpan({
+        op: 'skill.run',
+        name: `run ${plugin.name}`,
+        attributes: {
+            'gen_ai.agent.name': plugin.name,
+            'warden.plugin.name': plugin.name,
+            ...(options.pluginVersion ? { 'warden.plugin.version': options.pluginVersion } : {}),
+            ...(options.triggerName ? { 'warden.trigger.name': options.triggerName } : {}),
+            'warden.file.count': context.pullRequest?.files.length ?? 0,
+        },
+    }, async (span) => {
+        const startTime = Date.now();
+        const runner = { ...options, abortController: options.abortController ?? new AbortController() };
+        const prepared = preparePullRequest(context, {
+            ignore: options.ignore,
+            scan: options.scan,
+            chunking: options.chunking,
+            skipHunks: options.skipHunks,
+        });
+        const { pr } = prepared;
+        const settings = { ...options.settings, verification: { enabled: options.verifyFindings !== false } };
+        const ledger = { agentUsage: [], auxiliaryUsage: [], skillReports: [], verifierRejections: [], responseModels: [] };
+        const runtime = options.runtime ?? 'pi';
+        if (pr.files.length === 0) {
+            span.setAttribute('warden.finding.count', 0);
+            return {
+                skill: plugin.name,
+                summary: 'No code changes to analyze',
+                findings: [],
+                usage: emptyUsage(),
+                durationMs: Date.now() - startTime,
+                model: options.model,
+                runtime,
+                ...(prepared.skippedFiles.length > 0 ? { skippedFiles: prepared.skippedFiles } : {}),
+                plugin: { name: plugin.name, ...(options.pluginVersion ? { version: options.pluginVersion } : {}), droppedFindings: 0, uncoveredHunks: 0 },
+            };
+        }
+        const warden = createToolkit({
+            plugin,
+            options: pluginOptions,
+            context,
+            origins: prepared.origins,
+            skipHunks: options.skipHunks,
+            filters: options.filters,
+            settings,
+            runner,
+            ledger,
+            onLog: options.onLog,
+        });
+        const result = await review(pr, warden);
+        const findings = validateFindings(plugin, result?.findings);
+        const { kept, dropped } = keepFindingsInFiles(findings, new Set(pr.files.map((file) => file.path)));
+        const uncoveredHunks = countUncovered(pr, result.covered);
+        const inner = ledger.skillReports;
+        const skippedFiles = mergeSkippedFiles(prepared.skippedFiles, inner.flatMap((report) => report.skippedFiles ?? []));
+        const hunkFailures = inner.flatMap((report) => report.hunkFailures ?? []);
+        const traces = inner.flatMap((report) => report.traces ?? []);
+        const failedHunks = sum(inner.map((report) => report.failedHunks ?? 0));
+        const failedExtractions = sum(inner.map((report) => report.failedExtractions ?? 0));
+        const gateSkipped = sum(inner.map((report) => report.hunkGate?.skippedHunks ?? 0));
+        const rejections = [...inner.flatMap((report) => report.verifierRejections ?? []), ...ledger.verifierRejections];
+        let auxiliaryUsage = aggregateAuxiliaryUsage(ledger.auxiliaryUsage);
+        let auxiliaryAttribution = aggregateAuxiliaryUsageAttribution(ledger.auxiliaryUsage);
+        for (const report of inner) {
+            auxiliaryUsage = mergeAuxiliaryUsage(auxiliaryUsage, report.auxiliaryUsage);
+            auxiliaryAttribution = mergeAuxiliaryUsageAttribution(auxiliaryAttribution, report.auxiliaryUsageAttribution);
+        }
+        const models = [...ledger.responseModels, ...inner.flatMap((report) => (report.model ? [report.model] : []))];
+        const report = {
+            skill: plugin.name,
+            summary: generateSummary(plugin.name, kept),
+            findings: kept,
+            usage: aggregateUsage([...ledger.agentUsage, ...inner.map((r) => r.usage ?? emptyUsage())]),
+            durationMs: Date.now() - startTime,
+            model: resolveResponseModel(models, options.model),
+            runtime,
+            files: buildFileReports(pr.files.map((file) => ({ filename: file.path })), kept),
+            plugin: {
+                name: plugin.name,
+                ...(options.pluginVersion ? { version: options.pluginVersion } : {}),
+                droppedFindings: dropped,
+                uncoveredHunks,
+            },
+            ...(skippedFiles.length > 0 && { skippedFiles }),
+            ...(gateSkipped > 0 && { hunkGate: { skippedHunks: gateSkipped, pushScoped: inner.some((r) => r.hunkGate?.pushScoped) } }),
+            ...(failedHunks > 0 && { failedHunks }),
+            ...(failedExtractions > 0 && { failedExtractions }),
+            ...(hunkFailures.length > 0 && { hunkFailures }),
+            ...(options.captureTraces && traces.length > 0 && { traces }),
+            ...(auxiliaryUsage && { auxiliaryUsage }),
+            ...(auxiliaryAttribution && { auxiliaryUsageAttribution: auxiliaryAttribution }),
+            ...(rejections.length > 0 && {
+                verifierRejections: {
+                    count: sum(rejections.map((r) => r.count)),
+                    reasons: rejections.flatMap((r) => r.reasons),
+                },
+            }),
+        };
+        span.setAttribute('warden.finding.count', kept.length);
+        span.setAttribute('warden.plugin.dropped_findings', dropped);
+        span.setAttribute('warden.plugin.uncovered_hunks', uncoveredHunks);
+        emitSkillMetrics(report);
+        return report;
+    });
+}
+function sum(values) {
+    return values.reduce((total, value) => total + value, 0);
+}
+function mergeSkippedFiles(outer, inner) {
+    const seen = new Set(outer.map((file) => `${file.filename}\0${file.reason}`));
+    const merged = [...outer];
+    for (const file of inner) {
+        const key = `${file.filename}\0${file.reason}`;
+        if (!seen.has(key)) {
+            seen.add(key);
+            merged.push(file);
+        }
+    }
+    return merged;
+}
+
+
+/***/ }),
+
 /***/ 45452:
 /***/ ((module, __webpack_exports__, __webpack_require__) => {
 
@@ -16820,12 +17602,13 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _prompt_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(12204);
 /* harmony import */ var _extract_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(29709);
 /* harmony import */ var _json_output_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(81572);
-/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(71033);
+/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(97261);
 /* harmony import */ var _verify_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(69835);
 /* harmony import */ var _post_process_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(10048);
 /* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(97712);
 /* harmony import */ var _local_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(55623);
-/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(23473);
+/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(91973);
+/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(23473);
 var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_local_js__WEBPACK_IMPORTED_MODULE_12__]);
 _local_js__WEBPACK_IMPORTED_MODULE_12__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
 /**
@@ -16864,6 +17647,7 @@ _local_js__WEBPACK_IMPORTED_MODULE_12__ = (__webpack_async_dependencies__.then ?
 
 
 // Re-export analysis functions
+
 
 
 // Re-export runtime registry and adapter contracts
@@ -17430,7 +18214,7 @@ function getRuntimeProviderOptions(name, options) {
 /* harmony export */   oj: () => (/* binding */ applyScanPolicy),
 /* harmony export */   vC: () => (/* binding */ getPrePatchFileSkip)
 /* harmony export */ });
-/* unused harmony export getFileLimitSkip */
+/* unused harmony exports isIgnoredPath, getFileLimitSkip */
 /* harmony import */ var node_child_process__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(31421);
 /* harmony import */ var node_child_process__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_child_process__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(73024);
@@ -17569,6 +18353,10 @@ function ignoredByBuiltinOrUser(filename, config, includeBuiltins = true) {
             : { filename, reason: 'ignored:user', pattern };
     }
     return skip;
+}
+/** Whether built-in or user ignore rules exclude a repository path. */
+function isIgnoredPath(filename, config) {
+    return ignoredByBuiltinOrUser(filename, config) !== undefined;
 }
 function filePathFor(repoPath, filename) {
     const root = (0,node_path__WEBPACK_IMPORTED_MODULE_2__.resolve)(repoPath);
