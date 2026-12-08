@@ -31,9 +31,6 @@ export type SkillRunStatus =
   | 'aborted'
   | 'structured_output_error';
 
-/** Turn cap a skill run gets when its config sets no maxTurns. */
-export const DEFAULT_MAX_TURNS = 50;
-
 /** Run limit that can make an agent wrap up. Cost and token limits can join later. */
 export type WrapUpLimit = 'turns';
 

@@ -932,28 +932,6 @@ describe('analyzeFile', () => {
       return runSkill;
     }
 
-    it('tells the agent its turn budget and passes the same budget to the runtime', async () => {
-      const runSkill = mockFinalTurn('{"findings":[]}', { success: false, error: 'unused' });
-
-      await analyzeFile(skill, makePreparedFile(), '/tmp/repo', { maxTurns: 30 });
-
-      expect(runSkill).toHaveBeenCalledWith(expect.objectContaining({
-        userPrompt: expect.stringMatching(/<turn_budget>\nYou have 30 turns\..*\nAfter your tool results you may get a `Budget remaining:` status/),
-        options: expect.objectContaining({ maxTurns: 30 }),
-      }));
-    });
-
-    it('states the default budget when the skill sets no maxTurns', async () => {
-      const runSkill = mockFinalTurn('{"findings":[]}', { success: false, error: 'unused' });
-
-      await analyzeFile(skill, makePreparedFile(), '/tmp/repo', {});
-
-      expect(runSkill).toHaveBeenCalledWith(expect.objectContaining({
-        userPrompt: expect.stringContaining('You have 50 turns.'),
-        options: expect.objectContaining({ maxTurns: 50 }),
-      }));
-    });
-
     it('keeps findings returned in the final turn after the limit', async () => {
       mockFinalTurn(
         JSON.stringify({ findings: [{ ...makeFinding(1), location: { path: 'src/example.ts', startLine: 1 } }] }),

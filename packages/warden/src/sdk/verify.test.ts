@@ -418,18 +418,6 @@ describe('verifyFindings', () => {
     }));
   });
 
-  it('tells the verifier the turn budget it runs with', async () => {
-    const runtime = mockRuntime('{"verdict":"keep"}');
-    vi.mocked(getRuntime).mockReturnValue(runtime);
-
-    await verifyFindings([makeFinding()], { repoPath: '/repo', skill: makeSkill(), maxTurns: 30 });
-
-    expect(runtime.runSkill).toHaveBeenCalledWith(expect.objectContaining({
-      userPrompt: expect.stringMatching(/<turn_budget>\nYou have 30 turns\..*\nAfter your tool results you may get a `Budget remaining:` status/),
-      options: expect.objectContaining({ maxTurns: 30 }),
-    }));
-  });
-
   it('omits verifierRejections when nothing is rejected', async () => {
     const runtime = mockRuntime('{"verdict":"keep"}');
     vi.mocked(getRuntime).mockReturnValue(runtime);

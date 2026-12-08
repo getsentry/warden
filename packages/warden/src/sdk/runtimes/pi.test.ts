@@ -512,17 +512,16 @@ describe('piRuntime.runSkill', () => {
       return { result: response?.result, agentSpan };
     }
 
-    it('reports the remaining budget before every request after a tool turn', async () => {
-      const { agentSpan } = await runWithTurns(30, [toolUseMessage, toolUseMessage, findingsMessage]);
+    it('says nothing about the budget while the limit is far away', async () => {
+      const { result, agentSpan } = await runWithTurns(30, [toolUseMessage, toolUseMessage, findingsMessage]);
 
-      expect(steeredText()).toEqual([
-        'Budget remaining:\n- this run: 29 turns including this one',
-        'Budget remaining:\n- this run: 28 turns including this one',
-      ]);
-      expect(agentSpan?.attributes?.['warden.sdk.budget_report']).toBe(true);
+      expect(piMocks.session.agent.steer).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ status: 'success', numTurns: 3 });
+      expect(result?.wrapUp).toBeUndefined();
+      expect(agentSpan?.attributes?.['warden.sdk.wrap_up']).toBeUndefined();
     });
 
-    it('appends each status without changing earlier messages', async () => {
+    it('counts down only near the limit, appending without changing earlier messages', async () => {
       // Mirror Pi's loop: the prompt, each assistant turn, its tool results,
       // then any steering message, in order. Snapshot what each request sees.
       const context: unknown[] = [];
@@ -530,9 +529,10 @@ describe('piRuntime.runSkill', () => {
       piMocks.session.agent.steer.mockImplementation((message: unknown) => {
         context.push(message);
       });
+      const turns = [...Array.from({ length: 9 }, () => toolUseMessage), findingsMessage];
       piMocks.session.prompt.mockImplementation(async (prompt: string) => {
         context.push({ role: 'user', content: prompt });
-        for (const turn of [toolUseMessage, toolUseMessage, toolUseMessage, findingsMessage]) {
+        for (const turn of turns) {
           requests.push(context.map((message) => JSON.stringify(message)));
           context.push(turn);
           const toolResult = { role: 'toolResult', toolCallId: 'tool-1', content: [{ type: 'text', text: 'ok' }] };
@@ -544,21 +544,25 @@ describe('piRuntime.runSkill', () => {
 
       await piRuntime.runSkill({
         ...baseSkillRequest(),
-        options: { model: 'openai/gpt-test', maxTurns: 30 },
+        options: { model: 'openai/gpt-test', maxTurns: 10 },
       });
 
-      expect(requests).toHaveLength(4);
+      expect(requests).toHaveLength(10);
+      const lastText = (request: string[]): string | undefined =>
+        (JSON.parse(request.at(-1)!) as { content?: { text: string }[] }).content?.[0]?.text;
       for (let i = 1; i < requests.length; i++) {
-        const previous = requests[i - 1]!;
-        const current = requests[i]!;
         // Earlier messages, including the first user message and earlier
         // statuses, are byte-identical: the request only grows at the end.
-        expect(current.slice(0, previous.length)).toEqual(previous);
-        // Each round ends with its own status after the latest tool results.
-        expect(JSON.parse(current.at(-2)!)).toMatchObject({ role: 'toolResult' });
-        expect(JSON.parse(current.at(-1)!).content[0].text)
-          .toBe(`Budget remaining:\n- this run: ${30 - i} turns including this one`);
+        expect(requests[i]!.slice(0, requests[i - 1]!.length)).toEqual(requests[i - 1]);
       }
+      // No status until two turns are left (a fifth of 10), then one per round.
+      for (let i = 1; i <= 7; i++) {
+        expect(JSON.parse(requests[i]!.at(-1)!)).toMatchObject({ role: 'toolResult' });
+      }
+      expect(lastText(requests[8]!)).toMatch(
+        /^Budget remaining:\n- this run: 2 turns including this one\n\nYou are close to your 10-turn budget\. Stop exploring/,
+      );
+      expect(lastText(requests[9]!)).toBe('Budget remaining:\n- this run: 1 turn including this one');
     });
 
     it('warns the agent a fifth of the budget before the limit', async () => {
@@ -567,8 +571,7 @@ describe('piRuntime.runSkill', () => {
         findingsMessage,
       ]);
 
-      expect(steeredText().slice(-2)).toEqual([
-        'Budget remaining:\n- this run: 3 turns including this one',
+      expect(steeredText()).toEqual([
         expect.stringMatching(/^Budget remaining:\n- this run: 2 turns including this one\n\nYou are close to your 10-turn budget\. Stop exploring/),
       ]);
       expect(piMocks.session.abort).not.toHaveBeenCalled();

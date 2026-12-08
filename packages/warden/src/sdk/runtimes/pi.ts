@@ -68,7 +68,6 @@ import type {
   WrapUp,
   WrapUpLimit,
 } from './types.js';
-import { DEFAULT_MAX_TURNS } from './types.js';
 
 const READ_ONLY_TOOLS: ToolName[] = ['Read', 'Grep', 'Glob'];
 const MUTATING_TOOLS: ToolName[] = ['Write', 'Edit', 'Bash'];
@@ -564,11 +563,11 @@ function turnsRemaining(turnsLeft: number): string {
 }
 
 /**
- * Status appended after each tool turn's results, before the next model
- * request, modeled on Anthropic's task budget countdown and Pydantic AI's
- * ReportRemainingBudget. It is plain status: limits are enforced separately.
- * Each status is a new message and earlier ones are never rewritten, so the
- * cached prefix stays intact. A wrap-up notice rides in the same message
+ * Status appended after a tool turn's results once a limit is near, before
+ * the next model request, in the format of Pydantic AI's ReportRemainingBudget.
+ * It is not shown earlier: announcing the budget up front made agents explore
+ * more. Each status is a new message and earlier ones are never rewritten, so
+ * the cached prefix stays intact. A wrap-up notice rides in the same message
  * because Pi delivers one steering message per turn.
  */
 function budgetMessage(headroom: LimitHeadroom, notice?: string): string {
@@ -899,11 +898,12 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
           // invalidates the provider's cached message prefix.
           wrapUp = { stage: 'final_turn', limit: headroom.limit };
           steer(budgetMessage(headroom, finalTurnMessage(headroom)));
-        } else if (headroom.turnsLeft <= headroom.warnAt && !wrapUp) {
+        } else if (headroom.turnsLeft <= headroom.warnAt) {
+          // Say nothing about the budget until the limit is near, then count
+          // down each turn. The first status carries the wrap-up warning.
+          const notice = wrapUp ? undefined : wrapUpWarningMessage(headroom);
           wrapUp = { stage: 'warned', limit: headroom.limit };
-          steer(budgetMessage(headroom, wrapUpWarningMessage(headroom)));
-        } else {
-          steer(budgetMessage(headroom));
+          steer(budgetMessage(headroom, notice));
         }
       }
     });
@@ -1135,7 +1135,7 @@ export const piRuntime: Runtime = {
       tools,
       allowMutatingTools,
     } = request;
-    const { maxTurns = DEFAULT_MAX_TURNS, model, effort, abortController } = options;
+    const { maxTurns = 50, model, effort, abortController } = options;
     const skillTools = resolvePiSkillTools(tools, allowMutatingTools);
 
     return startTracedSpan(
@@ -1149,7 +1149,6 @@ export const piRuntime: Runtime = {
           'gen_ai.agent.name': skillName,
           ...(model ? { 'gen_ai.request.model': model } : {}),
           'warden.request.max_turns': maxTurns,
-          'warden.sdk.budget_report': true,
         },
       },
       async (span) => {

@@ -7,7 +7,6 @@ import {
   buildChangedFilesSection,
   buildJsonOutputSection,
   buildPullRequestContextSection,
-  buildTurnBudgetSection,
   joinPromptSections,
   type PromptPRContext,
 } from './prompt-sections.js';
@@ -107,8 +106,7 @@ You can read files from ${dirList} subdirectories using the Read tool with the f
 export function buildHunkUserPrompt(
   skill: SkillDefinition,
   hunkCtx: HunkWithContext,
-  prContext?: PRPromptContext,
-  maxTurns?: number
+  prContext?: PRPromptContext
 ): string {
   return joinPromptSections([
     `<task>
@@ -120,6 +118,5 @@ Analyze this code change according to the "${skill.name}" skill criteria.
     `<scope_reminder>
 Only report findings that are explicitly covered by the skill instructions. Do not report general code quality issues, bugs, or improvements unless the skill specifically asks for them. Return an empty findings array if no issues match the skill's criteria.
 </scope_reminder>`,
-    buildTurnBudgetSection(maxTurns),
   ]);
 }

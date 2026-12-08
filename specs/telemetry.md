@@ -154,9 +154,8 @@ The `gen_ai.invoke_agent` span on `executeQuery()` carries attributes for Sentry
 | `warden.sdk.duration_ms` | `resultMessage.duration_ms` |
 | `warden.sdk.duration_api_ms` | `resultMessage.duration_api_ms` |
 | `warden.sdk.num_turns` | `resultMessage.num_turns` |
-| `warden.sdk.wrap_up` | Pi only. `warned` when the agent was told to wrap up and finished on its own; `final_turn` when it reached a limit and answered in one extra turn without tools. Unset otherwise. |
+| `warden.sdk.wrap_up` | Pi only. `warned` when the agent got the near-limit `Budget remaining` status and wrap-up warning and finished on its own; `final_turn` when it reached a limit and answered in one extra turn without tools. Unset when the agent never got near a limit, which also means it was never shown its budget. |
 | `warden.sdk.wrap_up.limit` | Pi only. The limit that triggered the wrap-up. Only `turns` today. |
-| `warden.sdk.budget_report` | Pi only. `true` when the agent got a `Budget remaining` status, with the turns left, before every request after a tool turn. |
 
 ### Per-turn `gen_ai.chat` attributes
 

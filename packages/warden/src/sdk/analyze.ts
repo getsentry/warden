@@ -15,7 +15,6 @@ import type { ExtractFindingsResult } from './extract.js';
 import { postProcessFindings } from './post-process.js';
 import { buildFileReports } from './report-files.js';
 import { getRuntime, getRuntimeProviderOptions } from './runtimes/index.js';
-import { DEFAULT_MAX_TURNS } from './runtimes/types.js';
 import type { SkillRunResult } from './runtimes/index.js';
 import {
   LARGE_PROMPT_THRESHOLD_CHARS,
@@ -351,8 +350,7 @@ async function analyzeHunk(
       const traceRecorder = options.captureTraces ? startTraceRecorder(span) : undefined;
 
       const systemPrompt = buildHunkSystemPrompt(skill, options.historicalEvidence);
-      const maxTurns = options.maxTurns ?? DEFAULT_MAX_TURNS;
-      const userPrompt = buildHunkUserPrompt(skill, hunkCtx, prContext, maxTurns);
+      const userPrompt = buildHunkUserPrompt(skill, hunkCtx, prContext);
 
       // Report prompt size information
       const systemChars = systemPrompt.length;
@@ -433,7 +431,7 @@ async function analyzeHunk(
             parentSpan: span,
             traceRecorder,
             options: {
-              maxTurns,
+              maxTurns: options.maxTurns,
               model: options.model,
               effort: options.effort,
               abortController: options.abortController,
