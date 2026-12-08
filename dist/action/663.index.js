@@ -1376,16 +1376,16 @@ const UNSUPPORTED_TOOLS = ['WebFetch', 'WebSearch'];
 const DEFAULT_PI_PROVIDER_MAX_RETRIES = 2;
 const PI_SKILL_PROVIDER_MAX_RETRIES = 0;
 /**
- * Output cap for each skill model turn. Healthy turns stay far below it.
- * Without it, Pi requests the model's whole output limit, so a reasoning
- * runaway can spend hundreds of thousands of tokens on one hunk.
+ * Default output cap for each skill model turn. Healthy turns stay far below
+ * it. Without a cap, Pi requests the model's whole output limit, so a
+ * reasoning runaway can spend hundreds of thousands of tokens on one hunk.
  */
-const PI_SKILL_MAX_OUTPUT_TOKENS = 32_000;
+const DEFAULT_PI_SKILL_MAX_OUTPUT_TOKENS = 32_000;
 /**
- * Deadline for one skill model turn. Some providers keep reasoning past the
- * requested cap, so this bounds a runaway without trusting the provider.
+ * Default deadline for one skill model turn. Some providers keep reasoning
+ * past the requested cap, so this bounds a runaway without trusting the provider.
  */
-const PI_SKILL_TURN_TIMEOUT_MS = 5 * 60_000;
+const DEFAULT_PI_SKILL_TURN_TIMEOUT_MS = 5 * 60_000;
 const PI_MODEL_REFRESH_TIMEOUT_MS = 15_000;
 /** Most turns of warning a skill run gets before its budget runs out. */
 const MAX_WRAP_UP_WARNING_TURNS = 5;
@@ -2243,7 +2243,7 @@ const piRuntime = {
     name: 'pi',
     async runSkill(request) {
         const { systemPrompt, userPrompt, repoPath, apiKey, options, skillName, tools, allowMutatingTools, } = request;
-        const { maxTurns = 50, model, effort, abortController } = options;
+        const { maxTurns = 50, maxOutputTokens = DEFAULT_PI_SKILL_MAX_OUTPUT_TOKENS, turnTimeoutMs = DEFAULT_PI_SKILL_TURN_TIMEOUT_MS, model, effort, abortController, } = options;
         const skillTools = resolvePiSkillTools(tools, allowMutatingTools);
         return (0,sentry_trace/* startTracedSpan */.wZ)({
             op: 'gen_ai.invoke_agent',
@@ -2254,7 +2254,7 @@ const piRuntime = {
                 'gen_ai.provider.name': (0,otel/* genAiProviderName */.Jo)('pi', model),
                 'gen_ai.agent.name': skillName,
                 ...(model ? { 'gen_ai.request.model': model } : {}),
-                'gen_ai.request.max_tokens': PI_SKILL_MAX_OUTPUT_TOKENS,
+                'gen_ai.request.max_tokens': maxOutputTokens,
                 'warden.request.max_turns': maxTurns,
             },
         }, async (span) => {
@@ -2271,8 +2271,8 @@ const piRuntime = {
                     legacyAnthropicApiKey: apiKey,
                     toolNames: skillTools.toolNames,
                     maxTurns,
-                    maxTokens: PI_SKILL_MAX_OUTPUT_TOKENS,
-                    turnTimeout: PI_SKILL_TURN_TIMEOUT_MS,
+                    maxTokens: maxOutputTokens,
+                    turnTimeout: turnTimeoutMs,
                     effort,
                     maxRetries: PI_SKILL_PROVIDER_MAX_RETRIES,
                     abortController,
@@ -2280,7 +2280,7 @@ const piRuntime = {
                     traceRecorder: request.traceRecorder,
                 });
                 run.warnings.unshift(...skillTools.warnings);
-                const result = normalizePiResult(run, PI_SKILL_MAX_OUTPUT_TOKENS);
+                const result = normalizePiResult(run, maxOutputTokens);
                 if (result) {
                     if (run.lastAssistant?.provider) {
                         span.setAttribute('gen_ai.provider.name', run.lastAssistant.provider);
