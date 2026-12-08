@@ -219,6 +219,17 @@ fields=timestamp,span.op,span_id,span.duration,code.file.path,warden.hunk.line_r
 sort=timestamp
 ```
 
+Incremental review outcomes for a skill. A high `not_saved` count, or
+`matched` lines whose `carried_hunk_count` stays near zero, means later
+pushes re-review code that was already reviewed.
+
+```text
+dataset=logs query='message:"Incremental review" gen_ai.agent.name:"<skill_name>"'
+fields=timestamp,trace_id,vcs.repository.name,warden.trigger.name,warden.incremental.outcome,warden.incremental.reason,warden.incremental.hunk_count,warden.incremental.carried_hunk_count
+aggregate=count() by warden.incremental.outcome,warden.incremental.reason
+sort=-timestamp
+```
+
 ## Domains
 
 ### Workflow Entry

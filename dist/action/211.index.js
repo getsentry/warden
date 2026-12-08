@@ -1272,6 +1272,7 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 /* harmony export */   GR: () => (/* binding */ feedbackDelivered),
 /* harmony export */   P7: () => (/* binding */ createIncrementalBaselineSource),
 /* harmony export */   SW: () => (/* binding */ hasOpenCarriedComment),
+/* harmony export */   Tq: () => (/* binding */ logIncremental),
 /* harmony export */   VI: () => (/* binding */ gateCoveredEverything),
 /* harmony export */   Z5: () => (/* binding */ collectCarriedRanges),
 /* harmony export */   _W: () => (/* binding */ gateScopeMarker),
@@ -1284,6 +1285,7 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 /* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
 /* harmony import */ var _event_context_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(58147);
 /* harmony import */ var _utils_version_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(56317);
+/* harmony import */ var _sentry_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(30340);
 /**
  * Incremental PR review.
  *
@@ -1309,10 +1311,31 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 
 
 
+
 const EXTERNAL_ID_PREFIX = 'warden-incremental:v1:';
 const SCOPE_ID_PREFIX = 'warden-scope:v1:';
 /** Earlier PR commits searched for a baseline check, newest first. */
 const MAX_BASELINE_COMMITS = 10;
+/**
+ * Log an incremental review outcome to the Action log and to Sentry Logs.
+ * Sentry captures only console warnings and errors, so the plain Action line
+ * never reaches it; the structured log does, with attributes that let a
+ * query count outcomes and reasons per skill.
+ */
+function logIncremental(message, fields) {
+    console.log(`Incremental review: ${fields.trigger}: ${message}`);
+    _sentry_js__WEBPACK_IMPORTED_MODULE_4__/* .logger */ .vF.info('Incremental review', {
+        'warden.trigger.name': fields.trigger,
+        'gen_ai.agent.name': fields.skill,
+        'warden.incremental.outcome': fields.outcome,
+        ...(fields.reason !== undefined && { 'warden.incremental.reason': fields.reason }),
+        ...(fields.baselineSha !== undefined && { 'warden.incremental.baseline_sha': fields.baselineSha }),
+        ...(fields.hunkCount !== undefined && { 'warden.incremental.hunk_count': fields.hunkCount }),
+        ...(fields.carriedHunkCount !== undefined && {
+            'warden.incremental.carried_hunk_count': fields.carriedHunkCount,
+        }),
+    });
+}
 function sha256(value) {
     return (0,node_crypto__WEBPACK_IMPORTED_MODULE_0__.createHash)('sha256').update(value).digest('hex');
 }
@@ -1344,10 +1367,12 @@ function planIncrementalReview(files, reviewed) {
     const remaining = new Map(reviewed);
     const skipHunks = new Map();
     const carriedRanges = [];
+    let hunkCount = 0;
     for (const file of files) {
         if (!file.patch)
             continue;
         (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_1__/* .parsePatch */ .iz)(file.patch).forEach((hunk, index) => {
+            hunkCount++;
             const key = hunkFingerprint(file.filename, hunk.lines);
             const available = remaining.get(key) ?? 0;
             if (available === 0)
@@ -1366,7 +1391,7 @@ function planIncrementalReview(files, reviewed) {
             });
         });
     }
-    return { skipHunks, carriedRanges };
+    return { skipHunks, carriedRanges, hunkCount };
 }
 /**
  * Fingerprint a skill run's config.
@@ -1437,14 +1462,20 @@ function plural(count, noun) {
  */
 function gateIncompleteReason(report) {
     if (report.error)
-        return 'the run failed';
-    if ((report.failedHunks ?? 0) > 0)
-        return `${plural(report.failedHunks ?? 0, 'hunk')} failed to analyze`;
+        return { code: 'run_failed', message: 'the run failed' };
+    if ((report.failedHunks ?? 0) > 0) {
+        return { code: 'hunks_failed', message: `${plural(report.failedHunks ?? 0, 'hunk')} failed to analyze` };
+    }
     if ((report.failedExtractions ?? 0) > 0) {
-        return `findings could not be read for ${plural(report.failedExtractions ?? 0, 'hunk')}`;
+        return {
+            code: 'extractions_failed',
+            message: `findings could not be read for ${plural(report.failedExtractions ?? 0, 'hunk')}`,
+        };
     }
     const skipped = report.skippedFiles?.find((file) => !PATH_ONLY_SKIPS.has(file.reason));
-    return skipped ? `${skipped.filename} was skipped (${skipped.reason})` : undefined;
+    return skipped
+        ? { code: 'file_skipped', message: `${skipped.filename} was skipped (${skipped.reason})` }
+        : undefined;
 }
 /**
  * Why a run cannot be a baseline for the next push, or undefined when it
@@ -1458,11 +1489,13 @@ function incompleteReason(report) {
     if (gateReason)
         return gateReason;
     const gateSkipped = report.hunkGate?.skippedHunks ?? 0;
-    if (gateSkipped > 0)
-        return `the skill gate skipped ${plural(gateSkipped, 'hunk')}`;
+    if (gateSkipped > 0) {
+        return { code: 'gate_skipped_hunks', message: `the skill gate skipped ${plural(gateSkipped, 'hunk')}` };
+    }
     const uncovered = report.plugin?.uncoveredHunks ?? 0;
-    if (uncovered > 0)
-        return `the reviewer left ${plural(uncovered, 'hunk')} out of covered`;
+    if (uncovered > 0) {
+        return { code: 'uncovered_hunks', message: `the reviewer left ${plural(uncovered, 'hunk')} out of covered` };
+    }
     return undefined;
 }
 /** Whether a run analyzed every hunk its gate passed. See `gateIncompleteReason`. */
@@ -1543,6 +1576,7 @@ function createIncrementalBaselineSource(octokit, options) {
     const warn = options.warn ?? ((message) => console.warn(message));
     let baselineShas;
     const indexes = new Map();
+    /** Marked checks by key, or undefined when the checks could not be read. */
     const findBaselineShas = async () => {
         const found = new Map();
         try {
@@ -1583,6 +1617,7 @@ function createIncrementalBaselineSource(octokit, options) {
         }
         catch (error) {
             warn(`Incremental review: could not read earlier Warden checks, reviewing the full PR: ${error}`);
+            return undefined;
         }
         return found;
     };
@@ -1606,22 +1641,27 @@ function createIncrementalBaselineSource(octokit, options) {
     return {
         async baselineFor(externalId, trustedApp) {
             baselineShas ??= findBaselineShas();
-            const sha = (await baselineShas).get(baselineKey(externalId, trustedApp))?.sha;
+            const found = await baselineShas;
+            if (!found)
+                return { reason: 'checks_unreadable' };
+            const sha = found.get(baselineKey(externalId, trustedApp))?.sha;
             if (!sha)
-                return undefined;
+                return { reason: 'no_matching_check' };
             let index = indexes.get(sha);
             if (!index) {
                 index = loadIndex(sha);
                 indexes.set(sha, index);
             }
             const reviewed = await index;
-            return reviewed ? { sha, reviewed } : undefined;
+            return reviewed ? { baseline: { sha, reviewed } } : { reason: 'diff_unreadable' };
         },
         async lastCoveredSha(marker, trustedApp) {
             if (!marker.startsWith(SCOPE_ID_PREFIX))
                 return undefined;
             baselineShas ??= findBaselineShas();
             const found = await baselineShas;
+            if (!found)
+                return undefined;
             const fingerprint = marker.slice(SCOPE_ID_PREFIX.length);
             const matches = [SCOPE_ID_PREFIX, EXTERNAL_ID_PREFIX]
                 .map((prefix) => found.get(baselineKey(`${prefix}${fingerprint}`, trustedApp)))
@@ -2813,10 +2853,17 @@ async function executeTrigger(trigger, deps) {
             // without recording them as failed, so an aborted run is never a baseline.
             const aborted = deps.abortController?.signal.aborted ?? false;
             if (incremental) {
-                const reason = aborted ? 'the run was stopped early' : (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .incompleteReason */ .D1)(report);
-                report.incremental = { ...incremental.review, complete: reason === undefined };
+                const reason = aborted
+                    ? { code: 'run_stopped', message: 'the run was stopped early' }
+                    : (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .incompleteReason */ .D1)(report);
+                report.incremental = {
+                    ...incremental.review,
+                    complete: reason === undefined,
+                    ...(reason && { incompleteReason: reason.code }),
+                };
                 if (reason) {
-                    console.error(`::notice::${trigger.name}: not recorded for the next push because ${reason}. The next push reviews these hunks again`);
+                    // stdout: a workflow command, not a Sentry log. Report mode logs the final outcome.
+                    console.log(`::notice::${trigger.name}: not recorded for the next push because ${reason.message}. The next push reviews these hunks again`);
                 }
             }
             if (gateScope) {
@@ -2950,8 +2997,10 @@ async function prepareGateScope(source, trigger, context, resolveSkill, policy) 
 async function prepareIncrementalReview(source, trigger, context, resolveSkill, policy) {
     if (!context.pullRequest)
         return undefined;
+    const fields = { trigger: trigger.name, skill: trigger.skill };
     if (!trigger.incrementalApp) {
         console.error(`::warning::Incremental review for ${trigger.name} needs defaults.incrementalApp to know which checks to trust, reviewing the full PR`);
+        (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .logIncremental */ .Tq)('off, defaults.incrementalApp is not set', { ...fields, outcome: 'disabled', reason: 'no_incremental_app' });
         return undefined;
     }
     let skill;
@@ -2959,16 +3008,28 @@ async function prepareIncrementalReview(source, trigger, context, resolveSkill, 
         skill = await resolveSkill();
     }
     catch {
+        (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .logIncremental */ .Tq)('off, the skill could not be resolved', { ...fields, outcome: 'disabled', reason: 'skill_unresolved' });
         return undefined;
     }
     const externalId = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .incrementalExternalId */ .Bc)(trigger, skill, policy, context.pullRequest.baseBranch);
-    const baseline = await source.baselineFor(externalId, trigger.incrementalApp);
+    const lookup = await source.baselineFor(externalId, trigger.incrementalApp);
+    const baseline = lookup.baseline;
     if (!baseline) {
-        console.log('Incremental review: no earlier baseline for this skill config, reviewing the full PR');
+        (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .logIncremental */ .Tq)(`no earlier baseline for this skill config (${lookup.reason}), reviewing the full PR`, {
+            ...fields,
+            outcome: 'no_baseline',
+            reason: lookup.reason,
+        });
         return { skipHunks: new Map(), review: { externalId, carriedRanges: [] } };
     }
     const plan = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .planIncrementalReview */ .Cv)(context.pullRequest.files, baseline.reviewed);
-    console.log(`Incremental review: ${plan.carriedRanges.length} hunk(s) unchanged since ${baseline.sha.slice(0, 7)}`);
+    (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .logIncremental */ .Tq)(`${plan.carriedRanges.length} of ${plan.hunkCount} hunk(s) unchanged since ${baseline.sha.slice(0, 7)}`, {
+        ...fields,
+        outcome: 'matched',
+        baselineSha: baseline.sha,
+        hunkCount: plan.hunkCount,
+        carriedHunkCount: plan.carriedRanges.length,
+    });
     return {
         skipHunks: plan.skipHunks,
         review: { externalId, baselineSha: baseline.sha, carriedRanges: plan.carriedRanges },
@@ -3981,22 +4042,42 @@ function requestsChanges(result) {
  * its findings reached the PR. A run that requested changes is never marked:
  * skipping its hunks later would let the blocking review be dismissed without
  * the finding being checked again. A write failure leaves no baseline, so the
- * next run is full.
+ * next run is full. Every outcome of a run with incremental on is logged.
  */
 async function recordIncrementalBaseline(octokit, context, result, observations) {
-    const externalId = result.report ? (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .baselineExternalId */ .qw)(result.report) : undefined;
-    if (!externalId || !result.report || result.checkRunId === undefined)
+    const report = result.report;
+    if (!report || (!report.incremental && !report.gateScope))
         return;
-    if (!(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .isBaselineConclusion */ .TR)(result.report, result)) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; the check did not pass`);
+    const incremental = report.incremental;
+    const fields = { trigger: result.triggerName, skill: result.skillName };
+    const notSaved = (message, reason) => {
+        if (incremental) {
+            (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .logIncremental */ .Tq)(`not saved for the next push: ${message}`, { ...fields, outcome: 'not_saved', reason });
+        }
+        else {
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`${result.triggerName}: not recording a gate scope; ${message}`);
+        }
+    };
+    const incompleteCode = incremental?.incompleteReason ?? 'incomplete';
+    const externalId = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .baselineExternalId */ .qw)(report);
+    if (!externalId) {
+        notSaved('the run did not review every hunk', incompleteCode);
+        return;
+    }
+    if (result.checkRunId === undefined) {
+        notSaved('no skill check was created', 'no_check_run');
+        return;
+    }
+    if (!(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .isBaselineConclusion */ .TR)(report, result)) {
+        notSaved('the check did not pass', 'check_failed');
         return;
     }
     if (requestsChanges(result)) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; findings requested changes`);
+        notSaved('findings requested changes', 'requested_changes');
         return;
     }
     if (!(0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .feedbackDelivered */ .GR)(observations)) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; some findings did not reach the PR`);
+        notSaved('some findings did not reach the PR', 'findings_not_delivered');
         return;
     }
     try {
@@ -4008,6 +4089,17 @@ async function recordIncrementalBaseline(octokit, context, result, observations)
     catch (error) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'mark_incremental_baseline' } });
         (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to record incremental baseline for ${result.triggerName}: ${error}`);
+        notSaved('the check could not be updated', 'write_failed');
+        return;
+    }
+    if (!incremental)
+        return;
+    if (externalId === incremental.externalId) {
+        (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .logIncremental */ .Tq)('saved for the next push', { ...fields, outcome: 'saved' });
+    }
+    else {
+        // Only the gate scope was recorded, not the incremental baseline.
+        notSaved('the run did not review every hunk', incompleteCode);
     }
 }
 /**

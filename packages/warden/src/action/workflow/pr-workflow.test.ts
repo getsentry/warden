@@ -134,6 +134,7 @@ import { runPRWorkflow } from './pr-workflow.js';
 import { clearSkillsCache } from '../../skills/loader.js';
 import { AsyncWorkQueue } from '../../utils/index.js';
 import { buildFindingsOutput } from '../../reporting/output.js';
+import { Sentry } from '../../sentry.js';
 
 // Type the mocks
 const mockRunSkillTask = vi.mocked(runSkillTask);
@@ -1409,6 +1410,72 @@ describe('runPRWorkflow', () => {
       expect(mockOctokit.checks.update).toHaveBeenCalledWith(
         expect.objectContaining({ external_id: 'warden-incremental:v1:abc' })
       );
+    });
+
+    it('report mode logs why an incomplete replayed run is no baseline', async () => {
+      // Regression: a run that skipped one oversized file returned without a log line.
+      const report = createSkillReport({
+        skippedFiles: [{ filename: 'src/big.ts', reason: 'limit:file_lines' }],
+        incremental: {
+          externalId: 'warden-incremental:v1:abc',
+          carriedRanges: [],
+          complete: false,
+          incompleteReason: 'file_skipped',
+        },
+      });
+      const findingsFile = writeFindingsArtifact([report], [
+        { triggerName: 'test-skill', skillName: 'test-skill', report },
+      ]);
+      const info = vi.spyOn(Sentry.logger, 'info');
+
+      try {
+        await runPRWorkflow(
+          mockOctokit,
+          createDefaultInputs({ mode: 'report', findingsFile }),
+          'pull_request',
+          EVENT_PAYLOAD_PATH,
+          FIXTURES_DIR
+        );
+      } finally {
+        rmSync(dirname(findingsFile), { recursive: true, force: true });
+      }
+
+      expect(mockOctokit.checks.update).not.toHaveBeenCalledWith(
+        expect.objectContaining({ external_id: expect.anything() })
+      );
+      expect(info).toHaveBeenCalledWith('Incremental review', expect.objectContaining({
+        'warden.trigger.name': 'test-skill',
+        'warden.incremental.outcome': 'not_saved',
+        'warden.incremental.reason': 'file_skipped',
+      }));
+      info.mockRestore();
+    });
+
+    it('report mode logs a saved baseline', async () => {
+      const report = createSkillReport({
+        incremental: { externalId: 'warden-incremental:v1:abc', carriedRanges: [], complete: true },
+      });
+      const findingsFile = writeFindingsArtifact([report], [
+        { triggerName: 'test-skill', skillName: 'test-skill', report },
+      ]);
+      const info = vi.spyOn(Sentry.logger, 'info');
+
+      try {
+        await runPRWorkflow(
+          mockOctokit,
+          createDefaultInputs({ mode: 'report', findingsFile }),
+          'pull_request',
+          EVENT_PAYLOAD_PATH,
+          FIXTURES_DIR
+        );
+      } finally {
+        rmSync(dirname(findingsFile), { recursive: true, force: true });
+      }
+
+      expect(info).toHaveBeenCalledWith('Incremental review', expect.objectContaining({
+        'warden.incremental.outcome': 'saved',
+      }));
+      info.mockRestore();
     });
 
     it('report mode records the gate scope of a replayed push-scoped run', async () => {

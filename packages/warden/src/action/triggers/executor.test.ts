@@ -178,8 +178,7 @@ describe('executeTrigger', () => {
       });
       const { buildReviewedHunkIndex } = await import('../incremental.js');
       const baselineFor = vi.fn(async (_externalId: string, _trustedApp: string) => ({
-        sha: 'prev123',
-        reviewed: buildReviewedHunkIndex([{ filename: 'src/a.ts', patch }]),
+        baseline: { sha: 'prev123', reviewed: buildReviewedHunkIndex([{ filename: 'src/a.ts', patch }]) },
       }));
 
       const result = await executeTrigger(incrementalTrigger, {
@@ -202,13 +201,73 @@ describe('executeTrigger', () => {
       expect(vi.mocked(updateSkillCheck).mock.calls[0]?.[3]).not.toHaveProperty('externalId');
     });
 
+    it('logs how many hunks the baseline carried, so a baseline that matches nothing is visible', async () => {
+      vi.mocked(runSkillTask).mockResolvedValue({ name: 'test-trigger', report: createReport() });
+      const { buildReviewedHunkIndex } = await import('../incremental.js');
+      const info = vi.spyOn(Sentry.logger, 'info');
+
+      await executeTrigger(incrementalTrigger, {
+        ...mockDeps,
+        context: incrementalContext,
+        incremental: {
+          baselineFor: async () => ({
+            baseline: { sha: 'prev123', reviewed: buildReviewedHunkIndex([{ filename: 'src/other.ts', patch }]) },
+          }),
+        },
+      });
+
+      expect(info).toHaveBeenCalledWith('Incremental review', expect.objectContaining({
+        'warden.trigger.name': incrementalTrigger.name,
+        'warden.incremental.outcome': 'matched',
+        'warden.incremental.baseline_sha': 'prev123',
+        'warden.incremental.hunk_count': 1,
+        'warden.incremental.carried_hunk_count': 0,
+      }));
+      info.mockRestore();
+    });
+
+    it('logs why no baseline was found', async () => {
+      vi.mocked(runSkillTask).mockResolvedValue({ name: 'test-trigger', report: createReport() });
+      const info = vi.spyOn(Sentry.logger, 'info');
+
+      await executeTrigger(incrementalTrigger, {
+        ...mockDeps,
+        context: incrementalContext,
+        incremental: { baselineFor: async () => ({ reason: 'checks_unreadable' as const }) },
+      });
+
+      expect(info).toHaveBeenCalledWith('Incremental review', expect.objectContaining({
+        'warden.incremental.outcome': 'no_baseline',
+        'warden.incremental.reason': 'checks_unreadable',
+      }));
+      info.mockRestore();
+    });
+
+    it('records why an incomplete run is no baseline, for report mode to log', async () => {
+      vi.mocked(runSkillTask).mockResolvedValue({
+        name: 'test-trigger',
+        report: { ...createReport(), skippedFiles: [{ filename: 'src/big.ts', reason: 'limit:file_lines' }] },
+      });
+
+      const result = await executeTrigger(incrementalTrigger, {
+        ...mockDeps,
+        context: incrementalContext,
+        incremental: { baselineFor: async () => ({ reason: 'no_matching_check' as const }) },
+      });
+
+      expect(result.report?.incremental).toEqual(expect.objectContaining({
+        complete: false,
+        incompleteReason: 'file_skipped',
+      }));
+    });
+
     it('reviews the full PR and still records a baseline when none exists', async () => {
       vi.mocked(runSkillTask).mockResolvedValue({ name: 'test-trigger', report: createReport() });
 
       const result = await executeTrigger(incrementalTrigger, {
         ...mockDeps,
         context: incrementalContext,
-        incremental: { baselineFor: async () => undefined },
+        incremental: { baselineFor: async () => ({ reason: 'no_matching_check' as const }) },
       });
 
       const runnerOptions = vi.mocked(runSkillTask).mock.calls[0]?.[0].runnerOptions;
@@ -228,7 +287,7 @@ describe('executeTrigger', () => {
         ...mockDeps,
         context: incrementalContext,
         abortController,
-        incremental: { baselineFor: async () => undefined },
+        incremental: { baselineFor: async () => ({ reason: 'no_matching_check' as const }) },
       });
 
       expect(result.report?.incremental?.complete).toBe(false);

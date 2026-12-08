@@ -445,6 +445,33 @@ Called from `evaluateFixesAndResolveStale` when stale comments are resolved. Emi
 
 ---
 
+## Incremental Review Logs
+
+Each step of incremental review emits one Sentry info log with the message
+`Incremental review`, so outcomes can be counted per skill without reading
+GitHub Action logs. Analyze mode logs the lookup; report mode (or `run` mode)
+logs whether the run was saved as the next push's baseline. The Action log
+gets the same line in plain text.
+
+| Attribute | Type | When set |
+|-----------|------|----------|
+| `warden.trigger.name` | string | Always |
+| `gen_ai.agent.name` | string | Always |
+| `warden.incremental.outcome` | string | Always: `disabled`, `no_baseline`, `matched`, `saved`, `not_saved` |
+| `warden.incremental.reason` | string | `disabled`, `no_baseline`, `not_saved` |
+| `warden.incremental.baseline_sha` | string | `matched` |
+| `warden.incremental.hunk_count` | number | `matched`: hunks in the current PR diff |
+| `warden.incremental.carried_hunk_count` | number | `matched`: hunks skipped as already reviewed |
+
+Reasons: `no_incremental_app`, `skill_unresolved` (disabled);
+`no_matching_check`, `checks_unreadable`, `diff_unreadable` (no baseline);
+`run_failed`, `run_stopped`, `hunks_failed`, `extractions_failed`,
+`file_skipped`, `gate_skipped_hunks`, `uncovered_hunks`, `no_check_run`,
+`check_failed`, `requested_changes`, `findings_not_delivered`,
+`write_failed` (not saved).
+
+---
+
 ## Design Principles
 
 1. **No-op when disabled.** Every function checks `initialized` first. No env var = no overhead.

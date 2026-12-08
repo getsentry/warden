@@ -54,6 +54,7 @@ import {
   baselineExternalId,
   collectCarriedRanges,
   createIncrementalBaselineSource,
+  logIncremental,
   feedbackDelivered,
   hasOpenCarriedComment,
   isOnCarriedHunk,
@@ -749,7 +750,7 @@ function requestsChanges(result: TriggerResult): boolean {
  * its findings reached the PR. A run that requested changes is never marked:
  * skipping its hunks later would let the blocking review be dismissed without
  * the finding being checked again. A write failure leaves no baseline, so the
- * next run is full.
+ * next run is full. Every outcome of a run with incremental on is logged.
  */
 async function recordIncrementalBaseline(
   octokit: Octokit,
@@ -757,18 +758,38 @@ async function recordIncrementalBaseline(
   result: TriggerResult,
   observations: readonly FindingObservation[]
 ): Promise<void> {
-  const externalId = result.report ? baselineExternalId(result.report) : undefined;
-  if (!externalId || !result.report || result.checkRunId === undefined) return;
-  if (!isBaselineConclusion(result.report, result)) {
-    logAction(`${result.triggerName}: not recording an incremental baseline; the check did not pass`);
+  const report = result.report;
+  if (!report || (!report.incremental && !report.gateScope)) return;
+  const incremental = report.incremental;
+  const fields = { trigger: result.triggerName, skill: result.skillName };
+  const notSaved = (message: string, reason: string): void => {
+    if (incremental) {
+      logIncremental(`not saved for the next push: ${message}`, { ...fields, outcome: 'not_saved', reason });
+    } else {
+      logAction(`${result.triggerName}: not recording a gate scope; ${message}`);
+    }
+  };
+  const incompleteCode = incremental?.incompleteReason ?? 'incomplete';
+
+  const externalId = baselineExternalId(report);
+  if (!externalId) {
+    notSaved('the run did not review every hunk', incompleteCode);
+    return;
+  }
+  if (result.checkRunId === undefined) {
+    notSaved('no skill check was created', 'no_check_run');
+    return;
+  }
+  if (!isBaselineConclusion(report, result)) {
+    notSaved('the check did not pass', 'check_failed');
     return;
   }
   if (requestsChanges(result)) {
-    logAction(`${result.triggerName}: not recording an incremental baseline; findings requested changes`);
+    notSaved('findings requested changes', 'requested_changes');
     return;
   }
   if (!feedbackDelivered(observations)) {
-    logAction(`${result.triggerName}: not recording an incremental baseline; some findings did not reach the PR`);
+    notSaved('some findings did not reach the PR', 'findings_not_delivered');
     return;
   }
   try {
@@ -779,6 +800,15 @@ async function recordIncrementalBaseline(
   } catch (error) {
     Sentry.captureException(error, { tags: { operation: 'mark_incremental_baseline' } });
     warnAction(`Failed to record incremental baseline for ${result.triggerName}: ${error}`);
+    notSaved('the check could not be updated', 'write_failed');
+    return;
+  }
+  if (!incremental) return;
+  if (externalId === incremental.externalId) {
+    logIncremental('saved for the next push', { ...fields, outcome: 'saved' });
+  } else {
+    // Only the gate scope was recorded, not the incremental baseline.
+    notSaved('the run did not review every hunk', incompleteCode);
   }
 }
 

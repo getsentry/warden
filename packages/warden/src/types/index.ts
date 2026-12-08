@@ -385,6 +385,8 @@ export const IncrementalReviewSchema = z.object({
   carriedRanges: z.array(CarriedHunkRangeSchema),
   /** Whether every hunk given to the skill was reviewed, so this run can serve as a baseline. */
   complete: z.boolean(),
+  /** Stable code for why an incomplete run is no baseline, such as `file_skipped`. */
+  incompleteReason: z.string().optional(),
 });
 export type IncrementalReview = z.infer<typeof IncrementalReviewSchema>;
 

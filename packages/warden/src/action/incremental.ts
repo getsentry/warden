@@ -31,6 +31,7 @@ import type { CarriedHunkRange, FileChange, PullRequestContext, SkillReport } fr
 import type { SkipHunks } from '../sdk/types.js';
 import { fetchPushChanges } from '../event/context.js';
 import { getVersion } from '../utils/version.js';
+import { logger } from '../sentry.js';
 
 const EXTERNAL_ID_PREFIX = 'warden-incremental:v1:';
 const SCOPE_ID_PREFIX = 'warden-scope:v1:';
@@ -55,6 +56,8 @@ export interface IncrementalPolicy {
 export interface IncrementalPlan {
   skipHunks: SkipHunks;
   carriedRanges: CarriedHunkRange[];
+  /** Hunks in the current PR diff, carried or not. */
+  hunkCount: number;
 }
 
 /** A baseline commit and the hunks its PR diff contained. */
@@ -63,13 +66,21 @@ export interface IncrementalBaseline {
   reviewed: ReviewedHunkIndex;
 }
 
+/** A baseline, or a short code for why there is none. */
+export type IncrementalBaselineLookup =
+  | { baseline: IncrementalBaseline; reason?: undefined }
+  | { baseline?: undefined; reason: NoBaselineReason };
+
+/** Why no baseline was found: no matching check, or a GitHub read failed. */
+export type NoBaselineReason = 'no_matching_check' | 'checks_unreadable' | 'diff_unreadable';
+
 /** Looks up baselines for the current pull request. */
 export interface IncrementalBaselineSource {
   /**
    * Newest baseline whose check has this `external_id` and was written by
    * `trustedApp`. Other apps can create look-alike checks.
    */
-  baselineFor(externalId: string, trustedApp: string): Promise<IncrementalBaseline | undefined>;
+  baselineFor(externalId: string, trustedApp: string): Promise<IncrementalBaselineLookup>;
 }
 
 /** Looks up the last commit a push-scoped gate covered on the current pull request. */
@@ -86,6 +97,42 @@ export interface GateScopeSource {
 
 /** Check history for one pull request, shared by incremental review and gate scoping. */
 export type PullRequestCheckHistory = IncrementalBaselineSource & GateScopeSource;
+
+/** Outcome of one incremental review step for one trigger. */
+export type IncrementalOutcome = 'disabled' | 'no_baseline' | 'matched' | 'saved' | 'not_saved';
+
+/** Fields of one incremental review log line. */
+export interface IncrementalLogFields {
+  trigger: string;
+  skill: string;
+  outcome: IncrementalOutcome;
+  /** Short stable code, such as `no_matching_check` or `file_skipped`. */
+  reason?: string;
+  baselineSha?: string;
+  hunkCount?: number;
+  carriedHunkCount?: number;
+}
+
+/**
+ * Log an incremental review outcome to the Action log and to Sentry Logs.
+ * Sentry captures only console warnings and errors, so the plain Action line
+ * never reaches it; the structured log does, with attributes that let a
+ * query count outcomes and reasons per skill.
+ */
+export function logIncremental(message: string, fields: IncrementalLogFields): void {
+  console.log(`Incremental review: ${fields.trigger}: ${message}`);
+  logger.info('Incremental review', {
+    'warden.trigger.name': fields.trigger,
+    'gen_ai.agent.name': fields.skill,
+    'warden.incremental.outcome': fields.outcome,
+    ...(fields.reason !== undefined && { 'warden.incremental.reason': fields.reason }),
+    ...(fields.baselineSha !== undefined && { 'warden.incremental.baseline_sha': fields.baselineSha }),
+    ...(fields.hunkCount !== undefined && { 'warden.incremental.hunk_count': fields.hunkCount }),
+    ...(fields.carriedHunkCount !== undefined && {
+      'warden.incremental.carried_hunk_count': fields.carriedHunkCount,
+    }),
+  });
+}
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -124,10 +171,12 @@ export function planIncrementalReview(
   const remaining = new Map(reviewed);
   const skipHunks = new Map<string, Set<number>>();
   const carriedRanges: CarriedHunkRange[] = [];
+  let hunkCount = 0;
 
   for (const file of files) {
     if (!file.patch) continue;
     parsePatch(file.patch).forEach((hunk, index) => {
+      hunkCount++;
       const key = hunkFingerprint(file.filename, hunk.lines);
       const available = remaining.get(key) ?? 0;
       if (available === 0) return;
@@ -147,7 +196,7 @@ export function planIncrementalReview(
     });
   }
 
-  return { skipHunks, carriedRanges };
+  return { skipHunks, carriedRanges, hunkCount };
 }
 
 /**
@@ -231,20 +280,40 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
+/** Why a run cannot be reused: a stable `code` for queries and a `message` for people. */
+export interface IncompleteReason {
+  code:
+    | 'run_failed'
+    | 'run_stopped'
+    | 'hunks_failed'
+    | 'extractions_failed'
+    | 'file_skipped'
+    | 'gate_skipped_hunks'
+    | 'uncovered_hunks';
+  message: string;
+}
+
 /**
  * Why a run did not analyze every hunk its gate passed, or undefined when it
  * did. Failed hunks and files dropped by scan limits were never reviewed.
  * Content-based skips such as generated files also count: the file can stop
  * looking generated later, and nothing would bring its earlier hunks back.
  */
-export function gateIncompleteReason(report: SkillReport): string | undefined {
-  if (report.error) return 'the run failed';
-  if ((report.failedHunks ?? 0) > 0) return `${plural(report.failedHunks ?? 0, 'hunk')} failed to analyze`;
+export function gateIncompleteReason(report: SkillReport): IncompleteReason | undefined {
+  if (report.error) return { code: 'run_failed', message: 'the run failed' };
+  if ((report.failedHunks ?? 0) > 0) {
+    return { code: 'hunks_failed', message: `${plural(report.failedHunks ?? 0, 'hunk')} failed to analyze` };
+  }
   if ((report.failedExtractions ?? 0) > 0) {
-    return `findings could not be read for ${plural(report.failedExtractions ?? 0, 'hunk')}`;
+    return {
+      code: 'extractions_failed',
+      message: `findings could not be read for ${plural(report.failedExtractions ?? 0, 'hunk')}`,
+    };
   }
   const skipped = report.skippedFiles?.find((file) => !PATH_ONLY_SKIPS.has(file.reason));
-  return skipped ? `${skipped.filename} was skipped (${skipped.reason})` : undefined;
+  return skipped
+    ? { code: 'file_skipped', message: `${skipped.filename} was skipped (${skipped.reason})` }
+    : undefined;
 }
 
 /**
@@ -254,13 +323,17 @@ export function gateIncompleteReason(report: SkillReport): string | undefined {
  * context (title, body, manifests) changes. So do hunks a plugin reviewer
  * left out of `covered`.
  */
-export function incompleteReason(report: SkillReport): string | undefined {
+export function incompleteReason(report: SkillReport): IncompleteReason | undefined {
   const gateReason = gateIncompleteReason(report);
   if (gateReason) return gateReason;
   const gateSkipped = report.hunkGate?.skippedHunks ?? 0;
-  if (gateSkipped > 0) return `the skill gate skipped ${plural(gateSkipped, 'hunk')}`;
+  if (gateSkipped > 0) {
+    return { code: 'gate_skipped_hunks', message: `the skill gate skipped ${plural(gateSkipped, 'hunk')}` };
+  }
   const uncovered = report.plugin?.uncoveredHunks ?? 0;
-  if (uncovered > 0) return `the reviewer left ${plural(uncovered, 'hunk')} out of covered`;
+  if (uncovered > 0) {
+    return { code: 'uncovered_hunks', message: `the reviewer left ${plural(uncovered, 'hunk')} out of covered` };
+  }
   return undefined;
 }
 
@@ -379,10 +452,11 @@ export function createIncrementalBaselineSource(
   options: BaselineSourceOptions
 ): PullRequestCheckHistory {
   const warn = options.warn ?? ((message: string) => console.warn(message));
-  let baselineShas: Promise<Map<string, MarkedCommit>> | undefined;
+  let baselineShas: Promise<Map<string, MarkedCommit> | undefined> | undefined;
   const indexes = new Map<string, Promise<ReviewedHunkIndex | undefined>>();
 
-  const findBaselineShas = async (): Promise<Map<string, MarkedCommit>> => {
+  /** Marked checks by key, or undefined when the checks could not be read. */
+  const findBaselineShas = async (): Promise<Map<string, MarkedCommit> | undefined> => {
     const found = new Map<string, MarkedCommit>();
     try {
       const commits = await octokit.paginate(octokit.pulls.listCommits, {
@@ -418,6 +492,7 @@ export function createIncrementalBaselineSource(
       }
     } catch (error) {
       warn(`Incremental review: could not read earlier Warden checks, reviewing the full PR: ${error}`);
+      return undefined;
     }
     return found;
   };
@@ -442,8 +517,10 @@ export function createIncrementalBaselineSource(
   return {
     async baselineFor(externalId, trustedApp) {
       baselineShas ??= findBaselineShas();
-      const sha = (await baselineShas).get(baselineKey(externalId, trustedApp))?.sha;
-      if (!sha) return undefined;
+      const found = await baselineShas;
+      if (!found) return { reason: 'checks_unreadable' };
+      const sha = found.get(baselineKey(externalId, trustedApp))?.sha;
+      if (!sha) return { reason: 'no_matching_check' };
 
       let index = indexes.get(sha);
       if (!index) {
@@ -451,13 +528,14 @@ export function createIncrementalBaselineSource(
         indexes.set(sha, index);
       }
       const reviewed = await index;
-      return reviewed ? { sha, reviewed } : undefined;
+      return reviewed ? { baseline: { sha, reviewed } } : { reason: 'diff_unreadable' };
     },
 
     async lastCoveredSha(marker, trustedApp) {
       if (!marker.startsWith(SCOPE_ID_PREFIX)) return undefined;
       baselineShas ??= findBaselineShas();
       const found = await baselineShas;
+      if (!found) return undefined;
       const fingerprint = marker.slice(SCOPE_ID_PREFIX.length);
       const matches = [SCOPE_ID_PREFIX, EXTERNAL_ID_PREFIX]
         .map((prefix) => found.get(baselineKey(`${prefix}${fingerprint}`, trustedApp)))

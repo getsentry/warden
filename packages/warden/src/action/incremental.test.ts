@@ -184,12 +184,18 @@ describe('gateCoveredEverything', () => {
 describe('incompleteReason', () => {
   it('names why a run cannot be recorded for the next push', () => {
     expect(incompleteReason(report())).toBeUndefined();
-    expect(incompleteReason(report({ failedHunks: 2 }))).toBe('2 hunks failed to analyze');
+    expect(incompleteReason(report({ failedHunks: 2 }))).toEqual({
+      code: 'hunks_failed',
+      message: '2 hunks failed to analyze',
+    });
     expect(incompleteReason(report({ skippedFiles: [{ filename: 'big.ts', reason: 'limit:changed_lines' }] })))
-      .toBe('big.ts was skipped (limit:changed_lines)');
-    expect(incompleteReason(report({ hunkGate: { skippedHunks: 1, pushScoped: false } }))).toBe('the skill gate skipped 1 hunk');
+      .toEqual({ code: 'file_skipped', message: 'big.ts was skipped (limit:changed_lines)' });
+    expect(incompleteReason(report({ hunkGate: { skippedHunks: 1, pushScoped: false } }))).toEqual({
+      code: 'gate_skipped_hunks',
+      message: 'the skill gate skipped 1 hunk',
+    });
     expect(incompleteReason(report({ plugin: { name: 'security', droppedFindings: 0, uncoveredHunks: 3 } })))
-      .toBe('the reviewer left 3 hunks out of covered');
+      .toEqual({ code: 'uncovered_hunks', message: 'the reviewer left 3 hunks out of covered' });
   });
 });
 
@@ -407,7 +413,7 @@ describe('createIncrementalBaselineSource', () => {
     });
     const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
 
-    const baseline = await source.baselineFor(externalId, trustedApp);
+    const { baseline } = await source.baselineFor(externalId, trustedApp);
 
     expect(baseline?.sha).toBe('c2');
     expect(baseline?.reviewed.size).toBe(2);
@@ -420,7 +426,7 @@ describe('createIncrementalBaselineSource', () => {
     const { octokit } = mockOctokit({ c3: [checkRun({ name: 'lint' })] });
     const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
 
-    expect(await source.baselineFor(externalId, trustedApp)).toBeUndefined();
+    expect(await source.baselineFor(externalId, trustedApp)).toEqual({ reason: 'no_matching_check' });
   });
 
   it('ignores look-alike checks from another app', async () => {
@@ -430,7 +436,7 @@ describe('createIncrementalBaselineSource', () => {
     });
     const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
 
-    expect(await source.baselineFor(externalId, trustedApp)).toBeUndefined();
+    expect((await source.baselineFor(externalId, trustedApp)).baseline).toBeUndefined();
   });
 
   it('matches each lookup against its own trusted app', async () => {
@@ -440,8 +446,8 @@ describe('createIncrementalBaselineSource', () => {
     });
     const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
 
-    expect((await source.baselineFor(externalId, trustedApp))?.sha).toBe('c2');
-    expect((await source.baselineFor(externalId, 'some-other-app'))?.sha).toBe('c3');
+    expect((await source.baselineFor(externalId, trustedApp)).baseline?.sha).toBe('c2');
+    expect((await source.baselineFor(externalId, 'some-other-app')).baseline?.sha).toBe('c3');
   });
 
   it('shares commit lookups across skills', async () => {
@@ -460,7 +466,7 @@ describe('createIncrementalBaselineSource', () => {
     const warn = vi.fn();
     const source = createIncrementalBaselineSource(octokit as never, { ...options, warn });
 
-    expect(await source.baselineFor(externalId, trustedApp)).toBeUndefined();
+    expect(await source.baselineFor(externalId, trustedApp)).toEqual({ reason: 'checks_unreadable' });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('reviewing the full PR'));
   });
 
@@ -493,7 +499,7 @@ describe('createIncrementalBaselineSource', () => {
       const { octokit } = mockOctokit({ c3: [checkRun({ external_id: marker })] });
       const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
 
-      expect(await source.baselineFor('warden-incremental:v1:match', trustedApp)).toBeUndefined();
+      expect((await source.baselineFor('warden-incremental:v1:match', trustedApp)).baseline).toBeUndefined();
     });
 
     it('compares the covered commit against the PR head', async () => {
@@ -515,7 +521,7 @@ describe('createIncrementalBaselineSource', () => {
     const warn = vi.fn();
     const source = createIncrementalBaselineSource(octokit as never, { ...options, warn });
 
-    expect(await source.baselineFor(externalId, trustedApp)).toBeUndefined();
+    expect(await source.baselineFor(externalId, trustedApp)).toEqual({ reason: 'diff_unreadable' });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not load the diff'));
   });
 });

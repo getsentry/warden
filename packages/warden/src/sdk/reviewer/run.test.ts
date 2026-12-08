@@ -166,7 +166,7 @@ describe('runReviewer', () => {
 
     expect(report.failedHunks).toBe(1);
     expect(report.hunkFailures?.[0]).toMatchObject({ type: 'analysis', code: 'provider_unavailable' });
-    expect(incompleteReason(report)).toBe('1 hunk failed to analyze');
+    expect(incompleteReason(report)?.message).toBe('1 hunk failed to analyze');
 
     analyzeHunkMock.mockResolvedValue(hunkResult({ failed: true, failureCode: 'provider_unavailable', failureMessage: 'down' }));
     const outcome = await reviewWith(plugin, context, { verifyFindings: false });
@@ -276,7 +276,7 @@ describe('runReviewer', () => {
     const report = await runReviewer(plugin, context);
 
     expect(report.plugin?.uncoveredHunks).toBe(2);
-    expect(incompleteReason(report)).toBe('the reviewer left 2 hunks out of covered');
+    expect(incompleteReason(report)?.message).toBe('the reviewer left 2 hunks out of covered');
   });
 
   it('checks options against the plugin schema', async () => {

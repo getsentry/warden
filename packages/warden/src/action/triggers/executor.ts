@@ -43,7 +43,9 @@ import {
   gateScopeMarker,
   incompleteReason,
   incrementalExternalId,
+  logIncremental,
   planIncrementalReview,
+  type IncompleteReason,
   type GateScopeSource,
   type IncrementalBaselineSource,
   type IncrementalPolicy,
@@ -310,10 +312,17 @@ export async function executeTrigger(
         // without recording them as failed, so an aborted run is never a baseline.
         const aborted = deps.abortController?.signal.aborted ?? false;
         if (incremental) {
-          const reason = aborted ? 'the run was stopped early' : incompleteReason(report);
-          report.incremental = { ...incremental.review, complete: reason === undefined };
+          const reason: IncompleteReason | undefined = aborted
+            ? { code: 'run_stopped', message: 'the run was stopped early' }
+            : incompleteReason(report);
+          report.incremental = {
+            ...incremental.review,
+            complete: reason === undefined,
+            ...(reason && { incompleteReason: reason.code }),
+          };
           if (reason) {
-            console.error(`::notice::${trigger.name}: not recorded for the next push because ${reason}. The next push reviews these hunks again`);
+            // stdout: a workflow command, not a Sentry log. Report mode logs the final outcome.
+            console.log(`::notice::${trigger.name}: not recorded for the next push because ${reason.message}. The next push reviews these hunks again`);
           }
         }
         if (gateScope) {
@@ -478,10 +487,12 @@ async function prepareIncrementalReview(
   policy: IncrementalPolicy
 ): Promise<PreparedIncrementalReview | undefined> {
   if (!context.pullRequest) return undefined;
+  const fields = { trigger: trigger.name, skill: trigger.skill };
   if (!trigger.incrementalApp) {
     console.error(
       `::warning::Incremental review for ${trigger.name} needs defaults.incrementalApp to know which checks to trust, reviewing the full PR`
     );
+    logIncremental('off, defaults.incrementalApp is not set', { ...fields, outcome: 'disabled', reason: 'no_incremental_app' });
     return undefined;
   }
 
@@ -489,19 +500,32 @@ async function prepareIncrementalReview(
   try {
     skill = await resolveSkill();
   } catch {
+    logIncremental('off, the skill could not be resolved', { ...fields, outcome: 'disabled', reason: 'skill_unresolved' });
     return undefined;
   }
 
   const externalId = incrementalExternalId(trigger, skill, policy, context.pullRequest.baseBranch);
-  const baseline = await source.baselineFor(externalId, trigger.incrementalApp);
+  const lookup = await source.baselineFor(externalId, trigger.incrementalApp);
+  const baseline = lookup.baseline;
   if (!baseline) {
-    console.log('Incremental review: no earlier baseline for this skill config, reviewing the full PR');
+    logIncremental(`no earlier baseline for this skill config (${lookup.reason}), reviewing the full PR`, {
+      ...fields,
+      outcome: 'no_baseline',
+      reason: lookup.reason,
+    });
     return { skipHunks: new Map(), review: { externalId, carriedRanges: [] } };
   }
 
   const plan = planIncrementalReview(context.pullRequest.files, baseline.reviewed);
-  console.log(
-    `Incremental review: ${plan.carriedRanges.length} hunk(s) unchanged since ${baseline.sha.slice(0, 7)}`
+  logIncremental(
+    `${plan.carriedRanges.length} of ${plan.hunkCount} hunk(s) unchanged since ${baseline.sha.slice(0, 7)}`,
+    {
+      ...fields,
+      outcome: 'matched',
+      baselineSha: baseline.sha,
+      hunkCount: plan.hunkCount,
+      carriedHunkCount: plan.carriedRanges.length,
+    }
   );
   return {
     skipHunks: plan.skipHunks,

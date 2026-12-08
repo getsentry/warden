@@ -832,6 +832,9 @@
             },
             "complete": {
               "type": "boolean"
+            },
+            "incompleteReason": {
+              "type": "string"
             }
           },
           "required": [
