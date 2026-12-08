@@ -20,6 +20,7 @@ import type {
 import type { RenderResult } from '../../output/types.js';
 import type { OutputMode } from '../../cli/output/tty.js';
 import { resolveSkillAsync } from '../../skills/loader.js';
+import { pluginReviewerTask, pluginSkillIdentity } from '../../plugins/loader.js';
 import { filterContextByPaths } from '../../triggers/matcher.js';
 import { runSkillTask, createDefaultCallbacks } from '../../cli/output/tasks.js';
 import type { SkillTaskOptions } from '../../cli/output/tasks.js';
@@ -222,10 +223,12 @@ export async function executeTrigger(
       // Resolved at most once: incremental review and gate scoping both need the
       // skill before the run, and a resolution error must surface from the run.
       let resolvedSkill: Promise<SkillDefinition> | undefined;
-      const resolveSkill = () => (resolvedSkill ??= resolveSkillAsync(trigger.skill, skillRoot, {
-        remote: trigger.remote,
-        offline: isWardenOffline(),
-      }));
+      const resolveSkill = () => (resolvedSkill ??= trigger.plugin
+        ? Promise.resolve(pluginSkillIdentity(trigger.skill))
+        : resolveSkillAsync(trigger.skill, skillRoot, {
+          remote: trigger.remote,
+          offline: isWardenOffline(),
+        }));
       const triggerContext = filterContextByPaths(context, trigger.filters);
       const policy: IncrementalPolicy = { failOn, reportOn, minConfidence, failCheck, requestChanges, maxFindings };
 
@@ -268,6 +271,9 @@ export async function executeTrigger(
             historicalEvidence: deps.historicalEvidence,
             skipHunks: incremental?.skipHunks,
           },
+          ...(trigger.plugin && {
+            reviewer: pluginReviewerTask({ ...trigger, plugin: trigger.plugin }, { repoPath: context.repoPath }),
+          }),
         };
 
         const defaultCallbacks = createDefaultCallbacks([taskOptions], CI_OUTPUT_MODE, Verbosity.Normal);

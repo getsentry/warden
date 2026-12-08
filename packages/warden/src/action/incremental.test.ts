@@ -132,6 +132,14 @@ describe('incrementalExternalId', () => {
     expect(incrementalExternalId(trigger({ auxiliaryModel: 'openai/gpt-5.6' }), skill, policy, 'main')).not.toBe(base);
   });
 
+  it('changes when the plugin package, version, or options change', () => {
+    const plugin = { package: '@acme/warden-owners', version: '1.0.0', options: { team: 'core' } };
+    const base = incrementalExternalId(trigger({ plugin }), skill, policy, 'main');
+    expect(base).not.toBe(incrementalExternalId(trigger(), skill, policy, 'main'));
+    expect(incrementalExternalId(trigger({ plugin: { ...plugin, version: '1.0.1' } }), skill, policy, 'main')).not.toBe(base);
+    expect(incrementalExternalId(trigger({ plugin: { ...plugin, options: { team: 'web' } } }), skill, policy, 'main')).not.toBe(base);
+  });
+
   it('changes when review posting policy changes', () => {
     // Skipped hunks add no findings, so a baseline from a looser policy would never apply the stricter one.
     const base = incrementalExternalId(trigger(), skill, policy, 'main');

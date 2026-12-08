@@ -6,7 +6,9 @@ import { Sentry } from '../sentry.js';
 import { isBuiltinSkillName } from '../skills/loader.js';
 import {
   WardenConfigSchema,
+  pluginPackageName,
   type WardenConfig,
+  type PluginConfig,
   type SkillConfig,
   type SkillTrigger,
   type ScheduleConfig,
@@ -336,6 +338,24 @@ function withoutBaseDuplicateSkills(
   return skipped.size > 0 ? { ...repo, skills } : repo;
 }
 
+/**
+ * Drop `[plugins.*]` sections from a repo config layered on a base config.
+ * The repo config comes from the pull request head, and plugins run code, so
+ * only plugins the base config names may run, with the base config's options.
+ */
+function withoutRepoPlugins(repo: WardenConfig, options: MergeWardenConfigOptions = {}): WardenConfig {
+  if (!repo.plugins) return repo;
+  const repoPath = options.repoConfigPath ?? 'repo config';
+  for (const name of Object.keys(repo.plugins)) {
+    options.onWarning?.(
+      `Plugin "${name}" in ${repoPath} is ignored because a base config is in use. ` +
+      'Only plugins named in the base config run.'
+    );
+  }
+  const { plugins: _plugins, ...rest } = repo;
+  return rest;
+}
+
 export function mergeWardenConfigs(
   base: WardenConfig,
   overlay: WardenConfig,
@@ -346,6 +366,8 @@ export function mergeWardenConfigs(
     version: 1 as const,
     defaults: mergeDefaults(base.defaults, effectiveOverlay.defaults),
     skills: [...base.skills, ...effectiveOverlay.skills],
+    // Plugins run code, so only the base config can turn them on. See withoutRepoPlugins.
+    ...(base.plugins && { plugins: base.plugins }),
     runner: mergeRunnerConfig(base.runner, effectiveOverlay.runner),
     logs: mergeLogsConfig(base.logs, effectiveOverlay.logs),
     service: mergeServiceConfig(base.service, effectiveOverlay.service),
@@ -458,11 +480,15 @@ export function loadLayeredWardenConfig(
     return { config: baseConfig, baseConfig };
   }
 
-  const repoConfig = withoutBaseDuplicateSkills(baseConfig, loadWardenConfigFile(repoConfigPath), {
+  const mergeOptions = {
     baseConfigPath: options.baseConfigPath,
     repoConfigPath: options.configPath ?? 'warden.toml',
     onWarning: options.onWarning,
-  });
+  };
+  const repoConfig = withoutRepoPlugins(
+    withoutBaseDuplicateSkills(baseConfig, loadWardenConfigFile(repoConfigPath), mergeOptions),
+    mergeOptions,
+  );
   return {
     config: mergeWardenConfigs(baseConfig, repoConfig),
     baseConfig,
@@ -545,6 +571,18 @@ export interface ResolvedTrigger {
   slicing?: SlicingConfig;
   /** Schedule-specific configuration */
   schedule?: ScheduleConfig;
+  /** Set when a `[plugins.<name>]` section produced this entry. `name` and `skill` are the plugin name. */
+  plugin?: ResolvedPlugin;
+}
+
+/** The plugin a resolved trigger runs. */
+export interface ResolvedPlugin {
+  /** npm package that ships the plugin. */
+  package: string;
+  /** Exact version, for plugins not bundled with Warden. */
+  version?: string;
+  /** Raw `[plugins.<name>.options]`, checked by the plugin's schema when it loads. */
+  options?: Record<string, unknown>;
 }
 
 /** `id` is a verbose JSON blob, too unwieldy for a repeated cross-artifact join key. */
@@ -552,8 +590,9 @@ function deriveSkillExecutionId(identity: string): string {
   return createHash('sha256').update(identity).digest('hex').slice(0, 12);
 }
 
-function triggerIdentity(skill: SkillConfig, trigger: SkillTrigger | undefined): string {
+function triggerIdentity(skill: SkillConfig, trigger: SkillTrigger | undefined, plugin?: ResolvedPlugin): string {
   return JSON.stringify({
+    ...(plugin && { plugin }),
     skill: skill.name,
     remote: skill.remote,
     paths: skill.paths,
@@ -603,6 +642,21 @@ function resolveSkillSource(
 }
 
 /**
+ * Read a `[plugins.<name>]` section as a skill entry, so plugins share the
+ * skill fallbacks. `[plugins.<name>.agent]` wins over the flat `model` and
+ * `maxTurns` keys, which are the names skills use.
+ */
+function pluginAsSkill(name: string, section: PluginConfig): SkillConfig {
+  const { package: _package, version: _version, agent, auxiliary: _auxiliary, options: _options, ...shared } = section;
+  return {
+    ...shared,
+    name,
+    model: emptyToUndefined(agent?.model) ?? shared.model,
+    maxTurns: agent?.maxTurns ?? shared.maxTurns,
+  };
+}
+
+/**
  * Convert empty strings to undefined.
  * GitHub Actions substitutes unconfigured secrets with empty strings,
  * so we need to treat '' as "not set" for optional config values.
@@ -643,8 +697,21 @@ export function resolveSkillConfigs(
     defaults?.auxiliary?.maxRetries ??
     defaults?.auxiliaryMaxRetries;
 
-  for (const skill of config.skills) {
-    const skillSource = resolveSkillSource(skill, skillRootsByName);
+  const entries: { skill: SkillConfig; plugin?: ResolvedPlugin; section?: PluginConfig }[] = [
+    ...config.skills.map((skill) => ({ skill })),
+    ...Object.entries(config.plugins ?? {}).map(([name, section]) => ({
+      skill: pluginAsSkill(name, section),
+      plugin: {
+        package: pluginPackageName(name, section),
+        ...(section.version && { version: section.version }),
+        ...(section.options && { options: section.options }),
+      },
+      section,
+    })),
+  ];
+
+  for (const { skill, plugin, section } of entries) {
+    const skillSource = plugin ? {} : resolveSkillSource(skill, skillRootsByName);
     const baseModel =
       emptyToUndefined(skill.model) ??
       emptyToUndefined(defaults?.agent?.model) ??
@@ -652,7 +719,15 @@ export function resolveSkillConfigs(
       emptyToUndefined(cliModel) ??
       envModel;
     const baseMaxTurns = skill.maxTurns ?? defaults?.agent?.maxTurns ?? defaults?.maxTurns;
-    const effort = defaults?.agent?.effort;
+    const effort = section?.agent?.effort ?? defaults?.agent?.effort;
+    const lanes = {
+      effort,
+      runtime,
+      auxiliaryModel: emptyToUndefined(section?.auxiliary?.model) ?? auxiliaryModel,
+      auxiliaryEffort: section?.auxiliary?.effort ?? auxiliaryEffort,
+      synthesisModel,
+      auxiliaryMaxRetries,
+    };
 
     // Merge ignorePaths: skill-level + defaults (additive, not override)
     const mergedIgnorePaths = [
@@ -668,8 +743,8 @@ export function resolveSkillConfigs(
     if (!skill.triggers || skill.triggers.length === 0) {
       // Wildcard: no triggers means run everywhere
       result.push({
-        id: triggerIdentity(skill, undefined),
-        skillExecutionId: deriveSkillExecutionId(triggerIdentity(skill, undefined)),
+        id: triggerIdentity(skill, undefined, plugin),
+        skillExecutionId: deriveSkillExecutionId(triggerIdentity(skill, undefined, plugin)),
         name: skill.name,
         skill: skill.name,
         type: '*',
@@ -686,12 +761,7 @@ export function resolveSkillConfigs(
         incrementalApp: defaults?.incrementalApp,
         model: baseModel,
         maxTurns: baseMaxTurns,
-        effort,
-        runtime,
-        auxiliaryModel,
-        auxiliaryEffort,
-        synthesisModel,
-        auxiliaryMaxRetries,
+        ...lanes,
         verifyFindings: resolveVerifyFindings(defaults, skill),
         minConfidence: skill.minConfidence ?? defaults?.minConfidence,
         batchDelayMs: defaults?.batchDelayMs,
@@ -699,12 +769,13 @@ export function resolveSkillConfigs(
         ignore: defaults?.ignore,
         scan: defaults?.scan,
         slicing: defaults?.slicing,
+        ...(plugin && { plugin }),
       });
     } else {
       for (const trigger of skill.triggers) {
         result.push({
-          id: triggerIdentity(skill, trigger),
-          skillExecutionId: deriveSkillExecutionId(triggerIdentity(skill, trigger)),
+          id: triggerIdentity(skill, trigger, plugin),
+          skillExecutionId: deriveSkillExecutionId(triggerIdentity(skill, trigger, plugin)),
           name: skill.name,
           skill: skill.name,
           type: trigger.type,
@@ -725,12 +796,7 @@ export function resolveSkillConfigs(
           incrementalApp: defaults?.incrementalApp,
           model: emptyToUndefined(trigger.model) ?? baseModel,
           maxTurns: trigger.maxTurns ?? baseMaxTurns,
-          effort,
-          runtime,
-          auxiliaryModel,
-          auxiliaryEffort,
-          synthesisModel,
-          auxiliaryMaxRetries,
+          ...lanes,
           verifyFindings: resolveVerifyFindings(defaults, skill, trigger),
           minConfidence: trigger.minConfidence ?? skill.minConfidence ?? defaults?.minConfidence,
           batchDelayMs: defaults?.batchDelayMs,
@@ -739,6 +805,7 @@ export function resolveSkillConfigs(
           scan: defaults?.scan,
           slicing: defaults?.slicing,
           schedule: trigger.schedule,
+          ...(plugin && { plugin }),
         });
       }
     }
