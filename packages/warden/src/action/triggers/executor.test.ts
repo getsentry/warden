@@ -13,7 +13,8 @@ import type { FindingProcessingEvent } from '../../sdk/types.js';
 import { initSentry, Sentry } from '../../sentry.js';
 
 // Mock dependencies
-vi.mock('../../skills/loader.js', () => ({
+vi.mock('../../skills/loader.js', async (importOriginal) => ({
+  ...await importOriginal<Record<string, unknown>>(),
   resolveSkillAsync: vi.fn(),
 }));
 
@@ -398,6 +399,29 @@ describe('executeTrigger', () => {
     });
   });
 
+  it('runs a plugin trigger as a reviewer, without resolving a skill', async () => {
+    vi.mocked(runSkillTask).mockImplementation(async (taskOptions) => {
+      expect(await taskOptions.resolveSkill()).toMatchObject({ name: 'security-review', prompt: '' });
+      return { name: 'security-review', report: createReport() };
+    });
+    vi.mocked(createSkillCheck).mockResolvedValue({ checkRunId: 123, url: 'https://github.com/check/123' });
+    vi.mocked(updateSkillCheck).mockResolvedValue(undefined);
+
+    await executeTrigger({
+      ...mockTrigger,
+      name: 'security-review',
+      skill: 'security-review',
+      failOn: 'high',
+      filters: { paths: ['src/**'] },
+      plugin: { package: '@sentry/warden-plugin-security-review' },
+    }, mockDeps);
+
+    expect(resolveSkillAsync).not.toHaveBeenCalled();
+    const reviewer = vi.mocked(runSkillTask).mock.calls[0]?.[0].reviewer;
+    expect(reviewer?.settings).toMatchObject({ paths: ['src/**'], failOn: 'high' });
+    expect((await reviewer?.load())?.plugin.name).toBe('security-review');
+  });
+
   it('resolves local skills from trigger.skillRoot when provided', async () => {
     const mockReport = createReport();
 
@@ -459,7 +483,7 @@ describe('executeTrigger', () => {
       maxContextFiles: 12,
       ignore: { paths: ['**/fixtures/**'] },
       scan: { maxFiles: 5 },
-      chunking: { maxContextFiles: 12, filePatterns: [{ pattern: '**/*.snap', mode: 'skip' }] },
+      slicing: { maxContextFiles: 12, filePatterns: [{ pattern: '**/*.snap', mode: 'skip' }] },
       auxiliaryModel: 'anthropic/aux-model',
       auxiliaryEffort: 'high',
       auxiliaryMaxRetries: 9,
@@ -474,7 +498,7 @@ describe('executeTrigger', () => {
           maxContextFiles: 12,
           ignore: { paths: ['**/fixtures/**'] },
           scan: { maxFiles: 5 },
-          chunking: { filePatterns: [{ pattern: '**/*.snap', mode: 'skip' }] },
+          slicing: { filePatterns: [{ pattern: '**/*.snap', mode: 'skip' }] },
           auxiliaryModel: 'anthropic/aux-model',
           auxiliaryEffort: 'high',
           auxiliaryMaxRetries: 9,

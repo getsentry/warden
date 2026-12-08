@@ -154,6 +154,8 @@ The `gen_ai.invoke_agent` span on `executeQuery()` carries attributes for Sentry
 | `warden.sdk.duration_ms` | `resultMessage.duration_ms` |
 | `warden.sdk.duration_api_ms` | `resultMessage.duration_api_ms` |
 | `warden.sdk.num_turns` | `resultMessage.num_turns` |
+| `warden.sdk.wrap_up` | Pi only, on every agent run with a turn limit, including plugin `runAgent` and auxiliary tool loops. `warned` when the agent got the near-limit `Budget remaining` status and wrap-up warning and finished on its own; `final_turn` when it reached a limit and answered in one extra turn without tools. Unset when the agent never got near a limit, which also means it was never shown its budget. |
+| `warden.sdk.wrap_up.limit` | Pi only. The limit that triggered the wrap-up. Only `turns` today. |
 
 ### Per-turn `gen_ai.chat` attributes
 
@@ -237,6 +239,15 @@ The GitHub Action root span receives the `vcs.*`, `github.event.name`, and
 | `warden.trigger.name` | string | Creation for trigger-backed runs |
 | `warden.file.count` | number | Creation |
 | `warden.finding.count` | number | After result |
+| `warden.plugin.name` | string | Creation for plugin reviewers, and for skills a reviewer runs through `warden.runSkill` |
+| `warden.plugin.version` | string | Creation for plugin reviewers with a known package version |
+| `warden.plugin.dropped_findings` | number | After result, for plugin reviewers: findings that pointed outside the reviewed files |
+| `warden.plugin.uncovered_hunks` | number | After result, for plugin reviewers: hunks left out of `covered` |
+
+A plugin reviewer gets one `skill.run` span named after the plugin. Each
+`warden.runSkill` call adds a nested `skill.run` span for the skill, and each
+`warden.runAgent` call adds a `reviewer.run_agent` span. Skill metrics are
+emitted once, for the reviewer, so its cost is not counted twice.
 
 ### `skill.analyze_file`
 
@@ -262,6 +273,7 @@ span context propagation.
 | `warden.hunk.line_range` | string | Creation |
 | `warden.hunk.failed` | boolean | After result |
 | `warden.finding.count` | number | After result |
+| `warden.hunk.wrap_up` | string | After result. `warned` or `final_turn` as on the agent span, or `exhausted` when the hunk failed at the turn limit. Unset when no limit came into play. |
 
 Retries add a breadcrumb (`category: 'retry'`) with attempt number, error message, and delay.
 
@@ -451,7 +463,7 @@ Called from `evaluateFixesAndResolveStale` when stale comments are resolved. Emi
 | File | Role |
 |------|------|
 | `packages/warden/src/sentry.ts` | Init, integrations, global attributes, metric emission functions |
-| `packages/warden/src/sdk/analyze.ts` | `executeQuery` (gen AI span), `analyzeFile` / `analyzeHunk` (workflow spans), extraction + retry + dedup metrics |
+| `packages/warden/src/sdk/analyze.ts` | `executeQuery` (gen AI span), `analyzeHunk` (workflow spans), extraction + retry + dedup metrics |
 | `packages/warden/src/action/fix-evaluation/index.ts` | `evaluateFixAttempts` / per-comment spans, fix eval metrics |
 | `packages/warden/src/action/workflow/base.ts` | `ActionFailedError` sentinel, `setFailed()` |
 | `packages/warden/src/action/runner.ts` | Action root span, startup outcome metric, unexpected error capture |

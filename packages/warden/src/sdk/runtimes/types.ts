@@ -31,6 +31,19 @@ export type SkillRunStatus =
   | 'aborted'
   | 'structured_output_error';
 
+/** Run limit that can make an agent wrap up. Cost and token limits can join later. */
+export type WrapUpLimit = 'turns';
+
+/**
+ * How a run wrapped up near a limit. `warned` means it was told to wrap up and
+ * finished on its own. `final_turn` means it reached the limit and answered in
+ * one extra turn without tools.
+ */
+export interface WrapUp {
+  stage: 'warned' | 'final_turn';
+  limit: WrapUpLimit;
+}
+
 export interface SkillRunOptions {
   maxTurns?: number;
   model?: string;
@@ -75,6 +88,8 @@ export interface SkillRunResult {
   durationMs?: number;
   durationApiMs?: number;
   numTurns?: number;
+  /** Set when a run limit shaped how the run ended. */
+  wrapUp?: WrapUp;
 }
 
 export interface SkillRunResponse {
@@ -95,7 +110,8 @@ export type AuxiliaryTask =
   | 'extraction'
   | 'deduplication'
   | 'fix_evaluation'
-  | 'eval_judge';
+  | 'eval_judge'
+  | 'reviewer_ask';
 
 export type SynthesisTask =
   | 'consolidation'

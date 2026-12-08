@@ -7,7 +7,9 @@ import {
   SettingsManager,
   createAgentSession,
 } from '@earendil-works/pi-coding-agent';
+import { defineWardenPlugin } from '@sentry/warden-plugin-api';
 import { piRuntime } from './pi.js';
+import { runReviewer } from '../reviewer/run.js';
 import { mergeCrossLocationFindings } from '../extract.js';
 import { consolidateBatchFindings, deduplicateFindings, findingToExistingComment } from '../../output/dedup.js';
 import { FindingSchema } from '../../types/index.js';
@@ -19,7 +21,7 @@ import {
 } from '../offline.js';
 import { Sentry } from '../../sentry.js';
 import { startTraceRecorder, withTraceRecorder } from '../../sentry-trace.js';
-import type { TraceSpan } from '../../types/index.js';
+import type { EventContext, TraceSpan } from '../../types/index.js';
 
 const piMocks = vi.hoisted(() => {
   const model: {
@@ -44,8 +46,9 @@ const piMocks = vi.hoisted(() => {
     getModels: vi.fn(() => [model]),
   };
   const streamFunction = vi.fn();
+  const steer = vi.fn();
   const session = {
-    agent: { streamFunction },
+    agent: { streamFunction, steer },
     sessionId: 'pi-session-1',
     subscribe: vi.fn((listener: (event: unknown) => void) => {
       piMocks.listeners.push(listener);
@@ -186,6 +189,8 @@ describe('piRuntime.runSkill', () => {
     piMocks.listeners = [];
     piMocks.resourceLoaderOptions = [];
     piMocks.customTools = [];
+    piMocks.streamFunction.mockReset();
+    piMocks.session.agent.streamFunction = piMocks.streamFunction;
     piMocks.session.prompt.mockImplementation(async () => emitSuccessfulRun());
     piMocks.modelRuntime.getModel.mockReturnValue(piMocks.model);
     piMocks.modelRuntime.getModels.mockReturnValue([piMocks.model]);
@@ -464,40 +469,243 @@ describe('piRuntime.runSkill', () => {
     expect(result.result?.status).toBe('success');
   });
 
-  it('preserves the tool-use turn when the max turn limit is reached', async () => {
+  describe('wrap-up at limits', () => {
     const toolUseMessage = assistantMessage({
       stopReason: 'toolUse',
       content: [{ type: 'toolCall', id: 'tool-1', name: 'read', arguments: { path: 'README.md' } }],
     });
-    const abortedMessage = assistantMessage({
-      stopReason: 'aborted',
-      content: [{ type: 'text', text: '' }],
-      errorMessage: 'Request was aborted',
+    const findingsMessage = assistantMessage({
+      content: [{ type: 'text', text: '{"findings":[{"id":"f1"}]}' }],
     });
-    piMocks.session.prompt.mockImplementation(async () => {
+
+    function emitTurn(message: ReturnType<typeof assistantMessage>): void {
       const listener = piMocks.listeners[0];
       if (!listener) {
         throw new Error('Pi session listener was not registered');
       }
-      listener({ type: 'message_end', message: toolUseMessage });
-      listener({ type: 'turn_end', message: toolUseMessage, toolResults: [] });
-      listener({ type: 'message_end', message: abortedMessage });
-      listener({ type: 'agent_end', messages: [toolUseMessage, abortedMessage] });
+      listener({ type: 'message_end', message });
+      listener({ type: 'turn_end', message, toolResults: [] });
+    }
+
+    function steeredText(): string[] {
+      return piMocks.session.agent.steer.mock.calls.map(
+        ([message]) => (message as { content: { text: string }[] }).content[0]!.text,
+      );
+    }
+
+    async function runWithTurns(maxTurns: number, turns: ReturnType<typeof assistantMessage>[]) {
+      piMocks.session.prompt.mockImplementation(async () => {
+        for (const turn of turns) {
+          emitTurn(turn);
+        }
+        piMocks.listeners[0]?.({ type: 'agent_end', messages: turns });
+      });
+      let spans: TraceSpan[] | undefined;
+      let response: Awaited<ReturnType<typeof piRuntime.runSkill>> | undefined;
+      await Sentry.startSpan({ op: 'test', name: 'parent' }, async (span) => {
+        const recorder = startTraceRecorder(span);
+        response = await withTraceRecorder(recorder, () => piRuntime.runSkill({
+          ...baseSkillRequest(),
+          options: { model: 'openai/gpt-test', maxTurns },
+        }));
+        spans = recorder?.snapshot();
+      });
+      const agentSpan = spans?.find((span) => span.op === 'gen_ai.invoke_agent');
+      return { result: response?.result, agentSpan };
+    }
+
+    it('says nothing about the budget while the limit is far away', async () => {
+      const { result, agentSpan } = await runWithTurns(30, [toolUseMessage, toolUseMessage, findingsMessage]);
+
+      expect(piMocks.session.agent.steer).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ status: 'success', numTurns: 3 });
+      expect(result?.wrapUp).toBeUndefined();
+      expect(agentSpan?.attributes?.['warden.sdk.wrap_up']).toBeUndefined();
     });
 
-    const result = await piRuntime.runSkill({
-      ...baseSkillRequest(),
-      options: {
+    it('counts down only near the limit, appending without changing earlier messages', async () => {
+      // Mirror Pi's loop: the prompt, each assistant turn, its tool results,
+      // then any steering message, in order. Snapshot what each request sees.
+      const context: unknown[] = [];
+      const requests: string[][] = [];
+      piMocks.session.agent.steer.mockImplementation((message: unknown) => {
+        context.push(message);
+      });
+      const turns = [...Array.from({ length: 9 }, () => toolUseMessage), findingsMessage];
+      piMocks.session.prompt.mockImplementation(async (prompt: string) => {
+        context.push({ role: 'user', content: prompt });
+        for (const turn of turns) {
+          requests.push(context.map((message) => JSON.stringify(message)));
+          context.push(turn);
+          const toolResult = { role: 'toolResult', toolCallId: 'tool-1', content: [{ type: 'text', text: 'ok' }] };
+          if (turn.stopReason === 'toolUse') context.push(toolResult);
+          emitTurn(turn);
+        }
+        piMocks.listeners[0]?.({ type: 'agent_end', messages: [] });
+      });
+
+      await piRuntime.runSkill({
+        ...baseSkillRequest(),
+        options: { model: 'openai/gpt-test', maxTurns: 10 },
+      });
+
+      expect(requests).toHaveLength(10);
+      const lastText = (request: string[]): string | undefined =>
+        (JSON.parse(request.at(-1)!) as { content?: { text: string }[] }).content?.[0]?.text;
+      for (let i = 1; i < requests.length; i++) {
+        // Earlier messages, including the first user message and earlier
+        // statuses, are byte-identical: the request only grows at the end.
+        expect(requests[i]!.slice(0, requests[i - 1]!.length)).toEqual(requests[i - 1]);
+      }
+      // No status until two turns are left (a fifth of 10), then one per round.
+      for (let i = 1; i <= 7; i++) {
+        expect(JSON.parse(requests[i]!.at(-1)!)).toMatchObject({ role: 'toolResult' });
+      }
+      expect(lastText(requests[8]!)).toMatch(
+        /^Budget remaining:\n- this run: 2 turns including this one\n\nYou are close to your 10-turn budget\. Stop exploring/,
+      );
+      expect(lastText(requests[9]!)).toBe('Budget remaining:\n- this run: 1 turn including this one');
+    });
+
+    it('warns the agent a fifth of the budget before the limit', async () => {
+      const { result, agentSpan } = await runWithTurns(10, [
+        ...Array.from({ length: 8 }, () => toolUseMessage),
+        findingsMessage,
+      ]);
+
+      expect(steeredText()).toEqual([
+        expect.stringMatching(/^Budget remaining:\n- this run: 2 turns including this one\n\nYou are close to your 10-turn budget\. Stop exploring/),
+      ]);
+      expect(piMocks.session.abort).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ status: 'success', wrapUp: { stage: 'warned', limit: 'turns' }, numTurns: 9 });
+      expect(agentSpan?.attributes).toMatchObject({
+        'warden.sdk.wrap_up': 'warned',
+        'warden.sdk.wrap_up.limit': 'turns',
+      });
+    });
+
+    it('caps the warning at five turns before the limit', async () => {
+      await runWithTurns(50, [...Array.from({ length: 46 }, () => toolUseMessage), findingsMessage]);
+
+      const warnings = steeredText().filter((text) => text.includes('You are close to your 50-turn budget.'));
+      expect(warnings).toEqual([expect.stringContaining('- this run: 5 turns including this one')]);
+    });
+
+    it('keeps the answer from a final turn after the limit without changing the request', async () => {
+      piMocks.session.prompt.mockImplementation(async () => {
+        emitTurn(toolUseMessage);
+        emitTurn(toolUseMessage);
+        await piMocks.session.agent.streamFunction(piMocks.model, { messages: [] }, {});
+        emitTurn(findingsMessage);
+        piMocks.listeners[0]?.({ type: 'agent_end', messages: [] });
+      });
+
+      const result = await piRuntime.runSkill({
+        ...baseSkillRequest(),
+        options: { model: 'openai/gpt-test', maxTurns: 2 },
+      });
+
+      expect(steeredText()).toEqual([
+        expect.stringContaining('You are close to your 2-turn budget.'),
+        expect.stringMatching(/^Budget remaining:\n- this run: no tool turns\n\nYou have reached your 2-turn budget\. Do not call any more tools\./),
+      ]);
+      // tool_choice and the tool list stay as they were, so the cached prefix still matches.
+      expect(piMocks.streamFunction).toHaveBeenCalledWith(piMocks.model, { messages: [] }, {});
+      expect(piMocks.session.abort).not.toHaveBeenCalled();
+      expect(result.result).toMatchObject({
+        status: 'success',
+        text: '{"findings":[{"id":"f1"}]}',
+        wrapUp: { stage: 'final_turn', limit: 'turns' },
+        numTurns: 3,
+      });
+    });
+
+    it("gives a plugin's runAgent the final answer turn at its maxTurns", async () => {
+      piMocks.session.prompt.mockImplementation(async () => {
+        emitTurn(toolUseMessage);
+        emitTurn(toolUseMessage);
+        emitTurn(assistantMessage({ content: [{ type: 'text', text: 'the auth check is missing' }] }));
+        piMocks.listeners[0]?.({ type: 'agent_end', messages: [] });
+      });
+      const answers: string[] = [];
+      const plugin = defineWardenPlugin({
+        name: 'explorer',
+        async review(_pr, warden) {
+          answers.push(await warden.runAgent('Look around', { maxTurns: 2 }));
+          return { findings: [] };
+        },
+      });
+      const context: EventContext = {
+        eventType: 'pull_request',
+        action: 'opened',
+        repository: { owner: 'o', name: 'r', fullName: 'o/r', defaultBranch: 'main' },
+        repoPath: '/repo',
+        pullRequest: {
+          number: 1,
+          title: 'Test PR',
+          body: '',
+          author: 'test',
+          baseBranch: 'main',
+          headBranch: 'feature',
+          headSha: 'head',
+          baseSha: 'base',
+          files: [{ filename: 'src/app.ts', status: 'modified', additions: 1, deletions: 0, patch: '@@ -1,0 +1,1 @@\n+export const a = 1;' }],
+        },
+      };
+
+      await runReviewer(plugin, context, { runtime: 'pi', model: 'openai/gpt-test', verifyFindings: false });
+
+      expect(answers).toEqual(['the auth check is missing']);
+      expect(steeredText().at(-1)).toContain('You have reached your 2-turn budget. Do not call any more tools.');
+      expect(piMocks.session.abort).not.toHaveBeenCalled();
+    });
+
+    it('gives an auxiliary tool loop the final answer turn at maxIterations', async () => {
+      piMocks.session.prompt.mockImplementation(async () => {
+        emitTurn(toolUseMessage);
+        emitTurn(assistantMessage({ content: [{ type: 'text', text: '{"ok": true}' }] }));
+        piMocks.listeners[0]?.({ type: 'agent_end', messages: [] });
+      });
+
+      const result = await piRuntime.runAuxiliary({
+        task: 'fix_evaluation',
+        prompt: 'Return {"ok": true}',
+        schema: z.object({ ok: z.boolean() }),
         model: 'openai/gpt-test',
-        maxTurns: 1,
-      },
+        tools: [{ name: 'fetch_file', description: 'Fetch a file', inputSchema: { type: 'object', properties: {} } }],
+        executeTool: vi.fn(async () => 'file contents'),
+        maxIterations: 1,
+      });
+
+      expect(result).toMatchObject({ success: true, data: { ok: true } });
+      expect(steeredText().at(-1)).toContain('You have reached your 1-turn budget. Do not call any more tools.');
+      expect(piMocks.session.abort).not.toHaveBeenCalled();
     });
 
-    expect(piMocks.session.abort).toHaveBeenCalled();
-    expect(result.result).toMatchObject({
-      status: 'turn_limit',
-      responseId: 'resp-1',
-      responseModel: 'gpt-test-2026',
+    it('fails with turn_limit when the final turn returns no text', async () => {
+      const { result } = await runWithTurns(1, [
+        toolUseMessage,
+        assistantMessage({ content: [{ type: 'text', text: '  ' }] }),
+      ]);
+
+      expect(result).toMatchObject({ status: 'turn_limit', wrapUp: { stage: 'final_turn', limit: 'turns' } });
+    });
+
+    it('aborts with turn_limit when the final turn still calls tools', async () => {
+      const abortedMessage = assistantMessage({
+        stopReason: 'aborted',
+        content: [{ type: 'text', text: '' }],
+        errorMessage: 'Request was aborted',
+      });
+
+      const { result } = await runWithTurns(1, [toolUseMessage, toolUseMessage, abortedMessage]);
+
+      expect(piMocks.session.abort).toHaveBeenCalled();
+      expect(result).toMatchObject({
+        status: 'turn_limit',
+        responseId: 'resp-1',
+        responseModel: 'gpt-test-2026',
+      });
     });
   });
 

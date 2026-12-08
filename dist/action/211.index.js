@@ -1268,17 +1268,17 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   Bc: () => (/* binding */ incrementalExternalId),
 /* harmony export */   Cv: () => (/* binding */ planIncrementalReview),
+/* harmony export */   D1: () => (/* binding */ incompleteReason),
 /* harmony export */   GR: () => (/* binding */ feedbackDelivered),
 /* harmony export */   P7: () => (/* binding */ createIncrementalBaselineSource),
 /* harmony export */   SW: () => (/* binding */ hasOpenCarriedComment),
 /* harmony export */   VI: () => (/* binding */ gateCoveredEverything),
 /* harmony export */   Z5: () => (/* binding */ collectCarriedRanges),
 /* harmony export */   _W: () => (/* binding */ gateScopeMarker),
-/* harmony export */   lO: () => (/* binding */ reviewedEverything),
 /* harmony export */   qw: () => (/* binding */ baselineExternalId),
 /* harmony export */   y3: () => (/* binding */ isOnCarriedHunk)
 /* harmony export */ });
-/* unused harmony exports hunkFingerprint, buildReviewedHunkIndex */
+/* unused harmony exports hunkFingerprint, buildReviewedHunkIndex, gateIncompleteReason */
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77598);
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
@@ -1370,9 +1370,9 @@ function planIncrementalReview(files, reviewed) {
 }
 /**
  * Fingerprint a skill run's config.
- * Any change to the skill prompt, Warden version, or settings that affect
- * what gets analyzed or reported yields a new fingerprint, which forces a
- * full review. The base branch is included because baselines are rebuilt
+ * Any change to the skill prompt, the plugin package, version, or options,
+ * the Warden version, or settings that affect what gets analyzed or reported
+ * yields a new fingerprint, which forces a full review. The base branch is included because baselines are rebuilt
  * against the current base: after a retarget, an old baseline would describe
  * a diff that was never reviewed.
  */
@@ -1382,11 +1382,14 @@ function runFingerprint(trigger, skill, policy, baseBranch) {
         base: baseBranch,
         skill: skill.name,
         prompt: sha256(skill.prompt),
+        // Added only for plugins, so existing skill fingerprints stay the same.
+        ...(trigger.plugin && { plugin: trigger.plugin }),
         remote: trigger.remote ?? null,
         filters: trigger.filters,
         ignore: trigger.ignore ?? null,
         scan: trigger.scan ?? null,
-        chunking: trigger.chunking ?? null,
+        // Keeps its pre-rename name, so baselines recorded before the rename stay valid.
+        chunking: trigger.slicing ?? null,
         model: trigger.model ?? null,
         auxiliaryModel: trigger.auxiliaryModel ?? null,
         auxiliaryEffort: trigger.auxiliaryEffort ?? null,
@@ -1423,27 +1426,48 @@ function gateScopeMarker(trigger, skill, policy, baseBranch) {
  * for as long as a baseline matches.
  */
 const PATH_ONLY_SKIPS = new Set(['ignored:builtin', 'ignored:user']);
-/**
- * Whether a run analyzed every hunk its gate passed. Failed hunks and files
- * dropped by scan limits were never reviewed. Content-based skips such as
- * generated files also disqualify it: the file can stop looking generated
- * later, and nothing would bring its earlier hunks back.
- */
-function gateCoveredEverything(report) {
-    if (report.error)
-        return false;
-    if ((report.failedHunks ?? 0) > 0 || (report.failedExtractions ?? 0) > 0)
-        return false;
-    return !report.skippedFiles?.some((file) => !PATH_ONLY_SKIPS.has(file.reason));
+function plural(count, noun) {
+    return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 /**
- * Whether a run reviewed every hunk it was given, so it can be a baseline.
- * On top of `gateCoveredEverything`, hunks a skill gate skipped disqualify it:
- * they were never read, and the gate can pass them later when PR-wide context
- * (title, body, manifests) changes.
+ * Why a run did not analyze every hunk its gate passed, or undefined when it
+ * did. Failed hunks and files dropped by scan limits were never reviewed.
+ * Content-based skips such as generated files also count: the file can stop
+ * looking generated later, and nothing would bring its earlier hunks back.
  */
-function reviewedEverything(report) {
-    return gateCoveredEverything(report) && (report.hunkGate?.skippedHunks ?? 0) === 0;
+function gateIncompleteReason(report) {
+    if (report.error)
+        return 'the run failed';
+    if ((report.failedHunks ?? 0) > 0)
+        return `${plural(report.failedHunks ?? 0, 'hunk')} failed to analyze`;
+    if ((report.failedExtractions ?? 0) > 0) {
+        return `findings could not be read for ${plural(report.failedExtractions ?? 0, 'hunk')}`;
+    }
+    const skipped = report.skippedFiles?.find((file) => !PATH_ONLY_SKIPS.has(file.reason));
+    return skipped ? `${skipped.filename} was skipped (${skipped.reason})` : undefined;
+}
+/**
+ * Why a run cannot be a baseline for the next push, or undefined when it
+ * can. On top of `gateIncompleteReason`, hunks a skill gate skipped count:
+ * they were never read, and the gate can pass them later when PR-wide
+ * context (title, body, manifests) changes. So do hunks a plugin reviewer
+ * left out of `covered`.
+ */
+function incompleteReason(report) {
+    const gateReason = gateIncompleteReason(report);
+    if (gateReason)
+        return gateReason;
+    const gateSkipped = report.hunkGate?.skippedHunks ?? 0;
+    if (gateSkipped > 0)
+        return `the skill gate skipped ${plural(gateSkipped, 'hunk')}`;
+    const uncovered = report.plugin?.uncoveredHunks ?? 0;
+    if (uncovered > 0)
+        return `the reviewer left ${plural(uncovered, 'hunk')} out of covered`;
+    return undefined;
+}
+/** Whether a run analyzed every hunk its gate passed. See `gateIncompleteReason`. */
+function gateCoveredEverything(report) {
+    return gateIncompleteReason(report) === undefined;
 }
 /**
  * Return the external_id to record on a skill check, or undefined when the
@@ -2617,18 +2641,19 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _sentry_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(30340);
 /* harmony import */ var _workflow_base_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(98514);
 /* harmony import */ var _skills_loader_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(34691);
-/* harmony import */ var _triggers_matcher_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(49431);
-/* harmony import */ var _cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(5836);
-/* harmony import */ var _output_renderer_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(21242);
-/* harmony import */ var _sdk_errors_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(98229);
-/* harmony import */ var _cli_output_verbosity_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(21307);
-/* harmony import */ var _sdk_runtimes_model_selectors_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(85286);
-/* harmony import */ var _sdk_offline_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(8695);
-/* harmony import */ var _error_reporting_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(29547);
-/* harmony import */ var _sdk_integrity_gate_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(46967);
-/* harmony import */ var _incremental_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(13778);
-var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_4__]);
-_cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_4__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
+/* harmony import */ var _plugins_loader_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(67869);
+/* harmony import */ var _triggers_matcher_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(49431);
+/* harmony import */ var _cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(5836);
+/* harmony import */ var _output_renderer_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(21242);
+/* harmony import */ var _sdk_errors_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(98229);
+/* harmony import */ var _cli_output_verbosity_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(21307);
+/* harmony import */ var _sdk_runtimes_model_selectors_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(85286);
+/* harmony import */ var _sdk_offline_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(8695);
+/* harmony import */ var _error_reporting_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(29547);
+/* harmony import */ var _sdk_integrity_gate_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(46967);
+/* harmony import */ var _incremental_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(13778);
+var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_5__]);
+_cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_5__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
 /**
  * Trigger Executor
  *
@@ -2650,21 +2675,22 @@ _cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_4__ = (__webpack_async_dependencie
 
 
 
+
 /** Log-mode output for CI: no TTY, no color. */
 const CI_OUTPUT_MODE = { isTTY: false, supportsColor: false, columns: 120 };
-function toAnalysisChunkingConfig(chunking) {
-    if (!chunking) {
+function toAnalysisSlicingConfig(slicing) {
+    if (!slicing) {
         return undefined;
     }
-    const analysisChunking = {};
-    if (chunking.filePatterns) {
-        analysisChunking.filePatterns = chunking.filePatterns;
+    const analysisSlicing = {};
+    if (slicing.filePatterns) {
+        analysisSlicing.filePatterns = slicing.filePatterns;
     }
-    if (chunking.coalesce) {
-        analysisChunking.coalesce = chunking.coalesce;
+    if (slicing.coalesce) {
+        analysisSlicing.coalesce = slicing.coalesce;
     }
-    return analysisChunking.filePatterns || analysisChunking.coalesce
-        ? analysisChunking
+    return analysisSlicing.filePatterns || analysisSlicing.coalesce
+        ? analysisSlicing
         : undefined;
 }
 // -----------------------------------------------------------------------------
@@ -2708,14 +2734,16 @@ async function executeTrigger(trigger, deps) {
         // Resolved at most once: incremental review and gate scoping both need the
         // skill before the run, and a resolution error must surface from the run.
         let resolvedSkill;
-        const resolveSkill = () => (resolvedSkill ??= (0,_skills_loader_js__WEBPACK_IMPORTED_MODULE_2__/* .resolveSkillAsync */ .Cy)(trigger.skill, skillRoot, {
-            remote: trigger.remote,
-            offline: (0,_sdk_offline_js__WEBPACK_IMPORTED_MODULE_12__/* .isWardenOffline */ .XK)(),
-        }));
-        const triggerContext = (0,_triggers_matcher_js__WEBPACK_IMPORTED_MODULE_3__/* .filterContextByPaths */ .Lb)(context, trigger.filters);
+        const resolveSkill = () => (resolvedSkill ??= trigger.plugin
+            ? Promise.resolve((0,_plugins_loader_js__WEBPACK_IMPORTED_MODULE_3__/* .pluginSkillIdentity */ .h0)(trigger.skill))
+            : (0,_skills_loader_js__WEBPACK_IMPORTED_MODULE_2__/* .resolveSkillAsync */ .Cy)(trigger.skill, skillRoot, {
+                remote: trigger.remote,
+                offline: (0,_sdk_offline_js__WEBPACK_IMPORTED_MODULE_13__/* .isWardenOffline */ .XK)(),
+            }));
+        const triggerContext = (0,_triggers_matcher_js__WEBPACK_IMPORTED_MODULE_4__/* .filterContextByPaths */ .Lb)(context, trigger.filters);
         const policy = { failOn, reportOn, minConfidence, failCheck, requestChanges, maxFindings };
         try {
-            (0,_sdk_runtimes_model_selectors_js__WEBPACK_IMPORTED_MODULE_8__/* .assertValidPiModelSelectors */ .lG)([trigger]);
+            (0,_sdk_runtimes_model_selectors_js__WEBPACK_IMPORTED_MODULE_9__/* .assertValidPiModelSelectors */ .lG)([trigger]);
             const incremental = deps.incremental && trigger.incremental
                 ? await prepareIncrementalReview(deps.incremental, trigger, triggerContext, resolveSkill, policy)
                 : undefined;
@@ -2742,7 +2770,7 @@ async function executeTrigger(trigger, deps) {
                     maxContextFiles: trigger.maxContextFiles,
                     ignore: trigger.ignore,
                     scan: trigger.scan,
-                    chunking: toAnalysisChunkingConfig(trigger.chunking),
+                    slicing: toAnalysisSlicingConfig(trigger.slicing),
                     pathToClaudeCodeExecutable: claudePath,
                     auxiliaryMaxRetries: trigger.auxiliaryMaxRetries,
                     verifyFindings: trigger.verifyFindings,
@@ -2751,8 +2779,11 @@ async function executeTrigger(trigger, deps) {
                     historicalEvidence: deps.historicalEvidence,
                     skipHunks: incremental?.skipHunks,
                 },
+                ...(trigger.plugin && {
+                    reviewer: (0,_plugins_loader_js__WEBPACK_IMPORTED_MODULE_3__/* .pluginReviewerTask */ .mu)({ ...trigger, plugin: trigger.plugin }, { repoPath: context.repoPath }),
+                }),
             };
-            const defaultCallbacks = (0,_cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_4__/* .createDefaultCallbacks */ .O7)([taskOptions], CI_OUTPUT_MODE, _cli_output_verbosity_js__WEBPACK_IMPORTED_MODULE_7__/* .Verbosity */ .W.Normal);
+            const defaultCallbacks = (0,_cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_5__/* .createDefaultCallbacks */ .O7)([taskOptions], CI_OUTPUT_MODE, _cli_output_verbosity_js__WEBPACK_IMPORTED_MODULE_8__/* .Verbosity */ .W.Normal);
             const findingProcessingEvents = [];
             const callbacks = {
                 ...defaultCallbacks,
@@ -2761,7 +2792,7 @@ async function executeTrigger(trigger, deps) {
                     defaultCallbacks.onFindingProcessing?.(skillName, event);
                 },
             };
-            const result = await (0,_cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_4__/* .runSkillTask */ .UG)(taskOptions, callbacks, deps.analysisQueue);
+            const result = await (0,_cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_5__/* .runSkillTask */ .UG)(taskOptions, callbacks, deps.analysisQueue);
             const report = result.report;
             if (!report) {
                 throw result.error ?? new Error('Skill task returned no report');
@@ -2773,7 +2804,7 @@ async function executeTrigger(trigger, deps) {
             // typed error.
             if (report.error) {
                 throw (result.error ??
-                    new _sdk_errors_js__WEBPACK_IMPORTED_MODULE_6__/* .SkillRunnerError */ .cy(report.error.message, {
+                    new _sdk_errors_js__WEBPACK_IMPORTED_MODULE_7__/* .SkillRunnerError */ .cy(report.error.message, {
                         code: report.error.code,
                         hunkFailures: report.hunkFailures,
                     }));
@@ -2782,10 +2813,14 @@ async function executeTrigger(trigger, deps) {
             // without recording them as failed, so an aborted run is never a baseline.
             const aborted = deps.abortController?.signal.aborted ?? false;
             if (incremental) {
-                report.incremental = { ...incremental.review, complete: !aborted && (0,_incremental_js__WEBPACK_IMPORTED_MODULE_11__/* .reviewedEverything */ .lO)(report) };
+                const reason = aborted ? 'the run was stopped early' : (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .incompleteReason */ .D1)(report);
+                report.incremental = { ...incremental.review, complete: reason === undefined };
+                if (reason) {
+                    console.error(`::notice::${trigger.name}: not recorded for the next push because ${reason}. The next push reviews these hunks again`);
+                }
             }
             if (gateScope) {
-                report.gateScope = { marker: gateScope.marker, complete: !aborted && (0,_incremental_js__WEBPACK_IMPORTED_MODULE_11__/* .gateCoveredEverything */ .VI)(report) };
+                report.gateScope = { marker: gateScope.marker, complete: !aborted && (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .gateCoveredEverything */ .VI)(report) };
             }
             else if (!trigger.incrementalApp && report.hunkGate?.pushScoped) {
                 console.error(`::notice::${trigger.name} only checked hunks from this push. Set defaults.incrementalApp so it also covers pushes whose runs were skipped, cancelled, or failed`);
@@ -2806,7 +2841,7 @@ async function executeTrigger(trigger, deps) {
                 }
             }
             const renderResult = reportOn !== 'off'
-                ? (0,_output_renderer_js__WEBPACK_IMPORTED_MODULE_5__/* .renderSkillReport */ .K)(report, {
+                ? (0,_output_renderer_js__WEBPACK_IMPORTED_MODULE_6__/* .renderSkillReport */ .K)(report, {
                     maxFindings,
                     reportOn,
                     minConfidence,
@@ -2841,7 +2876,7 @@ async function executeTrigger(trigger, deps) {
         catch (error) {
             if (error instanceof _workflow_base_js__WEBPACK_IMPORTED_MODULE_1__/* .ActionFailedError */ .Ah)
                 throw error;
-            (0,_error_reporting_js__WEBPACK_IMPORTED_MODULE_9__/* .captureActionTriggerError */ .T)(error, {
+            (0,_error_reporting_js__WEBPACK_IMPORTED_MODULE_10__/* .captureActionTriggerError */ .T)(error, {
                 triggerName: trigger.name,
                 skillName: trigger.skill,
             });
@@ -2888,9 +2923,9 @@ async function prepareGateScope(source, trigger, context, resolveSkill, policy) 
     catch {
         return undefined;
     }
-    if (!(0,_sdk_integrity_gate_js__WEBPACK_IMPORTED_MODULE_10__/* .hasPushScopedGate */ .QZ)(skill))
+    if (!(0,_sdk_integrity_gate_js__WEBPACK_IMPORTED_MODULE_11__/* .hasPushScopedGate */ .QZ)(skill))
         return undefined;
-    const marker = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_11__/* .gateScopeMarker */ ._W)(trigger, skill, policy, pr.baseBranch);
+    const marker = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .gateScopeMarker */ ._W)(trigger, skill, policy, pr.baseBranch);
     // Other actions already gate the full PR.
     if (context.action !== 'synchronize')
         return { marker, context };
@@ -2926,13 +2961,13 @@ async function prepareIncrementalReview(source, trigger, context, resolveSkill, 
     catch {
         return undefined;
     }
-    const externalId = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_11__/* .incrementalExternalId */ .Bc)(trigger, skill, policy, context.pullRequest.baseBranch);
+    const externalId = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .incrementalExternalId */ .Bc)(trigger, skill, policy, context.pullRequest.baseBranch);
     const baseline = await source.baselineFor(externalId, trigger.incrementalApp);
     if (!baseline) {
         console.log('Incremental review: no earlier baseline for this skill config, reviewing the full PR');
         return { skipHunks: new Map(), review: { externalId, carriedRanges: [] } };
     }
-    const plan = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_11__/* .planIncrementalReview */ .Cv)(context.pullRequest.files, baseline.reviewed);
+    const plan = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .planIncrementalReview */ .Cv)(context.pullRequest.files, baseline.reviewed);
     console.log(`Incremental review: ${plan.carriedRanges.length} hunk(s) unchanged since ${baseline.sha.slice(0, 7)}`);
     return {
         skipHunks: plan.skipHunks,
@@ -3412,23 +3447,24 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _types_index_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(78481);
 /* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(82272);
 /* harmony import */ var _fix_evaluation_index_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(45154);
-/* harmony import */ var _sdk_usage_js__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(44759);
-/* harmony import */ var _cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(80029);
+/* harmony import */ var _sdk_usage_js__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(44759);
+/* harmony import */ var _cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(80029);
 /* harmony import */ var _cli_output_formatters_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(43171);
 /* harmony import */ var _review_state_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(52552);
 /* harmony import */ var _service_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(19197);
 /* harmony import */ var _triggers_executor_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(19533);
-/* harmony import */ var _incremental_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(13778);
-/* harmony import */ var _review_poster_js__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(44602);
-/* harmony import */ var _review_coordination_js__WEBPACK_IMPORTED_MODULE_27__ = __webpack_require__(48352);
-/* harmony import */ var _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(6643);
-/* harmony import */ var _sdk_offline_js__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(8695);
-/* harmony import */ var _sdk_extract_js__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(29709);
-/* harmony import */ var _sdk_circuit_breaker_js__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(71794);
-/* harmony import */ var _checks_manager_js__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(47423);
-/* harmony import */ var _base_js__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(98514);
-/* harmony import */ var _output_renderer_js__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(21242);
-/* harmony import */ var _reporting_output_js__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(4169);
+/* harmony import */ var _plugins_loader_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(67869);
+/* harmony import */ var _incremental_js__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(13778);
+/* harmony import */ var _review_poster_js__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(44602);
+/* harmony import */ var _review_coordination_js__WEBPACK_IMPORTED_MODULE_28__ = __webpack_require__(48352);
+/* harmony import */ var _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(6643);
+/* harmony import */ var _sdk_offline_js__WEBPACK_IMPORTED_MODULE_27__ = __webpack_require__(8695);
+/* harmony import */ var _sdk_extract_js__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(29709);
+/* harmony import */ var _sdk_circuit_breaker_js__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(71794);
+/* harmony import */ var _checks_manager_js__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(47423);
+/* harmony import */ var _base_js__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(98514);
+/* harmony import */ var _output_renderer_js__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(21242);
+/* harmony import */ var _reporting_output_js__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(4169);
 var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_triggers_executor_js__WEBPACK_IMPORTED_MODULE_14__]);
 _triggers_executor_js__WEBPACK_IMPORTED_MODULE_14__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
 /**
@@ -3439,6 +3475,7 @@ _triggers_executor_js__WEBPACK_IMPORTED_MODULE_14__ = (__webpack_async_dependenc
  * artifact creation, while report owns GitHub writes and must only replay an
  * artifact that matches the current PR context.
  */
+
 
 
 
@@ -3578,7 +3615,7 @@ function toSkillExecutions(results) {
         // returns 'cancelled' — that value exists on CheckConclusion for actual
         // check-run API responses (aborted runs), which this export doesn't
         // currently read from.
-        checkConclusion: (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .determineConclusion */ .Hx)((0,_types_index_js__WEBPACK_IMPORTED_MODULE_8__/* .filterFindings */ .Ni)(r.report.findings, undefined, r.minConfidence), r.failOn, r.failCheck),
+        checkConclusion: (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .determineConclusion */ .Hx)((0,_types_index_js__WEBPACK_IMPORTED_MODULE_8__/* .filterFindings */ .Ni)(r.report.findings, undefined, r.minConfidence), r.failOn, r.failCheck),
         findingProcessingEvents: r.findingProcessingEvents,
     }));
 }
@@ -3609,13 +3646,13 @@ function logFixEvaluation(ev, index, total) {
     const verdict = ev.verdict;
     const line = `  [${index + 1}/${total}] ${idPrefix}${ev.path}:${ev.line} → ${verdict} (${(0,_cli_output_formatters_js__WEBPACK_IMPORTED_MODULE_11__/* .formatDuration */ .a3)(ev.durationMs)}, ${(0,_cli_output_formatters_js__WEBPACK_IMPORTED_MODULE_11__/* .formatTokens */ ._y)(totalTokens)} tok${costStr})`;
     if (ev.usedFallback) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(line);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(line);
     }
     else {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(line);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(line);
     }
     if (ev.verdict === 'attempted_failed' && ev.reasoning) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`        reason: "${ev.reasoning}"`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`        reason: "${ev.reasoning}"`);
     }
 }
 function groupCommentsForFixEvaluation(comments, headSha) {
@@ -3652,7 +3689,7 @@ function mergeFixEvaluationResults(results) {
         uniqueFindingsEvaluated: results.reduce((total, result) => total + result.uniqueFindingsEvaluated, 0),
         uniqueFindingsCodeChanged: results.reduce((total, result) => total + result.uniqueFindingsCodeChanged, 0),
         uniqueFindingsResolved: results.reduce((total, result) => total + result.uniqueFindingsResolved, 0),
-        usage: (0,_sdk_usage_js__WEBPACK_IMPORTED_MODULE_25__/* .aggregateUsage */ .Z$)(results.map((result) => result.usage)),
+        usage: (0,_sdk_usage_js__WEBPACK_IMPORTED_MODULE_26__/* .aggregateUsage */ .Z$)(results.map((result) => result.usage)),
         evaluations: results.flatMap((result) => result.evaluations),
     };
 }
@@ -3669,22 +3706,22 @@ async function initializeWorkflow(octokit, inputs, eventName, eventPath, repoPat
     }
     catch (error) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'read_event_payload' } });
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)(`Failed to read event payload: ${error}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Failed to read event payload: ${error}`);
     }
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .logGroup */ .QT)('Building event context');
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroup */ .QT)('Building event context');
     console.log(`Event: ${eventName}`);
     console.log(`Workspace: ${repoPath}`);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .logGroupEnd */ .TN)();
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
     let context;
     try {
         context = await (0,_event_context_js__WEBPACK_IMPORTED_MODULE_4__/* .buildEventContext */ .eU)(eventName, eventPayload, repoPath, octokit);
     }
     catch (error) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'build_event_context' } });
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)(`Failed to build event context: ${error}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Failed to build event context: ${error}`);
     }
     (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .setRepositoryScope */ .vx)(context.repository.fullName);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .logGroup */ .QT)('Loading configuration');
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroup */ .QT)('Loading configuration');
     if (inputs.baseConfigPath) {
         console.log(`Base config path: ${inputs.baseConfigPath}`);
     }
@@ -3692,7 +3729,7 @@ async function initializeWorkflow(octokit, inputs, eventName, eventPath, repoPat
         console.log(`Base skill root: ${inputs.baseSkillRoot}`);
     }
     console.log(`Repo config path: ${inputs.configPath}`);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .logGroupEnd */ .TN)();
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
     let runnerConcurrency;
     let auxiliaryOptions = { runtime: 'pi' };
     let skillRootsByName;
@@ -3702,7 +3739,7 @@ async function initializeWorkflow(octokit, inputs, eventName, eventPath, repoPat
             configPath: inputs.configPath,
             onWarning: (message) => console.log(`::warning::${message}`),
         });
-        (0,_sdk_offline_js__WEBPACK_IMPORTED_MODULE_26__/* .configureWardenOffline */ .zV)(layered.baseConfig?.defaults?.offline === true
+        (0,_sdk_offline_js__WEBPACK_IMPORTED_MODULE_27__/* .configureWardenOffline */ .zV)(layered.baseConfig?.defaults?.offline === true
             || layered.repoConfig?.defaults?.offline === true
             || layered.config.defaults?.offline === true);
         // The org base config is an enforced baseline. Repo config extends the run
@@ -3722,14 +3759,18 @@ async function initializeWorkflow(octokit, inputs, eventName, eventPath, repoPat
             layered.config.defaults?.postChecks ??
             inputs.postChecks;
         const resolvedTriggers = (0,_config_loader_js__WEBPACK_IMPORTED_MODULE_3__/* .resolveLayeredSkillConfigs */ .Ln)(layered, undefined, skillRootsByName);
+        // Install and check every plugin now, so a bad plugin or option fails the run before any review.
+        if (inputs.mode !== 'report') {
+            await (0,_plugins_loader_js__WEBPACK_IMPORTED_MODULE_15__/* .loadConfiguredPlugins */ .fG)(resolvedTriggers, { repoPath });
+        }
         const matchedTriggers = resolvedTriggers.filter((t) => (0,_triggers_matcher_js__WEBPACK_IMPORTED_MODULE_5__/* .matchTrigger */ .QW)(t, context, 'github'));
         const skippedTriggers = resolvedTriggers.filter((t) => reportsPullRequestCheck(t, context) && !matchedTriggers.includes(t));
         if (matchedTriggers.length > 0) {
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .logGroup */ .QT)('Matched triggers');
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroup */ .QT)('Matched triggers');
             for (const trigger of matchedTriggers) {
                 console.log(`- ${trigger.name}: ${trigger.skill}`);
             }
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .logGroupEnd */ .TN)();
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
         }
         else {
             console.log('No triggers matched for this event');
@@ -3783,9 +3824,9 @@ async function fetchPreviousReviewInfo(octokit, context) {
         return null;
     }
     try {
-        const botLogin = await (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .getAuthenticatedBotLogin */ .Uf)(octokit);
+        const botLogin = await (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .getAuthenticatedBotLogin */ .Uf)(octokit);
         if (!botLogin) {
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)('Skipping dismiss flow: cannot identify bot (using PAT or GITHUB_TOKEN instead of GitHub App)');
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Skipping dismiss flow: cannot identify bot (using PAT or GITHUB_TOKEN instead of GitHub App)');
             return null;
         }
         // Note: No pagination. PRs with 100+ reviews are rare; if Warden's review
@@ -3799,7 +3840,7 @@ async function fetchPreviousReviewInfo(octokit, context) {
         return (0,_review_state_js__WEBPACK_IMPORTED_MODULE_12__/* .findBotReviewState */ .a)(reviews, botLogin);
     }
     catch (error) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to fetch previous review info: ${error}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to fetch previous review info: ${error}`);
         return null;
     }
 }
@@ -3816,18 +3857,18 @@ async function setupGitHubState(octokit, context, postChecks) {
     const checkOptions = checkOptionsForPullRequest(context, postChecks);
     if (checkOptions) {
         try {
-            const coreCheck = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .createCoreCheck */ .c)(octokit, checkOptions);
+            const coreCheck = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createCoreCheck */ .c)(octokit, checkOptions);
             coreCheckId = coreCheck.checkRunId;
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Created core check: ${coreCheck.url}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Created core check: ${coreCheck.url}`);
         }
         catch (error) {
             _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'create_core_check' } });
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to create core check: ${error}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to create core check: ${error}`);
         }
     }
     previousReviewInfo = await fetchPreviousReviewInfo(octokit, context);
     if (previousReviewInfo) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Previous Warden review state: ${previousReviewInfo.state}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Previous Warden review state: ${previousReviewInfo.state}`);
     }
     return { coreCheckId, previousReviewInfo };
 }
@@ -3842,15 +3883,15 @@ function createTriggerCheckReporter(octokit, context, postChecks) {
     }
     return {
         async start(skillName) {
-            const check = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .createSkillCheck */ .uP)(octokit, skillName, checkOptions);
+            const check = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createSkillCheck */ .uP)(octokit, skillName, checkOptions);
             return {
                 url: check.url,
                 checkRunId: check.checkRunId,
-                complete: (report, options) => (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .updateSkillCheck */ .Zv)(octokit, check.checkRunId, report, {
+                complete: (report, options) => (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .updateSkillCheck */ .Zv)(octokit, check.checkRunId, report, {
                     ...checkOptions,
                     ...options,
                 }),
-                fail: (error) => (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .failSkillCheck */ .OZ)(octokit, check.checkRunId, error, checkOptions),
+                fail: (error) => (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .failSkillCheck */ .OZ)(octokit, check.checkRunId, error, checkOptions),
             };
         },
     };
@@ -3865,21 +3906,21 @@ function checkHistoryFor(octokit, context, matchedTriggers) {
         return undefined;
     if (!matchedTriggers.some((trigger) => trigger.incremental || trigger.incrementalApp))
         return undefined;
-    return (0,_incremental_js__WEBPACK_IMPORTED_MODULE_15__/* .createIncrementalBaselineSource */ .P7)(octokit, {
+    return (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .createIncrementalBaselineSource */ .P7)(octokit, {
         owner: context.repository.owner,
         repo: context.repository.name,
         pullNumber: context.pullRequest.number,
         headSha: context.pullRequest.headSha,
         baseSha: context.pullRequest.baseSha,
-        warn: _cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6,
+        warn: _cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6,
     });
 }
 async function executeAllTriggers(matchedTriggers, context, runnerConcurrency, inputs, options = {}) {
     const concurrency = runnerConcurrency ?? inputs.parallel;
-    const runtimeEnv = await (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .prepareRuntimeEnvironment */ .bZ)(matchedTriggers, inputs);
+    const runtimeEnv = await (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .prepareRuntimeEnvironment */ .bZ)(matchedTriggers, inputs);
     const analysisQueue = new _utils_index_js__WEBPACK_IMPORTED_MODULE_9__/* .AsyncWorkQueue */ .Z_(concurrency);
     const abortController = new AbortController();
-    const circuitBreaker = new _sdk_circuit_breaker_js__WEBPACK_IMPORTED_MODULE_19__/* .ProviderFailureCircuitBreaker */ .j({ abortController });
+    const circuitBreaker = new _sdk_circuit_breaker_js__WEBPACK_IMPORTED_MODULE_20__/* .ProviderFailureCircuitBreaker */ .j({ abortController });
     const completedSoFar = [];
     // Limit trigger dispatch too; the analysis queue only gates work after a trigger starts.
     const results = await (0,_utils_index_js__WEBPACK_IMPORTED_MODULE_9__/* .runPool */ .kD)(matchedTriggers, concurrency, async (trigger) => {
@@ -3943,28 +3984,30 @@ function requestsChanges(result) {
  * next run is full.
  */
 async function recordIncrementalBaseline(octokit, context, result, observations) {
-    const externalId = result.report ? (0,_incremental_js__WEBPACK_IMPORTED_MODULE_15__/* .baselineExternalId */ .qw)(result.report) : undefined;
+    const externalId = result.report ? (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .baselineExternalId */ .qw)(result.report) : undefined;
     if (!externalId || !result.report || result.checkRunId === undefined)
         return;
-    if (!(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .isBaselineConclusion */ .TR)(result.report, result))
-        return;
-    if (requestsChanges(result)) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; findings requested changes`);
+    if (!(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .isBaselineConclusion */ .TR)(result.report, result)) {
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; the check did not pass`);
         return;
     }
-    if (!(0,_incremental_js__WEBPACK_IMPORTED_MODULE_15__/* .feedbackDelivered */ .GR)(observations)) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; some findings did not reach the PR`);
+    if (requestsChanges(result)) {
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; findings requested changes`);
+        return;
+    }
+    if (!(0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .feedbackDelivered */ .GR)(observations)) {
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; some findings did not reach the PR`);
         return;
     }
     try {
-        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .markSkillCheckBaseline */ .Y9)(octokit, result.checkRunId, externalId, {
+        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .markSkillCheckBaseline */ .Y9)(octokit, result.checkRunId, externalId, {
             owner: context.repository.owner,
             repo: context.repository.name,
         });
     }
     catch (error) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'mark_incremental_baseline' } });
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to record incremental baseline for ${result.triggerName}: ${error}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to record incremental baseline for ${result.triggerName}: ${error}`);
     }
 }
 /**
@@ -3987,12 +4030,12 @@ async function postReviewsAndTrackFailures(octokit, context, results, inputs, au
             if (fetchedComments.length > 0) {
                 const wardenCount = fetchedComments.filter((c) => c.isWarden).length;
                 const externalCount = fetchedComments.length - wardenCount;
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Found ${fetchedComments.length} existing comments for deduplication (${wardenCount} Warden, ${externalCount} external)`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Found ${fetchedComments.length} existing comments for deduplication (${wardenCount} Warden, ${externalCount} external)`);
             }
         }
         catch (error) {
             _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'fetch_existing_comments' } });
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to fetch existing comments for deduplication: ${error}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to fetch existing comments for deduplication: ${error}`);
         }
     }
     // Post reviews to GitHub (sequentially to avoid rate limits)
@@ -4012,7 +4055,7 @@ async function postReviewsAndTrackFailures(octokit, context, results, inputs, au
             }
             let reviewPosted = false;
             if (writability === 'writable') {
-                const postResult = await (0,_review_poster_js__WEBPACK_IMPORTED_MODULE_16__/* .postTriggerReview */ .v)({
+                const postResult = await (0,_review_poster_js__WEBPACK_IMPORTED_MODULE_17__/* .postTriggerReview */ .v)({
                     result,
                     existingComments,
                     apiKey: inputs.anthropicApiKey,
@@ -4114,14 +4157,14 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
     // Comments on hunks that incremental review skipped were not re-checked,
     // so treat them like re-detected comments: no fix evaluation, no stale pass.
     const carriedCommentIds = new Set(wardenComments
-        .filter((c) => (0,_incremental_js__WEBPACK_IMPORTED_MODULE_15__/* .isOnCarriedHunk */ .y3)(c, options.carriedRanges ?? []))
+        .filter((c) => (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .isOnCarriedHunk */ .y3)(c, options.carriedRanges ?? []))
         .map((c) => c.id));
     if (carriedCommentIds.size > 0) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Incremental review: keeping ${carriedCommentIds.size} comment(s) on unchanged hunks open`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Incremental review: keeping ${carriedCommentIds.size} comment(s) on unchanged hunks open`);
     }
     const commentsForFixEvaluation = wardenComments.filter((c) => !activeWardenCommentIds.has(c.id) && !carriedCommentIds.has(c.id));
     const fixEvaluationRuntime = auxiliaryOptions.runtime ?? 'pi';
-    const canUseFixEvaluationRuntime = (0,_sdk_extract_js__WEBPACK_IMPORTED_MODULE_18__/* .canUseRuntimeAuth */ .ad)({
+    const canUseFixEvaluationRuntime = (0,_sdk_extract_js__WEBPACK_IMPORTED_MODULE_19__/* .canUseRuntimeAuth */ .ad)({
         apiKey: anthropicApiKey,
         runtime: fixEvaluationRuntime,
     });
@@ -4130,15 +4173,15 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
     let writability = 'blocked';
     if (wardenComments.length > 0) {
         if (!canResolveStale) {
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)('Skipping stale comment resolution due to trigger failures');
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Skipping stale comment resolution due to trigger failures');
         }
         else if (context.pullRequest) {
             writability = await gate.check();
             if (writability === 'blocked') {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)('Skipping stale comment resolution because this run is no longer analyzing the current PR head');
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Skipping stale comment resolution because this run is no longer analyzing the current PR head');
             }
             else if (writability === 'unknown') {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)('Skipping stale comment resolution because the current PR head could not be verified');
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Skipping stale comment resolution because the current PR head could not be verified');
             }
         }
     }
@@ -4149,7 +4192,7 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
         canMutateFeedback &&
         canUseFixEvaluationRuntime) {
         try {
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .logGroup */ .QT)('Fix evaluation');
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroup */ .QT)('Fix evaluation');
             // Only evaluate comments that were posted on an earlier commit. If a comment was
             // posted on the current headSha there are no follow-up changes to evaluate yet, and
             // running fix evaluation would compare the entire PR diff (PR base to head) against a
@@ -4160,10 +4203,10 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
                 .flat()
                 .filter((c) => !c.isResolved && c.threadId).length;
             if (unresolvedCount > 0) {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Fix evaluation: evaluating ${unresolvedCount} unresolved comments`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Fix evaluation: evaluating ${unresolvedCount} unresolved comments`);
             }
             else {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Fix evaluation: no eligible comments (${currentHeadCount} current head, ` +
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Fix evaluation: no eligible comments (${currentHeadCount} current head, ` +
                     `${missingOriginalCommitCount} missing original commit)`);
             }
             const groupResults = [];
@@ -4181,7 +4224,7 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
             // Resolve successful fixes
             if (fixEvaluation.toResolve.length > 0) {
                 if (!await gate.canWrite()) {
-                    (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .logGroupEnd */ .TN)();
+                    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
                     return blockedReviewFeedbackWriteResult();
                 }
                 const { resolvedCount, resolvedIds } = await (0,_output_stale_js__WEBPACK_IMPORTED_MODULE_7__/* .resolveStaleComments */ .AG)(octokit, fixEvaluation.toResolve, { failOnError: options.failOnWriteError }).catch((error) => {
@@ -4191,7 +4234,7 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
                     throw error;
                 });
                 if (resolvedCount > 0) {
-                    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Resolved ${resolvedCount} comments via fix evaluation`);
+                    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Resolved ${resolvedCount} comments via fix evaluation`);
                 }
                 // Track only actually resolved comments for allResolved check
                 resolvedIds.forEach((id) => commentsResolvedByFixEval.add(id));
@@ -4208,7 +4251,7 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
             }
             // Post replies for failed fixes and track them so stale pass doesn't override
             if (fixEvaluation.toReply.length > 0 && !await gate.canWrite()) {
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .logGroupEnd */ .TN)();
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
                 return blockedReviewFeedbackWriteResult();
             }
             for (const reply of fixEvaluation.toReply) {
@@ -4231,21 +4274,21 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
                 if (totalTokens > 0) {
                     usageStr = `, ${(0,_cli_output_formatters_js__WEBPACK_IMPORTED_MODULE_11__/* .formatTokens */ ._y)(totalTokens)} tok, ${(0,_cli_output_formatters_js__WEBPACK_IMPORTED_MODULE_11__/* .formatCost */ .BD)(fixEvaluation.usage.costUSD)}`;
                 }
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Fix evaluation: ${fixEvaluation.toResolve.length} resolved, ` +
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Fix evaluation: ${fixEvaluation.toResolve.length} resolved, ` +
                     `${fixEvaluation.toReply.length} need attention, ` +
                     `${fixEvaluation.skipped} skipped` +
                     usageStr);
             }
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .logGroupEnd */ .TN)();
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
         }
         catch (error) {
             _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'evaluate_fix_attempts' } });
             if (error instanceof ReportWriteError) {
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .logGroupEnd */ .TN)();
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
                 throw error;
             }
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to evaluate fix attempts: ${error}`);
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .logGroupEnd */ .TN)();
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to evaluate fix attempts: ${error}`);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
         }
     }
     // Resolve stale Warden comments (comments that no longer have matching findings)
@@ -4269,7 +4312,7 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
                     throw error;
                 });
                 if (resolvedCount > 0) {
-                    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Resolved ${resolvedCount} stale Warden comments`);
+                    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Resolved ${resolvedCount} stale Warden comments`);
                     (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .emitStaleResolutionMetric */ .fL)(resolvedCount);
                     // Emit per-skill breakdown (only count actually resolved comments)
                     const bySkill = new Map();
@@ -4303,7 +4346,7 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
             if (error instanceof ReportWriteError) {
                 throw error;
             }
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to resolve stale comments: ${error}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to resolve stale comments: ${error}`);
         }
     }
     // Determine if all unresolved Warden comments were resolved during this run
@@ -4332,7 +4375,7 @@ async function dismissPreviousReviewIfResolved(octokit, context, previousReviewI
         !wouldRequestChanges &&
         hasActiveFailOn) {
         if (options.carriedFindingsOpen) {
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)('Keeping previous CHANGES_REQUESTED review: comments on unchanged hunks are still open');
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Keeping previous CHANGES_REQUESTED review: comments on unchanged hunks are still open');
             return;
         }
         if (!await gate.canWrite()) {
@@ -4346,14 +4389,14 @@ async function dismissPreviousReviewIfResolved(octokit, context, previousReviewI
                 review_id: previousReviewInfo.reviewId,
                 message: 'All previously reported issues have been resolved.',
             });
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)('Dismissed previous CHANGES_REQUESTED review');
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Dismissed previous CHANGES_REQUESTED review');
         }
         catch (error) {
             _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'dismiss_review' } });
             if (options.failOnWriteError) {
                 throw new ReportWriteError('Failed to dismiss previous review', error);
             }
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to dismiss previous review: ${error}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to dismiss previous review: ${error}`);
         }
     }
 }
@@ -4363,47 +4406,47 @@ async function dismissPreviousReviewIfResolved(octokit, context, previousReviewI
 async function finalizeWorkflow(octokit, context, previousReviewInfo, coreCheckId, results, reports, findingObservations, shouldFailAction, failureReasons, canResolveStale, gate, triggerErrors, skippedTriggers, inputs, service, memoryRecall, postChecks, matchedTriggers, resolvedTriggers, carriedFindingsOpen = false) {
     await dismissPreviousReviewIfResolved(octokit, context, previousReviewInfo, results, canResolveStale, gate, { carriedFindingsOpen });
     // Set outputs
-    const outputs = (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .computeWorkflowOutputs */ .dV)(reports);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setWorkflowOutputs */ .wZ)(outputs);
+    const outputs = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .computeWorkflowOutputs */ .dV)(reports);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setWorkflowOutputs */ .wZ)(outputs);
     // Write structured findings to file for external export (GCS, S3, etc.)
     const findingsOptions = {
         triggerResults: toReplayTriggerResults(results),
-        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildBaseOutputOptions */ .vM)(inputs, [
+        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, [
             ...toSkippedTriggers(skippedTriggers, context),
             ...toErroredSkippedTriggers(results),
         ]),
         skillExecutions: toSkillExecutions(results),
         recalledMemories: memoryRecall?.memories.map(({ id, version }) => ({ id, version })),
         memoryRecallId: memoryRecall?.clientRecallId,
-        configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+        configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
     };
     try {
-        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .writeFindingsOutput */ .JR)(reports, context, findingObservations, findingsOptions);
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
+        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)(reports, context, findingObservations, findingsOptions);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
     }
     catch (error) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
     }
     // Update core check with overall summary
     if (coreCheckId) {
         const checkOptions = checkOptionsForPullRequest(context, postChecks);
         if (checkOptions) {
             try {
-                const summaryData = (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .buildCoreSummaryData */ .YX)(results, reports);
-                const coreConclusion = (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .determineCoreConclusion */ .ar)(shouldFailAction || triggerErrors.length > 0, outputs.findingsCount);
-                await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .updateCoreCheck */ .R2)(octokit, coreCheckId, summaryData, coreConclusion, checkOptions);
+                const summaryData = (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .buildCoreSummaryData */ .YX)(results, reports);
+                const coreConclusion = (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .determineCoreConclusion */ .ar)(shouldFailAction || triggerErrors.length > 0, outputs.findingsCount);
+                await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .updateCoreCheck */ .R2)(octokit, coreCheckId, summaryData, coreConclusion, checkOptions);
             }
             catch (error) {
                 _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'update_core_check' } });
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to update core check: ${error}`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to update core check: ${error}`);
             }
         }
     }
-    await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildFindingsOutput */ .Cs)(reports, context, findingObservations, findingsOptions));
+    await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)(reports, context, findingObservations, findingsOptions));
     if (shouldFailAction) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)(failureReasons.join('; '));
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(failureReasons.join('; '));
     }
-    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Analysis complete: ${outputs.findingsCount} total findings`);
+    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Analysis complete: ${outputs.findingsCount} total findings`);
 }
 /** Complete the core check for a PR run that intentionally skipped analysis. */
 async function completeSkippedCoreCheck(octokit, context, coreCheckId, skipped, postChecks) {
@@ -4412,15 +4455,15 @@ async function completeSkippedCoreCheck(octokit, context, coreCheckId, skipped, 
         return;
     }
     try {
-        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .updateCoreCheck */ .R2)(octokit, coreCheckId, {
-            ...(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .buildCoreSummaryData */ .YX)([], []),
+        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .updateCoreCheck */ .R2)(octokit, coreCheckId, {
+            ...(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .buildCoreSummaryData */ .YX)([], []),
             title: skipped.title,
             message: skipped.message,
         }, 'neutral', options);
     }
     catch (error) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'update_core_check_skipped' } });
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to update core check: ${error}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to update core check: ${error}`);
     }
 }
 /** Complete per-skill checks for configured PR triggers that did not run. */
@@ -4431,8 +4474,8 @@ async function completeSkippedSkillChecks(octokit, context, skippedTriggers, pos
     }
     for (const trigger of skippedTriggers) {
         try {
-            const skillCheck = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .createSkillCheck */ .uP)(octokit, trigger.skill, options);
-            await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .updateSkillCheck */ .Zv)(octokit, skillCheck.checkRunId, {
+            const skillCheck = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createSkillCheck */ .uP)(octokit, trigger.skill, options);
+            await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .updateSkillCheck */ .Zv)(octokit, skillCheck.checkRunId, {
                 skill: trigger.skill,
                 summary: 'Trigger did not run for this event.',
                 findings: [],
@@ -4454,7 +4497,7 @@ async function completeSkippedSkillChecks(octokit, context, skippedTriggers, pos
                     skill_name: trigger.skill,
                 },
             });
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to update skipped skill check for ${trigger.skill}: ${error}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to update skipped skill check for ${trigger.skill}: ${error}`);
         }
     }
 }
@@ -4468,8 +4511,8 @@ async function failUndispatchedSkillChecks(octokit, context, triggers, error, po
     }
     for (const trigger of triggers) {
         try {
-            const skillCheck = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .createSkillCheck */ .uP)(octokit, trigger.skill, options);
-            await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .failSkillCheck */ .OZ)(octokit, skillCheck.checkRunId, error, options);
+            const skillCheck = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createSkillCheck */ .uP)(octokit, trigger.skill, options);
+            await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .failSkillCheck */ .OZ)(octokit, skillCheck.checkRunId, error, options);
         }
         catch (checkError) {
             _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(checkError, {
@@ -4479,7 +4522,7 @@ async function failUndispatchedSkillChecks(octokit, context, triggers, error, po
                     skill_name: trigger.skill,
                 },
             });
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to mark skill check as failed for ${trigger.skill}: ${checkError}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to mark skill check as failed for ${trigger.skill}: ${checkError}`);
         }
     }
 }
@@ -4493,15 +4536,15 @@ async function failCoreCheck(octokit, context, coreCheckId, error, postChecks) {
     }
     const errorMessage = error instanceof Error ? error.message : String(error);
     try {
-        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .updateCoreCheck */ .R2)(octokit, coreCheckId, {
-            ...(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .buildCoreSummaryData */ .YX)([], []),
+        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .updateCoreCheck */ .R2)(octokit, coreCheckId, {
+            ...(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .buildCoreSummaryData */ .YX)([], []),
             title: 'Warden failed',
             message: `Error: ${errorMessage}`,
         }, 'failure', options);
     }
     catch (checkError) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(checkError, { tags: { operation: 'fail_core_check' } });
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to mark core check as failed: ${checkError}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to mark core check as failed: ${checkError}`);
     }
 }
 async function runOrFailCore(octokit, context, coreCheckId, postChecks, operation) {
@@ -4515,7 +4558,7 @@ async function runOrFailCore(octokit, context, coreCheckId, postChecks, operatio
 }
 function resolveFindingsFilePath(inputPath, repoPath) {
     if (!inputPath) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)('findings-file is required when mode is report');
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)('findings-file is required when mode is report');
     }
     return (0,node_path__WEBPACK_IMPORTED_MODULE_1__.isAbsolute)(inputPath) ? inputPath : (0,node_path__WEBPACK_IMPORTED_MODULE_1__.join)(repoPath, inputPath);
 }
@@ -4525,10 +4568,10 @@ function resolveFindingsFilePath(inputPath, repoPath) {
 function readFindingsFile(inputPath, repoPath) {
     const filePath = resolveFindingsFilePath(inputPath, repoPath);
     try {
-        return _reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .FindingsOutputSchema */ .DF.parse(JSON.parse((0,node_fs__WEBPACK_IMPORTED_MODULE_0__.readFileSync)(filePath, 'utf-8')));
+        return _reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .FindingsOutputSchema */ .DF.parse(JSON.parse((0,node_fs__WEBPACK_IMPORTED_MODULE_0__.readFileSync)(filePath, 'utf-8')));
     }
     catch (error) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)(`Failed to read findings file ${filePath}: ${error}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Failed to read findings file ${filePath}: ${error}`);
     }
 }
 /**
@@ -4537,22 +4580,22 @@ function readFindingsFile(inputPath, repoPath) {
  */
 function validateFindingsMatchContext(output, context) {
     if (output.repository.fullName !== context.repository.fullName) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)(`Findings file is for ${output.repository.fullName}, but this workflow is for ${context.repository.fullName}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Findings file is for ${output.repository.fullName}, but this workflow is for ${context.repository.fullName}`);
     }
     if (output.event !== context.eventType) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)(`Findings file event ${output.event} does not match ${context.eventType}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Findings file event ${output.event} does not match ${context.eventType}`);
     }
     if (!context.pullRequest) {
         return;
     }
     if (!output.pullRequest) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)('Findings file is missing pull request metadata');
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)('Findings file is missing pull request metadata');
     }
     if (output.pullRequest.number !== context.pullRequest.number) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)(`Findings file is for PR #${output.pullRequest.number}, but this workflow is for PR #${context.pullRequest.number}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Findings file is for PR #${output.pullRequest.number}, but this workflow is for PR #${context.pullRequest.number}`);
     }
     if (output.pullRequest.headSha !== context.pullRequest.headSha) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)(`Findings file head SHA ${output.pullRequest.headSha} does not match current head SHA ${context.pullRequest.headSha}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Findings file head SHA ${output.pullRequest.headSha} does not match current head SHA ${context.pullRequest.headSha}`);
     }
 }
 function deserializeTriggerError(error, fallback) {
@@ -4592,7 +4635,7 @@ function toReplayTriggerResults(results) {
  */
 function buildReportModeResults(output, matchedTriggers, inputs) {
     if (!output.triggerResults) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)('Findings file was not produced by mode: analyze; missing triggerResults');
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)('Findings file was not produced by mode: analyze; missing triggerResults');
     }
     const outputResults = new Map();
     for (const result of output.triggerResults) {
@@ -4708,7 +4751,7 @@ function withRenderedReviewResult(result) {
     return {
         ...result,
         renderResult: result.reportOn !== 'off'
-            ? (0,_output_renderer_js__WEBPACK_IMPORTED_MODULE_22__/* .renderSkillReport */ .K)(result.report, {
+            ? (0,_output_renderer_js__WEBPACK_IMPORTED_MODULE_23__/* .renderSkillReport */ .K)(result.report, {
                 maxFindings: result.maxFindings,
                 reportOn: result.reportOn,
                 minConfidence: result.minConfidence,
@@ -4731,7 +4774,7 @@ async function createCompletedSkillChecksForReport(octokit, context, results, po
     const updatedResults = [];
     for (const result of results) {
         if (result.report) {
-            const check = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .createCompletedSkillCheck */ .$R)(octokit, result.report, {
+            const check = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createCompletedSkillCheck */ .$R)(octokit, result.report, {
                 ...options,
                 checkName: result.skillName,
                 failOn: result.failOn,
@@ -4742,7 +4785,7 @@ async function createCompletedSkillChecksForReport(octokit, context, results, po
             updatedResults.push(withRenderedReviewResult({ ...result, checkRunUrl: check.url, checkRunId: check.checkRunId }));
             continue;
         }
-        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .createFailedSkillCheck */ .xB)(octokit, result.skillName, result.error ?? new Error('Trigger did not produce a report'), options);
+        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createFailedSkillCheck */ .xB)(octokit, result.skillName, result.error ?? new Error('Trigger did not produce a report'), options);
         updatedResults.push(result);
     }
     return updatedResults;
@@ -4756,7 +4799,7 @@ async function createCompletedSkippedSkillChecks(octokit, context, skippedTrigge
         return;
     }
     for (const trigger of skippedTriggers) {
-        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .createCompletedSkillCheck */ .$R)(octokit, {
+        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createCompletedSkillCheck */ .$R)(octokit, {
             skill: trigger.skill,
             summary: 'Trigger did not run for this event.',
             findings: [],
@@ -4779,10 +4822,10 @@ async function createCompletedCoreCheckForReport(octokit, context, results, repo
     if (!options) {
         return;
     }
-    await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .createCompletedCoreCheck */ .RR)(octokit, {
-        ...(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .buildCoreSummaryData */ .YX)(results, reports),
+    await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createCompletedCoreCheck */ .RR)(octokit, {
+        ...(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .buildCoreSummaryData */ .YX)(results, reports),
         ...overrides,
-    }, conclusion ?? (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .determineCoreConclusion */ .ar)(shouldFailAction, outputs.findingsCount), options);
+    }, conclusion ?? (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .determineCoreConclusion */ .ar)(shouldFailAction, outputs.findingsCount), options);
 }
 /**
  * Create the report-mode core failure check directly as a completed check run.
@@ -4797,7 +4840,7 @@ async function createFailedCoreCheckForReport(octokit, context, error, postCheck
     }
     catch (checkError) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(checkError, { tags: { operation: 'create_failed_core_check_report' } });
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to create failed core check: ${checkError}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to create failed core check: ${checkError}`);
     }
 }
 /**
@@ -4806,35 +4849,35 @@ async function createFailedCoreCheckForReport(octokit, context, error, postCheck
  */
 async function finalizeReportWorkflow(octokit, context, previousReviewInfo, results, reports, findingObservations, shouldFailAction, failureReasons, canResolveStale, gate, triggerErrors, options) {
     await dismissPreviousReviewIfResolved(octokit, context, previousReviewInfo, results, canResolveStale, gate, { failOnWriteError: options.failOnWriteError, carriedFindingsOpen: options.carriedFindingsOpen });
-    const outputs = (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .computeWorkflowOutputs */ .dV)(reports);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setWorkflowOutputs */ .wZ)(outputs);
+    const outputs = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .computeWorkflowOutputs */ .dV)(reports);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setWorkflowOutputs */ .wZ)(outputs);
     const findingsOptions = {
         triggerResults: toReplayTriggerResults(results),
-        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildBaseOutputOptions */ .vM)(options.inputs, [
+        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(options.inputs, [
             ...toSkippedTriggers(options.skippedTriggers ?? [], context),
             ...toErroredSkippedTriggers(results),
         ]),
         skillExecutions: toSkillExecutions(results),
         recalledMemories: options.recalledMemories,
         memoryRecallId: options.memoryRecallId,
-        configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildConfiguredSkillsList */ .BA)({
+        configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({
             allTriggers: options.resolvedTriggers,
             matchedTriggers: options.matchedTriggers,
         }),
     };
     try {
-        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .writeFindingsOutput */ .JR)(reports, context, findingObservations, findingsOptions);
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
+        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)(reports, context, findingObservations, findingsOptions);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
     }
     catch (error) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
     }
     await createCompletedCoreCheckForReport(octokit, context, results, reports, shouldFailAction || triggerErrors.length > 0, outputs, options.postChecks);
-    await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(options.service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildFindingsOutput */ .Cs)(reports, context, findingObservations, findingsOptions));
+    await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(options.service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)(reports, context, findingObservations, findingsOptions));
     if (shouldFailAction) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)(failureReasons.join('; '));
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(failureReasons.join('; '));
     }
-    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Analysis complete: ${outputs.findingsCount} total findings`);
+    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Analysis complete: ${outputs.findingsCount} total findings`);
 }
 /**
  * Clean up orphaned Warden comments when no triggers matched.
@@ -4852,10 +4895,10 @@ async function cleanupOrphanedComments(octokit, context, inputs, auxiliaryOption
         return [];
     }
     if (!skippedTriggers.some((t) => deriveSkippedReason(t, context) === 'path_filter')) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)('No trigger reviews this event. Leaving existing Warden comments as-is.');
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('No trigger reviews this event. Leaving existing Warden comments as-is.');
         return [];
     }
-    const gate = new _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_17__/* .ReviewFeedbackGate */ .d(octokit, context);
+    const gate = new _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_18__/* .ReviewFeedbackGate */ .d(octokit, context);
     if (!await gate.canWrite()) {
         return [];
     }
@@ -4864,7 +4907,7 @@ async function cleanupOrphanedComments(octokit, context, inputs, auxiliaryOption
         existingComments = await (0,_output_dedup_js__WEBPACK_IMPORTED_MODULE_6__/* .fetchExistingComments */ .kX)(octokit, context.repository.owner, context.repository.name, context.pullRequest.number);
     }
     catch (error) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to fetch existing comments for cleanup: ${error}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to fetch existing comments for cleanup: ${error}`);
         return [];
     }
     const wardenComments = existingComments.filter((c) => c.isWarden);
@@ -4872,9 +4915,9 @@ async function cleanupOrphanedComments(octokit, context, inputs, auxiliaryOption
         return [];
     }
     if ((auxiliaryOptions.runtime ?? 'pi') === 'claude') {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .ensureClaudeAuth */ .$m)(inputs);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .ensureClaudeAuth */ .$m)(inputs);
     }
-    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`No triggers matched, but found ${wardenComments.length} existing Warden comments. Running cleanup.`);
+    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`No triggers matched, but found ${wardenComments.length} existing Warden comments. Running cleanup.`);
     const { allResolved, autoResolvedByFixEvaluation, autoResolvedByStaleCheck, findingObservations } = await evaluateFixesAndResolveStale(octokit, context, existingComments, [], new Set(), true, inputs.anthropicApiKey, auxiliaryOptions, gate, {
         failOnWriteError: options.failOnWriteError,
     });
@@ -4896,10 +4939,10 @@ async function cleanupOrphanedComments(octokit, context, inputs, auxiliaryOption
                     review_id: previousReviewInfo.reviewId,
                     message: 'All previously reported issues have been resolved.',
                 });
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)('Dismissed previous CHANGES_REQUESTED review');
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Dismissed previous CHANGES_REQUESTED review');
             }
             catch (error) {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to dismiss previous review: ${error}`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to dismiss previous review: ${error}`);
                 if (options.failOnWriteError) {
                     throw new ReportWriteError('Failed to dismiss previous review', error);
                 }
@@ -4915,21 +4958,21 @@ async function cleanupOrphanedComments(octokit, context, inputs, auxiliaryOption
 async function runAnalyzeMode(octokit, inputs, initResult, span) {
     const { context, runnerConcurrency, resolvedTriggers, matchedTriggers, skippedTriggers, skipCoreCheck, memoryRecall, } = initResult;
     if (skipCoreCheck || matchedTriggers.length === 0) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setOutput */ .uH)('findings-count', 0);
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setOutput */ .uH)('high-count', 0);
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setOutput */ .uH)('summary', skipCoreCheck?.title ?? 'No triggers matched');
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('findings-count', 0);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('high-count', 0);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('summary', skipCoreCheck?.title ?? 'No triggers matched');
         try {
-            const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .writeFindingsOutput */ .JR)([], context, [], {
+            const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)([], context, [], {
                 triggerResults: [],
-                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
-                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
+                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
             });
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
         }
         catch (error) {
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)(`Failed to write findings output: ${error}`);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Failed to write findings output: ${error}`);
         }
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)('Analysis complete: 0 total findings');
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Analysis complete: 0 total findings');
         return;
     }
     const results = await _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({
@@ -4941,39 +4984,39 @@ async function runAnalyzeMode(octokit, inputs, initResult, span) {
         checkHistory: checkHistoryFor(octokit, context, matchedTriggers),
         onTriggerComplete: (completedSoFar) => {
             const reportsSoFar = completedSoFar.flatMap((r) => (r.report ? [r.report] : []));
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .writeFindingsOutputLive */ .ZU)(reportsSoFar, context, [], {
-                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildBaseOutputOptions */ .vM)(inputs, [
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutputLive */ .ZU)(reportsSoFar, context, [], {
+                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, [
                     ...toSkippedTriggers(skippedTriggers, context),
                     ...toErroredSkippedTriggers(completedSoFar),
                 ]),
                 skillExecutions: toSkillExecutions(completedSoFar),
-                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
             });
         },
     }));
     const reports = results.flatMap((result) => (result.report ? [result.report] : []));
-    const outputs = (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .computeWorkflowOutputs */ .dV)(reports);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setWorkflowOutputs */ .wZ)(outputs);
+    const outputs = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .computeWorkflowOutputs */ .dV)(reports);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setWorkflowOutputs */ .wZ)(outputs);
     span.setAttribute('warden.finding.count', reports.flatMap((r) => r.findings).length);
     try {
-        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .writeFindingsOutput */ .JR)(reports, context, [], {
+        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)(reports, context, [], {
             triggerResults: toReplayTriggerResults(results),
-            ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildBaseOutputOptions */ .vM)(inputs, [
+            ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, [
                 ...toSkippedTriggers(skippedTriggers, context),
                 ...toErroredSkippedTriggers(results),
             ]),
             skillExecutions: toSkillExecutions(results),
             recalledMemories: memoryRecall?.memories.map(({ id, version }) => ({ id, version })),
             memoryRecallId: memoryRecall?.clientRecallId,
-            configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+            configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
         });
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
     }
     catch (error) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setFailed */ .C1)(`Failed to write findings output: ${error}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Failed to write findings output: ${error}`);
     }
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .handleTriggerErrors */ .a3)((0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .collectTriggerErrors */ .sl)(results), matchedTriggers.length, { failAll: false });
-    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Analysis complete: ${outputs.findingsCount} total findings`);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .handleTriggerErrors */ .a3)((0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .collectTriggerErrors */ .sl)(results), matchedTriggers.length, { failAll: false });
+    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Analysis complete: ${outputs.findingsCount} total findings`);
 }
 /**
  * Run the reporting phase without rerunning skills.
@@ -4997,66 +5040,66 @@ async function runReportMode(octokit, inputs, initResult, repoPath, span) {
         await createCompletedSkippedSkillChecks(octokit, context, skippedTriggers, postChecks);
         if (skipCoreCheck) {
             const outputs = { findingsCount: 0, highCount: 0, summary: skipCoreCheck.title };
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setWorkflowOutputs */ .wZ)(outputs);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setWorkflowOutputs */ .wZ)(outputs);
             const findingsOptions = {
                 triggerResults: [],
-                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
+                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
                 ...replayMemoryOptions,
-                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
             };
             try {
-                const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
+                const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
             }
             catch (error) {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
             }
             await createCompletedCoreCheckForReport(octokit, context, [], [], false, outputs, postChecks, {
                 title: skipCoreCheck.title,
                 message: skipCoreCheck.message,
             }, 'neutral');
-            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)('Analysis complete: 0 total findings');
+            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Analysis complete: 0 total findings');
             return;
         }
         if (matchedTriggers.length === 0) {
             const cleanupFindingObservations = await cleanupOrphanedComments(octokit, context, inputs, auxiliaryOptions, skippedTriggers, { failOnWriteError: true });
             const outputs = { findingsCount: 0, highCount: 0, summary: 'No triggers matched' };
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setWorkflowOutputs */ .wZ)(outputs);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setWorkflowOutputs */ .wZ)(outputs);
             const findingsOptions = {
                 triggerResults: [],
-                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
+                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
                 ...replayMemoryOptions,
-                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
             };
             try {
-                const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .writeFindingsOutput */ .JR)([], context, cleanupFindingObservations, findingsOptions);
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
+                const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)([], context, cleanupFindingObservations, findingsOptions);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
             }
             catch (error) {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
             }
             await createCompletedCoreCheckForReport(octokit, context, [], [], false, outputs, postChecks, {
                 title: 'No triggers matched',
                 message: 'No triggers matched for this event.',
             }, 'neutral');
-            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildFindingsOutput */ .Cs)([], context, cleanupFindingObservations, findingsOptions));
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)('Analysis complete: 0 total findings');
+            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)([], context, cleanupFindingObservations, findingsOptions));
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Analysis complete: 0 total findings');
             return;
         }
         results = await createCompletedSkillChecksForReport(octokit, context, results, postChecks);
         previousReviewInfo = await fetchPreviousReviewInfo(octokit, context);
         if (previousReviewInfo) {
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`Previous Warden review state: ${previousReviewInfo.state}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Previous Warden review state: ${previousReviewInfo.state}`);
         }
-        const gate = new _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_17__/* .ReviewFeedbackGate */ .d(octokit, context);
+        const gate = new _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_18__/* .ReviewFeedbackGate */ .d(octokit, context);
         reviewPhase = await _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.review', name: 'post reviews' }, () => postReviewsAndTrackFailures(octokit, context, results, inputs, auxiliaryOptions, gate, {
             failOnPostError: true,
         }));
-        triggerErrors = (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .collectTriggerErrors */ .sl)(results);
-        canResolveStale = (0,_review_coordination_js__WEBPACK_IMPORTED_MODULE_27__/* .shouldResolveStaleComments */ .t)(results);
+        triggerErrors = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .collectTriggerErrors */ .sl)(results);
+        canResolveStale = (0,_review_coordination_js__WEBPACK_IMPORTED_MODULE_28__/* .shouldResolveStaleComments */ .t)(results);
         const allFindings = reviewPhase.reports.flatMap((r) => r.findings);
-        const carriedRanges = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_15__/* .collectCarriedRanges */ .Z5)(reviewPhase.reports);
+        const carriedRanges = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .collectCarriedRanges */ .Z5)(reviewPhase.reports);
         span.setAttribute('warden.finding.count', allFindings.length);
         await _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.resolve', name: 'resolve stale comments' }, async (resolveSpan) => {
             const resolutionResult = await evaluateFixesAndResolveStale(octokit, context, reviewPhase.fetchedComments, allFindings, reviewPhase.activeWardenCommentIds, canResolveStale, inputs.anthropicApiKey, auxiliaryOptions, gate, {
@@ -5077,17 +5120,17 @@ async function runReportMode(octokit, inputs, initResult, repoPath, span) {
             postChecks,
             matchedTriggers,
             resolvedTriggers,
-            carriedFindingsOpen: (0,_incremental_js__WEBPACK_IMPORTED_MODULE_15__/* .hasOpenCarriedComment */ .SW)(reviewPhase.commentsFetched ? reviewPhase.fetchedComments : undefined, carriedRanges),
+            carriedFindingsOpen: (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .hasOpenCarriedComment */ .SW)(reviewPhase.commentsFetched ? reviewPhase.fetchedComments : undefined, carriedRanges),
         });
     }
     catch (error) {
-        if (error instanceof _base_js__WEBPACK_IMPORTED_MODULE_21__/* .ActionFailedError */ .Ah) {
+        if (error instanceof _base_js__WEBPACK_IMPORTED_MODULE_22__/* .ActionFailedError */ .Ah) {
             throw error;
         }
         await createFailedCoreCheckForReport(octokit, context, error, postChecks);
         throw error;
     }
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .handleTriggerErrors */ .a3)(triggerErrors, matchedTriggers.length);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .handleTriggerErrors */ .a3)(triggerErrors, matchedTriggers.length);
 }
 // -----------------------------------------------------------------------------
 // Main PR Workflow
@@ -5100,8 +5143,8 @@ async function runPRWorkflow(octokit, inputs, eventName, eventPath, repoPath) {
         ? resolveFindingsFilePath(inputs.findingsFile, repoPath)
         : undefined;
     const preservePayload = reportInputPath !== undefined
-        && (0,node_path__WEBPACK_IMPORTED_MODULE_1__.resolve)(reportInputPath) === (0,node_path__WEBPACK_IMPORTED_MODULE_1__.resolve)((0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .getFindingsOutputPath */ .Rr)(repoPath));
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .clearStaleFindingsOutput */ .mG)(repoPath, { preservePayload });
+        && (0,node_path__WEBPACK_IMPORTED_MODULE_1__.resolve)(reportInputPath) === (0,node_path__WEBPACK_IMPORTED_MODULE_1__.resolve)((0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .getFindingsOutputPath */ .Rr)(repoPath));
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .clearStaleFindingsOutput */ .mG)(repoPath, { preservePayload });
     return _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.run', name: 'review pull_request' }, async (span) => {
         const initResult = await _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.init', name: 'initialize workflow' }, () => initializeWorkflow(octokit, inputs, eventName, eventPath, repoPath));
         const { context, service, runnerConcurrency, auxiliaryOptions, resolvedTriggers, matchedTriggers, skippedTriggers, skipCoreCheck, memoryRecall, postChecks, } = initResult;
@@ -5136,44 +5179,44 @@ async function runPRWorkflow(octokit, inputs, eventName, eventPath, repoPath) {
         const { coreCheckId, previousReviewInfo } = await _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.setup', name: 'setup github state' }, () => setupGitHubState(octokit, context, postChecks));
         await completeSkippedSkillChecks(octokit, context, skippedTriggers, postChecks);
         if (skipCoreCheck) {
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setOutput */ .uH)('findings-count', 0);
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setOutput */ .uH)('high-count', 0);
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setOutput */ .uH)('summary', skipCoreCheck.title);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('findings-count', 0);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('high-count', 0);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('summary', skipCoreCheck.title);
             const findingsOptions = {
-                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
-                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
+                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
             };
             try {
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
             }
             catch (error) {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
             }
             await completeSkippedCoreCheck(octokit, context, coreCheckId, skipCoreCheck, postChecks);
-            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
+            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
             return;
         }
         if (matchedTriggers.length === 0) {
             await runOrFailCore(octokit, context, coreCheckId, postChecks, async () => {
                 const cleanupFindingObservations = await cleanupOrphanedComments(octokit, context, inputs, auxiliaryOptions, skippedTriggers);
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setOutput */ .uH)('findings-count', 0);
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setOutput */ .uH)('high-count', 0);
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .setOutput */ .uH)('summary', 'No triggers matched');
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('findings-count', 0);
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('high-count', 0);
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('summary', 'No triggers matched');
                 const findingsOptions = {
-                    ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
-                    configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                    ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
+                    configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
                 };
                 try {
-                    (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .writeFindingsOutput */ .JR)([], context, cleanupFindingObservations, findingsOptions);
+                    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)([], context, cleanupFindingObservations, findingsOptions);
                 }
                 catch (error) {
-                    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
+                    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
                 }
                 await completeSkippedCoreCheck(octokit, context, coreCheckId, {
                     title: 'No triggers matched',
                     message: 'No triggers matched for this event.',
                 }, postChecks);
-                await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildFindingsOutput */ .Cs)([], context, cleanupFindingObservations, findingsOptions));
+                await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)([], context, cleanupFindingObservations, findingsOptions));
             });
             return;
         }
@@ -5189,13 +5232,13 @@ async function runPRWorkflow(octokit, inputs, eventName, eventPath, repoPath) {
                 checkHistory: checkHistoryFor(octokit, context, matchedTriggers),
                 onTriggerComplete: (completedSoFar) => {
                     const reportsSoFar = completedSoFar.flatMap((r) => (r.report ? [r.report] : []));
-                    (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .writeFindingsOutputLive */ .ZU)(reportsSoFar, context, [], {
-                        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildBaseOutputOptions */ .vM)(inputs, [
+                    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutputLive */ .ZU)(reportsSoFar, context, [], {
+                        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, [
                             ...toSkippedTriggers(skippedTriggers, context),
                             ...toErroredSkippedTriggers(completedSoFar),
                         ]),
                         skillExecutions: toSkillExecutions(completedSoFar),
-                        configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                        configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
                     });
                 },
             }));
@@ -5211,7 +5254,7 @@ async function runPRWorkflow(octokit, inputs, eventName, eventPath, repoPath) {
             }));
             const findingsOptions = {
                 triggerResults,
-                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildBaseOutputOptions */ .vM)(inputs, [
+                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, [
                     ...toSkippedTriggers(skippedTriggers, context),
                     ...matchedTriggers.map((trigger) => ({
                         skillName: trigger.skill,
@@ -5220,23 +5263,23 @@ async function runPRWorkflow(octokit, inputs, eventName, eventPath, repoPath) {
                         reason: 'error',
                     })),
                 ]),
-                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
             };
             try {
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
             }
             catch (writeError) {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .warnAction */ .T6)(`Failed to write findings output: ${writeError}`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${writeError}`);
             }
-            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionEarlyFailureFailOpen */ .P$)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_23__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
+            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionEarlyFailureFailOpen */ .P$)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
             throw error;
         }
-        const gate = new _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_17__/* .ReviewFeedbackGate */ .d(octokit, context);
+        const gate = new _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_18__/* .ReviewFeedbackGate */ .d(octokit, context);
         const reviewPhase = await runOrFailCore(octokit, context, coreCheckId, postChecks, () => _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.review', name: 'post reviews' }, () => postReviewsAndTrackFailures(octokit, context, results, inputs, auxiliaryOptions, gate)));
-        const triggerErrors = (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .collectTriggerErrors */ .sl)(results);
-        const canResolveStale = (0,_review_coordination_js__WEBPACK_IMPORTED_MODULE_27__/* .shouldResolveStaleComments */ .t)(results);
+        const triggerErrors = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .collectTriggerErrors */ .sl)(results);
+        const canResolveStale = (0,_review_coordination_js__WEBPACK_IMPORTED_MODULE_28__/* .shouldResolveStaleComments */ .t)(results);
         const allFindings = reviewPhase.reports.flatMap((r) => r.findings);
-        const carriedRanges = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_15__/* .collectCarriedRanges */ .Z5)(reviewPhase.reports);
+        const carriedRanges = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .collectCarriedRanges */ .Z5)(reviewPhase.reports);
         span.setAttribute('warden.finding.count', allFindings.length);
         await runOrFailCore(octokit, context, coreCheckId, postChecks, () => _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.resolve', name: 'resolve stale comments' }, async (resolveSpan) => {
             const resolutionResult = await evaluateFixesAndResolveStale(octokit, context, reviewPhase.fetchedComments, allFindings, reviewPhase.activeWardenCommentIds, canResolveStale, inputs.anthropicApiKey, auxiliaryOptions, gate, { partialScopeSkills: pushScopedSkills(reviewPhase.reports), carriedRanges });
@@ -5244,8 +5287,8 @@ async function runPRWorkflow(octokit, inputs, eventName, eventPath, repoPath) {
             resolveSpan.setAttribute('warden.feedback.auto_resolve.stale_count', resolutionResult.autoResolvedByStaleCheck);
             reviewPhase.findingObservations.push(...resolutionResult.findingObservations);
         }));
-        await finalizeWorkflow(octokit, context, previousReviewInfo, coreCheckId, results, reviewPhase.reports, reviewPhase.findingObservations, reviewPhase.shouldFailAction, reviewPhase.failureReasons, canResolveStale, gate, triggerErrors, skippedTriggers, inputs, service, memoryRecall, postChecks, matchedTriggers, resolvedTriggers, (0,_incremental_js__WEBPACK_IMPORTED_MODULE_15__/* .hasOpenCarriedComment */ .SW)(reviewPhase.commentsFetched ? reviewPhase.fetchedComments : undefined, carriedRanges));
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_21__/* .handleTriggerErrors */ .a3)(triggerErrors, matchedTriggers.length);
+        await finalizeWorkflow(octokit, context, previousReviewInfo, coreCheckId, results, reviewPhase.reports, reviewPhase.findingObservations, reviewPhase.shouldFailAction, reviewPhase.failureReasons, canResolveStale, gate, triggerErrors, skippedTriggers, inputs, service, memoryRecall, postChecks, matchedTriggers, resolvedTriggers, (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .hasOpenCarriedComment */ .SW)(reviewPhase.commentsFetched ? reviewPhase.fetchedComments : undefined, carriedRanges));
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .handleTriggerErrors */ .a3)(triggerErrors, matchedTriggers.length);
     });
 }
 
@@ -5264,17 +5307,19 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _config_loader_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77695);
 /* harmony import */ var _event_schedule_context_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(65997);
 /* harmony import */ var _sdk_runner_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(45452);
-/* harmony import */ var _sdk_runtimes_model_selectors_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(85286);
-/* harmony import */ var _sdk_offline_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(8695);
-/* harmony import */ var _output_github_issues_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(67034);
-/* harmony import */ var _triggers_matcher_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(49431);
-/* harmony import */ var _skills_loader_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(34691);
-/* harmony import */ var _types_index_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(78481);
-/* harmony import */ var _sentry_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(30340);
-/* harmony import */ var _reporting_output_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(4169);
-/* harmony import */ var _service_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(19197);
-/* harmony import */ var _base_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(98514);
-/* harmony import */ var _error_reporting_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(29547);
+/* harmony import */ var _sdk_reviewer_run_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(17042);
+/* harmony import */ var _plugins_loader_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(67869);
+/* harmony import */ var _sdk_runtimes_model_selectors_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(85286);
+/* harmony import */ var _sdk_offline_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(8695);
+/* harmony import */ var _output_github_issues_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(67034);
+/* harmony import */ var _triggers_matcher_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(49431);
+/* harmony import */ var _skills_loader_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(34691);
+/* harmony import */ var _types_index_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(78481);
+/* harmony import */ var _sentry_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(30340);
+/* harmony import */ var _reporting_output_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(4169);
+/* harmony import */ var _service_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(19197);
+/* harmony import */ var _base_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(98514);
+/* harmony import */ var _error_reporting_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(29547);
 var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_sdk_runner_js__WEBPACK_IMPORTED_MODULE_2__]);
 _sdk_runner_js__WEBPACK_IMPORTED_MODULE_2__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
 /**
@@ -5296,6 +5341,33 @@ _sdk_runner_js__WEBPACK_IMPORTED_MODULE_2__ = (__webpack_async_dependencies__.th
 
 
 
+
+
+/**
+ * Review one schedule trigger: a plugin through its reviewer, a skill through
+ * the built-in skill reviewer. Both get the same whole-file view of the paths
+ * in scope.
+ */
+async function runScheduleTrigger(resolved, context, runnerOptions, repoPath) {
+    if (resolved.plugin) {
+        const reviewer = (0,_plugins_loader_js__WEBPACK_IMPORTED_MODULE_4__/* .pluginReviewerTask */ .mu)({ ...resolved, plugin: resolved.plugin }, { repoPath });
+        const { plugin, version } = await reviewer.load();
+        return (0,_sdk_reviewer_run_js__WEBPACK_IMPORTED_MODULE_3__/* .runReviewer */ .FO)(plugin, context, {
+            ...runnerOptions,
+            pluginOptions: reviewer.pluginOptions,
+            pluginVersion: version,
+            settings: reviewer.settings,
+            filters: reviewer.filters,
+            onLog: (line) => _sentry_js__WEBPACK_IMPORTED_MODULE_10__/* .logger */ .vF.info(_sentry_js__WEBPACK_IMPORTED_MODULE_10__/* .logger */ .vF.fmt `${resolved.skill}: ${line}`),
+        });
+    }
+    const skillRoot = resolved.useBuiltinSkill ? undefined : (resolved.skillRoot ?? repoPath);
+    const skill = await (0,_skills_loader_js__WEBPACK_IMPORTED_MODULE_8__/* .resolveSkillAsync */ .Cy)(resolved.skill, skillRoot, {
+        remote: resolved.remote,
+        offline: (0,_sdk_offline_js__WEBPACK_IMPORTED_MODULE_15__/* .isWardenOffline */ .XK)(),
+    });
+    return (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_2__/* .runSkill */ .pd)(skill, context, runnerOptions);
+}
 async function emitEmptyScheduleRun(inputs, repoPath, service) {
     const fullName = process.env['GITHUB_REPOSITORY'] ?? '';
     const [owner = '', name = ''] = fullName.split('/');
@@ -5305,23 +5377,23 @@ async function emitEmptyScheduleRun(inputs, repoPath, service) {
         repository: { owner, name, fullName, defaultBranch: '' },
         repoPath,
     };
-    const findingsOptions = (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_9__/* .buildBaseOutputOptions */ .vM)(inputs, []);
+    const findingsOptions = (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_11__/* .buildBaseOutputOptions */ .vM)(inputs, []);
     try {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
     }
     catch (error) {
         console.error(`::warning::Failed to write findings output: ${error}`);
     }
-    await (0,_service_js__WEBPACK_IMPORTED_MODULE_10__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_9__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
+    await (0,_service_js__WEBPACK_IMPORTED_MODULE_12__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_11__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
 }
 async function runScheduleWorkflow(octokit, inputs, repoPath) {
-    return _sentry_js__WEBPACK_IMPORTED_MODULE_8__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.run', name: 'review schedule' }, (span) => runScheduleWorkflowInner(octokit, inputs, repoPath, span));
+    return _sentry_js__WEBPACK_IMPORTED_MODULE_10__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.run', name: 'review schedule' }, (span) => runScheduleWorkflowInner(octokit, inputs, repoPath, span));
 }
 async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan) {
     const githubRepository = process.env['GITHUB_REPOSITORY'];
-    (0,_sentry_js__WEBPACK_IMPORTED_MODULE_8__/* .setRepositoryScope */ .vx)(githubRepository);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .clearStaleFindingsOutput */ .mG)(repoPath);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .logGroup */ .QT)('Loading configuration');
+    (0,_sentry_js__WEBPACK_IMPORTED_MODULE_10__/* .setRepositoryScope */ .vx)(githubRepository);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .clearStaleFindingsOutput */ .mG)(repoPath);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .logGroup */ .QT)('Loading configuration');
     if (inputs.baseConfigPath) {
         console.log(`Base config path: ${inputs.baseConfigPath}`);
     }
@@ -5329,18 +5401,18 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
         console.log(`Base skill root: ${inputs.baseSkillRoot}`);
     }
     console.log(`Repo config path: ${inputs.configPath}`);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .logGroupEnd */ .TN)();
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .logGroupEnd */ .TN)();
     let scheduleTriggers;
     let runnerConcurrency;
     let skillRootsByName;
-    let service = (0,_service_js__WEBPACK_IMPORTED_MODULE_10__/* .resolveActionServiceOptions */ .iZ)(inputs);
+    let service = (0,_service_js__WEBPACK_IMPORTED_MODULE_12__/* .resolveActionServiceOptions */ .iZ)(inputs);
     try {
         const layered = (0,_config_loader_js__WEBPACK_IMPORTED_MODULE_0__/* .loadLayeredWardenConfig */ .M3)(repoPath, {
             baseConfigPath: inputs.baseConfigPath,
             configPath: inputs.configPath,
             onWarning: (message) => console.log(`::warning::${message}`),
         });
-        (0,_sdk_offline_js__WEBPACK_IMPORTED_MODULE_13__/* .configureWardenOffline */ .zV)(layered.baseConfig?.defaults?.offline === true
+        (0,_sdk_offline_js__WEBPACK_IMPORTED_MODULE_15__/* .configureWardenOffline */ .zV)(layered.baseConfig?.defaults?.offline === true
             || layered.repoConfig?.defaults?.offline === true
             || layered.config.defaults?.offline === true);
         runnerConcurrency =
@@ -5348,7 +5420,7 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
                 layered.repoConfig?.runner?.concurrency ??
                 layered.config.runner?.concurrency;
         skillRootsByName = (0,_config_loader_js__WEBPACK_IMPORTED_MODULE_0__/* .buildSkillRootsByName */ .hd)(repoPath, layered, inputs.baseSkillRoot);
-        service = (0,_service_js__WEBPACK_IMPORTED_MODULE_10__/* .resolveActionServiceOptions */ .iZ)(inputs, layered.config.service);
+        service = (0,_service_js__WEBPACK_IMPORTED_MODULE_12__/* .resolveActionServiceOptions */ .iZ)(inputs, layered.config.service);
         scheduleTriggers = (0,_config_loader_js__WEBPACK_IMPORTED_MODULE_0__/* .resolveLayeredSkillConfigs */ .Ln)(layered, undefined, skillRootsByName)
             .filter((t) => t.type === 'schedule');
     }
@@ -5357,9 +5429,9 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
             error.message.includes('not found') &&
             !inputs.baseConfigPath) {
             console.log('::warning::No warden.toml found. Skipping analysis.');
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .setOutput */ .uH)('findings-count', 0);
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .setOutput */ .uH)('high-count', 0);
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .setOutput */ .uH)('summary', 'No warden.toml found');
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .setOutput */ .uH)('findings-count', 0);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .setOutput */ .uH)('high-count', 0);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .setOutput */ .uH)('summary', 'No warden.toml found');
             workflowSpan.setAttribute('warden.trigger.count', 0);
             workflowSpan.setAttribute('warden.finding.count', 0);
             await emitEmptyScheduleRun(inputs, repoPath, service);
@@ -5368,39 +5440,41 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
         throw error;
     }
     workflowSpan.setAttribute('warden.trigger.count', scheduleTriggers.length);
-    (0,_sentry_js__WEBPACK_IMPORTED_MODULE_8__/* .emitRunMetric */ .LW)();
+    (0,_sentry_js__WEBPACK_IMPORTED_MODULE_10__/* .emitRunMetric */ .LW)();
     const traceId = workflowSpan.spanContext?.().traceId;
-    _sentry_js__WEBPACK_IMPORTED_MODULE_8__/* .logger */ .vF.info('Workflow initialized', {
+    _sentry_js__WEBPACK_IMPORTED_MODULE_10__/* .logger */ .vF.info('Workflow initialized', {
         'warden.trigger.count': scheduleTriggers.length,
         ...(traceId ? { 'trace.id': traceId } : {}),
     });
     if (scheduleTriggers.length === 0) {
         console.log('No schedule triggers configured');
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .setOutput */ .uH)('findings-count', 0);
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .setOutput */ .uH)('high-count', 0);
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .setOutput */ .uH)('summary', 'No schedule triggers configured');
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .setOutput */ .uH)('findings-count', 0);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .setOutput */ .uH)('high-count', 0);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .setOutput */ .uH)('summary', 'No schedule triggers configured');
         workflowSpan.setAttribute('warden.finding.count', 0);
         await emitEmptyScheduleRun(inputs, repoPath, service);
         return;
     }
     // Get repo info from environment
     if (!githubRepository) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .setFailed */ .C1)('GITHUB_REPOSITORY environment variable not set');
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .setFailed */ .C1)('GITHUB_REPOSITORY environment variable not set');
     }
     const [owner, repo] = githubRepository.split('/');
     if (!owner || !repo) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .setFailed */ .C1)('Invalid GITHUB_REPOSITORY format');
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .setFailed */ .C1)('Invalid GITHUB_REPOSITORY format');
     }
     const headSha = process.env['GITHUB_SHA'] ?? '';
     if (!headSha) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .setFailed */ .C1)('GITHUB_SHA environment variable not set');
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .setFailed */ .C1)('GITHUB_SHA environment variable not set');
     }
-    const defaultBranch = await (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .getDefaultBranchFromAPI */ .YL)(octokit, owner, repo);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .logGroup */ .QT)('Processing schedule triggers');
+    const defaultBranch = await (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .getDefaultBranchFromAPI */ .YL)(octokit, owner, repo);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .logGroup */ .QT)('Processing schedule triggers');
     for (const trigger of scheduleTriggers) {
         console.log(`- ${trigger.name}: ${trigger.skill}`);
     }
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .logGroupEnd */ .TN)();
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .logGroupEnd */ .TN)();
+    // Install and check every plugin now, so a bad plugin or option fails the run before any review.
+    await (0,_plugins_loader_js__WEBPACK_IMPORTED_MODULE_4__/* .loadConfiguredPlugins */ .fG)(scheduleTriggers, { repoPath });
     const scheduleContext = {
         eventType: 'schedule',
         action: 'scheduled',
@@ -5412,14 +5486,14 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
         try {
             const recallContext = await (0,_event_schedule_context_js__WEBPACK_IMPORTED_MODULE_1__/* .buildScheduleEventContext */ .J)({
                 patterns: [...new Set(scheduleTriggers.flatMap((trigger) => trigger.filters?.paths ?? ['**/*']))],
-                ignorePatterns: [_base_js__WEBPACK_IMPORTED_MODULE_11__/* .FINDINGS_OUTPUT_FILENAME */ .X0, _base_js__WEBPACK_IMPORTED_MODULE_11__/* .FINDINGS_OUTPUT_DONE_FILENAME */ .GF],
+                ignorePatterns: [_base_js__WEBPACK_IMPORTED_MODULE_13__/* .FINDINGS_OUTPUT_FILENAME */ .X0, _base_js__WEBPACK_IMPORTED_MODULE_13__/* .FINDINGS_OUTPUT_DONE_FILENAME */ .GF],
                 repoPath,
                 owner,
                 name: repo,
                 defaultBranch,
                 headSha,
             });
-            memoryRecall = await (0,_service_js__WEBPACK_IMPORTED_MODULE_10__/* .recallActionMemoryFailOpen */ .t4)(service, recallContext, scheduleTriggers.map((trigger) => trigger.skill));
+            memoryRecall = await (0,_service_js__WEBPACK_IMPORTED_MODULE_12__/* .recallActionMemoryFailOpen */ .t4)(service, recallContext, scheduleTriggers.map((trigger) => trigger.skill));
         }
         catch {
             console.log('::warning::Warden service memory recall failed. Action results are unchanged.');
@@ -5439,24 +5513,24 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
             triggerName: t.name,
             reason: 'pending',
         }));
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .writeFindingsOutputLive */ .ZU)([...allReports], scheduleContext, [], {
-            ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_9__/* .buildBaseOutputOptions */ .vM)(inputs, [...skippedTriggers, ...pending]),
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .writeFindingsOutputLive */ .ZU)([...allReports], scheduleContext, [], {
+            ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_11__/* .buildBaseOutputOptions */ .vM)(inputs, [...skippedTriggers, ...pending]),
             skillExecutions: [...skillExecutions],
         });
     };
     // Process each schedule trigger
     for (const [triggerIndex, resolved] of scheduleTriggers.entries()) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .logGroup */ .QT)(`Running trigger: ${resolved.name} (skill: ${resolved.skill})`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .logGroup */ .QT)(`Running trigger: ${resolved.name} (skill: ${resolved.skill})`);
         const findingProcessingEvents = [];
         let executionRecorded = false;
         try {
-            (0,_sdk_runtimes_model_selectors_js__WEBPACK_IMPORTED_MODULE_3__/* .assertValidPiModelSelectors */ .lG)([resolved]);
+            (0,_sdk_runtimes_model_selectors_js__WEBPACK_IMPORTED_MODULE_5__/* .assertValidPiModelSelectors */ .lG)([resolved]);
             // Build context from paths filter
             const patterns = resolved.filters?.paths ?? ['**/*'];
             const ignorePatterns = [
                 ...(resolved.filters?.ignorePaths ?? []),
-                _base_js__WEBPACK_IMPORTED_MODULE_11__/* .FINDINGS_OUTPUT_FILENAME */ .X0,
-                _base_js__WEBPACK_IMPORTED_MODULE_11__/* .FINDINGS_OUTPUT_DONE_FILENAME */ .GF,
+                _base_js__WEBPACK_IMPORTED_MODULE_13__/* .FINDINGS_OUTPUT_FILENAME */ .X0,
+                _base_js__WEBPACK_IMPORTED_MODULE_13__/* .FINDINGS_OUTPUT_DONE_FILENAME */ .GF,
             ];
             const context = await (0,_event_schedule_context_js__WEBPACK_IMPORTED_MODULE_1__/* .buildScheduleEventContext */ .J)({
                 patterns,
@@ -5473,19 +5547,13 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
             if (!context.pullRequest?.files.length) {
                 console.log(`No files match trigger ${resolved.name}`);
                 skippedTriggers.push({ skillName: resolved.skill, triggerId: resolved.id, triggerName: resolved.name, reason: 'no_changes' });
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .logGroupEnd */ .TN)();
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .logGroupEnd */ .TN)();
                 writeLiveSnapshot(triggerIndex);
                 continue;
             }
             console.log(`Found ${context.pullRequest.files.length} files matching patterns`);
-            // Run skill
-            const skillRoot = resolved.useBuiltinSkill ? undefined : (resolved.skillRoot ?? repoPath);
-            const skill = await (0,_skills_loader_js__WEBPACK_IMPORTED_MODULE_6__/* .resolveSkillAsync */ .Cy)(resolved.skill, skillRoot, {
-                remote: resolved.remote,
-                offline: (0,_sdk_offline_js__WEBPACK_IMPORTED_MODULE_13__/* .isWardenOffline */ .XK)(),
-            });
-            const runtimeEnv = await (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .prepareRuntimeEnvironment */ .bZ)([resolved], inputs);
-            const report = await (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_2__/* .runSkill */ .pd)(skill, context, {
+            const runtimeEnv = await (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .prepareRuntimeEnvironment */ .bZ)([resolved], inputs);
+            const runnerOptions = {
                 apiKey: inputs.anthropicApiKey,
                 model: resolved.model,
                 runtime: resolved.runtime,
@@ -5499,7 +5567,7 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
                 maxContextFiles: resolved.maxContextFiles,
                 ignore: resolved.ignore,
                 scan: resolved.scan,
-                chunking: resolved.chunking,
+                slicing: resolved.slicing,
                 auxiliaryMaxRetries: resolved.auxiliaryMaxRetries,
                 verifyFindings: resolved.verifyFindings,
                 triggerName: resolved.name,
@@ -5508,7 +5576,8 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
                 callbacks: {
                     onFindingProcessing: (event) => findingProcessingEvents.push(event),
                 },
-            });
+            };
+            const report = await runScheduleTrigger(resolved, context, runnerOptions, repoPath);
             console.log(`Found ${report.findings.length} findings`);
             allReports.push(report);
             totalFindings += report.findings.length;
@@ -5530,7 +5599,7 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
             // Create/update issue with findings
             const scheduleConfig = resolved.schedule ?? {};
             const issueTitle = scheduleConfig.issueTitle ?? `Warden: ${resolved.name}`;
-            const issueResult = await (0,_output_github_issues_js__WEBPACK_IMPORTED_MODULE_4__/* .createOrUpdateIssue */ .w)(octokit, owner, repo, [report], {
+            const issueResult = await (0,_output_github_issues_js__WEBPACK_IMPORTED_MODULE_6__/* .createOrUpdateIssue */ .w)(octokit, owner, repo, [report], {
                 title: issueTitle,
                 commitSha: headSha,
             });
@@ -5544,19 +5613,19 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
             // Filter by confidence first so low-confidence findings don't cause failure
             const failOn = resolved.failOn ?? inputs.failOn;
             const failCheck = resolved.failCheck ?? inputs.failCheck ?? false;
-            const reportForFail = { ...report, findings: (0,_types_index_js__WEBPACK_IMPORTED_MODULE_7__/* .filterFindings */ .Ni)(report.findings, undefined, resolved.minConfidence ?? 'medium') };
-            if (failCheck && failOn && (0,_triggers_matcher_js__WEBPACK_IMPORTED_MODULE_5__/* .shouldFail */ .W9)(reportForFail, failOn)) {
+            const reportForFail = { ...report, findings: (0,_types_index_js__WEBPACK_IMPORTED_MODULE_9__/* .filterFindings */ .Ni)(report.findings, undefined, resolved.minConfidence ?? 'medium') };
+            if (failCheck && failOn && (0,_triggers_matcher_js__WEBPACK_IMPORTED_MODULE_7__/* .shouldFail */ .W9)(reportForFail, failOn)) {
                 shouldFailAction = true;
-                const count = (0,_triggers_matcher_js__WEBPACK_IMPORTED_MODULE_5__/* .countFindingsAtOrAbove */ .tH)(reportForFail, failOn);
+                const count = (0,_triggers_matcher_js__WEBPACK_IMPORTED_MODULE_7__/* .countFindingsAtOrAbove */ .tH)(reportForFail, failOn);
                 failureReasons.push(`${resolved.name}: Found ${count} ${failOn}+ severity issues`);
             }
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .logGroupEnd */ .TN)();
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .logGroupEnd */ .TN)();
             writeLiveSnapshot(triggerIndex);
         }
         catch (error) {
-            if (error instanceof _base_js__WEBPACK_IMPORTED_MODULE_11__/* .ActionFailedError */ .Ah)
+            if (error instanceof _base_js__WEBPACK_IMPORTED_MODULE_13__/* .ActionFailedError */ .Ah)
                 throw error;
-            (0,_error_reporting_js__WEBPACK_IMPORTED_MODULE_12__/* .captureActionTriggerError */ .T)(error, {
+            (0,_error_reporting_js__WEBPACK_IMPORTED_MODULE_14__/* .captureActionTriggerError */ .T)(error, {
                 triggerName: resolved.name,
                 skillName: resolved.skill,
             });
@@ -5566,38 +5635,38 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
                 skippedTriggers.push({ skillName: resolved.skill, triggerId: resolved.id, triggerName: resolved.name, reason: 'error' });
             }
             console.error(`::warning::Trigger ${resolved.name} failed: ${error}`);
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .logGroupEnd */ .TN)();
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .logGroupEnd */ .TN)();
             writeLiveSnapshot(triggerIndex);
         }
     }
     // Set outputs
-    const highCount = (0,_triggers_matcher_js__WEBPACK_IMPORTED_MODULE_5__/* .countSeverity */ .jC)(allReports, 'high');
+    const highCount = (0,_triggers_matcher_js__WEBPACK_IMPORTED_MODULE_7__/* .countSeverity */ .jC)(allReports, 'high');
     workflowSpan.setAttribute('warden.finding.count', totalFindings);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .setOutput */ .uH)('findings-count', totalFindings);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .setOutput */ .uH)('high-count', highCount);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .setOutput */ .uH)('summary', allReports.map((r) => r.summary).join('\n') || 'Scheduled analysis complete');
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .setOutput */ .uH)('findings-count', totalFindings);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .setOutput */ .uH)('high-count', highCount);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .setOutput */ .uH)('summary', allReports.map((r) => r.summary).join('\n') || 'Scheduled analysis complete');
     // Write structured findings to file for external export (GCS, S3, etc.)
     // before any all-failed/shouldFail error can propagate — this is the run's
     // one true final write (`.done` marker + `findings-file` output), and it
     // must land even when every trigger failed, or a terminated run is left
     // looking permanently in-progress to a follower of the live snapshots.
     const findingsOptions = {
-        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_9__/* .buildBaseOutputOptions */ .vM)(inputs, skippedTriggers),
+        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_11__/* .buildBaseOutputOptions */ .vM)(inputs, skippedTriggers),
         skillExecutions,
         recalledMemories: memoryRecall?.memories.map(({ id, version }) => ({ id, version })),
         memoryRecallId: memoryRecall?.clientRecallId,
     };
     try {
-        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .writeFindingsOutput */ .JR)(allReports, scheduleContext, [], findingsOptions);
+        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .writeFindingsOutput */ .JR)(allReports, scheduleContext, [], findingsOptions);
         console.log(`Findings written to ${findingsPath}`);
     }
     catch (error) {
         console.error(`::warning::Failed to write findings output: ${error}`);
     }
-    await (0,_service_js__WEBPACK_IMPORTED_MODULE_10__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_9__/* .buildFindingsOutput */ .Cs)(allReports, scheduleContext, [], findingsOptions));
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .handleTriggerErrors */ .a3)(triggerErrors, scheduleTriggers.length);
+    await (0,_service_js__WEBPACK_IMPORTED_MODULE_12__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_11__/* .buildFindingsOutput */ .Cs)(allReports, scheduleContext, [], findingsOptions));
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .handleTriggerErrors */ .a3)(triggerErrors, scheduleTriggers.length);
     if (shouldFailAction) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_11__/* .setFailed */ .C1)(failureReasons.join('; '));
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_13__/* .setFailed */ .C1)(failureReasons.join('; '));
     }
     console.log(`\nScheduled analysis complete: ${totalFindings} total findings`);
 }
@@ -8718,15 +8787,15 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _sdk_errors_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(98229);
 /* harmony import */ var _sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(45452);
 /* harmony import */ var _sdk_circuit_breaker_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(71794);
-/* harmony import */ var _sdk_types_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(88973);
-/* harmony import */ var _sdk_report_files_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(79418);
-/* harmony import */ var chalk__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(39559);
+/* harmony import */ var _sdk_types_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(88973);
+/* harmony import */ var _sdk_reviewer_run_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(17042);
+/* harmony import */ var chalk__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(39559);
 /* harmony import */ var figures__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(58653);
-/* harmony import */ var _verbosity_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(21307);
+/* harmony import */ var _verbosity_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(21307);
 /* harmony import */ var _icons_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(5832);
-/* harmony import */ var _tty_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(80029);
-/* harmony import */ var _formatters_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(43171);
-/* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(82272);
+/* harmony import */ var _tty_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(80029);
+/* harmony import */ var _formatters_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(43171);
+/* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(82272);
 var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__]);
 _sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
 /**
@@ -8811,7 +8880,7 @@ function summarizeRunFailure(args) {
  * Used for non-TTY / plain output.
  */
 function logPlain(message) {
-    console.error(`[${(0,_tty_js__WEBPACK_IMPORTED_MODULE_8__/* .timestamp */ .vE)()}] warden: ${message}`);
+    console.error(`[${(0,_tty_js__WEBPACK_IMPORTED_MODULE_9__/* .timestamp */ .vE)()}] warden: ${message}`);
 }
 /**
  * Write a debug-level message to stderr.
@@ -8819,7 +8888,7 @@ function logPlain(message) {
  */
 function debugLog(mode, message) {
     if (mode.isTTY) {
-        console.error(chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.dim(`[debug] ${message}`));
+        console.error(chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.dim(`[debug] ${message}`));
     }
     else {
         logPlain(`DEBUG: ${message}`);
@@ -8831,7 +8900,7 @@ function debugLog(mode, message) {
 function findingLocation(finding) {
     if (!finding.location)
         return 'unknown';
-    return (0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .formatLocation */ .j$)(finding.location.path, finding.location.startLine, finding.location.endLine);
+    return (0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .formatLocation */ .j$)(finding.location.path, finding.location.startLine, finding.location.endLine);
 }
 function findingSummary(finding) {
     return `${findingLocation(finding)}: ${finding.title}`;
@@ -8850,8 +8919,11 @@ async function runSkillTask(options, callbacks, sharedAnalysisQueue) {
     const runnerOptions = { ...configuredRunnerOptions };
     const taskConcurrency = runnerOptions.parallel === false
         ? 1
-        : runnerOptions.concurrency ?? _sdk_types_js__WEBPACK_IMPORTED_MODULE_10__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R;
-    const analysisQueue = sharedAnalysisQueue ?? new _utils_index_js__WEBPACK_IMPORTED_MODULE_7__/* .AsyncWorkQueue */ .Z_(taskConcurrency);
+        : runnerOptions.concurrency ?? _sdk_types_js__WEBPACK_IMPORTED_MODULE_11__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R;
+    const analysisQueue = sharedAnalysisQueue ?? new _utils_index_js__WEBPACK_IMPORTED_MODULE_8__/* .AsyncWorkQueue */ .Z_(taskConcurrency);
+    if (options.reviewer) {
+        return runReviewerTask(options, options.reviewer, callbacks, runnerOptions, analysisQueue);
+    }
     return _sentry_js__WEBPACK_IMPORTED_MODULE_1__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'skill.run', name: `run ${displayName}` }, async (span) => {
         span.setAttribute('gen_ai.agent.name', displayName);
         if (triggerName) {
@@ -8882,267 +8954,130 @@ async function runSkillTask(options, callbacks, sharedAnalysisQueue) {
                 const message = err instanceof Error ? err.message : String(err);
                 throw new _sdk_errors_js__WEBPACK_IMPORTED_MODULE_2__/* .SkillRunnerError */ .cy(message, { cause: err, code: 'skill_resolution_failed' });
             }
-            // Prepare files (parse patches into hunks)
-            const { files: preparedFiles, skippedFiles, hunkGate } = (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .prepareSkillFiles */ .kV)(skill, context, {
-                contextLines: runnerOptions.contextLines,
-                ignore: runnerOptions.ignore,
-                scan: runnerOptions.scan,
-                chunking: runnerOptions.chunking,
-                skipHunks: runnerOptions.skipHunks,
+            // File progress starts when the review sends its first chunk to the agent.
+            let fileStates = [];
+            let reviewStarted = false;
+            const fileStartTimes = new Map();
+            const stateFor = (filename) => fileStates.find((state) => state.filename === filename);
+            const finishFile = (state) => {
+                const fileStart = fileStartTimes.get(state.filename);
+                const aborted = runnerOptions.abortController?.signal.aborted ?? false;
+                const noWork = !state.usage || (state.usage.inputTokens === 0 && state.usage.outputTokens === 0);
+                state.status = (aborted && noWork) ? 'skipped' : 'done';
+                callbacks.onFileUpdate(name, state.filename, {
+                    status: state.status,
+                    findings: state.findings,
+                    usage: state.usage,
+                    durationMs: fileStart === undefined ? 0 : Date.now() - fileStart,
+                });
+            };
+            const skillCallbacks = {
+                skillStartTime: startTime,
+                onReviewStart: (files) => {
+                    reviewStarted = true;
+                    fileStates = files.map((file) => ({
+                        filename: file.filename,
+                        status: 'pending',
+                        currentHunk: 0,
+                        totalHunks: file.chunks,
+                        findings: [],
+                    }));
+                    callbacks.onSkillStart({
+                        name,
+                        displayName,
+                        status: 'running',
+                        startTime,
+                        files: fileStates,
+                        findings: [],
+                    });
+                },
+                onHunkStart: (filename, hunkNum, totalHunks, lineRange) => {
+                    if (!fileStartTimes.has(filename)) {
+                        fileStartTimes.set(filename, Date.now());
+                        const state = stateFor(filename);
+                        if (state)
+                            state.status = 'running';
+                        callbacks.onFileUpdate(name, filename, { status: 'running', totalHunks });
+                    }
+                    callbacks.onHunkStart?.(name, filename, hunkNum, totalHunks, lineRange);
+                },
+                onHunkComplete: (filename, _hunkNum, findings, usage) => {
+                    const current = stateFor(filename);
+                    if (!current)
+                        return;
+                    current.currentHunk++;
+                    current.findings.push(...findings);
+                    current.usage = current.usage ? (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .aggregateUsage */ .Z$)([current.usage, usage]) : { ...usage };
+                    callbacks.onFileUpdate(name, filename, { currentHunk: current.currentHunk, usage: current.usage });
+                },
+                onFileComplete: (filename) => {
+                    const state = stateFor(filename);
+                    if (state)
+                        finishFile(state);
+                },
+                onLargePrompt: callbacks.onLargePrompt
+                    && ((filename, lineRange, chars, tokens) => callbacks.onLargePrompt?.(name, filename, lineRange, chars, tokens)),
+                onPromptSize: callbacks.onPromptSize
+                    && ((filename, lineRange, system, user, total, tokens) => callbacks.onPromptSize?.(name, filename, lineRange, system, user, total, tokens)),
+                onExtractionResult: callbacks.onExtractionResult
+                    && ((filename, lineRange, count, method) => callbacks.onExtractionResult?.(name, filename, lineRange, count, method)),
+                onChunkComplete: callbacks.onChunkComplete && ((chunk) => callbacks.onChunkComplete?.(skill.name, chunk)),
+                onHunkFailed: callbacks.onHunkFailed
+                    && ((filename, lineRange, error) => callbacks.onHunkFailed?.(name, filename, lineRange, error)),
+                onExtractionFailure: callbacks.onExtractionFailure
+                    && ((filename, lineRange, error, preview) => callbacks.onExtractionFailure?.(name, filename, lineRange, error, preview)),
+                onRetry: callbacks.onRetry
+                    && ((filename, lineRange, attempt, maxRetries, error, delayMs) => callbacks.onRetry?.(name, filename, lineRange, attempt, maxRetries, error, delayMs)),
+                onFindingProcessing: (event) => callbacks.onFindingProcessing?.(name, event),
+            };
+            // A skill runs through the same reviewer loop as a plugin; the shared queue limits model calls.
+            const { report, failure } = await (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .reviewSkill */ .Ui)(skill, context, {
+                ...runnerOptions,
+                analysisQueue,
+                callbacks: skillCallbacks,
+                span,
             });
-            if (preparedFiles.length === 0) {
-                // No files to analyze - skip
-                const skippedReport = {
-                    skill: skill.name,
-                    summary: (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .emptyRunSummary */ .xc)(hunkGate),
-                    findings: [],
-                    usage: { inputTokens: 0, outputTokens: 0, costUSD: 0 },
-                    durationMs: Date.now() - startTime,
-                    model: runnerOptions?.model,
-                    runtime,
-                    skippedFiles: skippedFiles.length > 0 ? skippedFiles : undefined,
-                    hunkGate,
-                };
+            resolvedModel = report.model;
+            if (!reviewStarted) {
                 span.setAttribute('warden.finding.count', 0);
                 callbacks.onSkillSkipped(name);
                 // Also fire onSkillComplete so the incremental JSONL writer records the skipped skill.
-                callbacks.onSkillComplete(name, skippedReport);
-                return {
-                    name,
-                    report: skippedReport,
-                    failOn,
-                    minConfidence,
-                };
+                callbacks.onSkillComplete(name, report);
+                return { name, report, failOn, minConfidence };
             }
-            // Initialize file states
-            const fileStates = preparedFiles.map((file) => ({
-                filename: file.filename,
-                status: 'pending',
-                currentHunk: 0,
-                totalHunks: file.hunks.length,
-                findings: [],
-            }));
-            // Notify skill start
-            callbacks.onSkillStart({
-                name,
-                displayName,
-                status: 'running',
-                startTime,
-                files: fileStates,
-                findings: [],
-            });
-            // Build PR context for inclusion in prompts (if available)
-            // For non-PR contexts (CLI file/diff mode), skip the "Other Files" list to avoid
-            // bloating every hunk prompt with thousands of filenames.
-            const isPullRequest = context.pullRequest ? context.pullRequest.number !== 0 : false;
-            const prContext = context.pullRequest
-                ? {
-                    changedFiles: isPullRequest ? context.pullRequest.files.map((f) => f.filename) : [],
-                    title: context.pullRequest.title,
-                    body: context.pullRequest.body,
-                    maxContextFiles: runnerOptions.maxContextFiles,
-                }
-                : undefined;
-            // Files aggregate hunk results; the shared queue owns concurrency.
-            const processFile = async (prepared, index) => {
-                const filename = prepared.filename;
-                const localState = fileStates[index];
-                let fileStartTime;
-                const fileCallbacks = {
-                    skillStartTime: startTime,
-                    onHunkStart: (hunkNum, totalHunks, lineRange) => {
-                        if (fileStartTime === undefined) {
-                            fileStartTime = Date.now();
-                            if (localState)
-                                localState.status = 'running';
-                            callbacks.onFileUpdate(name, filename, {
-                                status: 'running',
-                                totalHunks,
-                            });
-                        }
-                        callbacks.onHunkStart?.(name, filename, hunkNum, totalHunks, lineRange);
-                    },
-                    onHunkComplete: (_hunkNum, findings, usage) => {
-                        // Accumulate findings and usage for this file
-                        const current = fileStates[index];
-                        if (current) {
-                            current.currentHunk++;
-                            current.findings.push(...findings);
-                            if (current.usage) {
-                                current.usage.inputTokens += usage.inputTokens;
-                                current.usage.outputTokens += usage.outputTokens;
-                                current.usage.costUSD += usage.costUSD;
-                                if (usage.cacheReadInputTokens) {
-                                    current.usage.cacheReadInputTokens = (current.usage.cacheReadInputTokens ?? 0) + usage.cacheReadInputTokens;
-                                }
-                                if (usage.cacheCreationInputTokens) {
-                                    current.usage.cacheCreationInputTokens = (current.usage.cacheCreationInputTokens ?? 0) + usage.cacheCreationInputTokens;
-                                }
-                                if (usage.cacheCreation5mInputTokens) {
-                                    current.usage.cacheCreation5mInputTokens = (current.usage.cacheCreation5mInputTokens ?? 0) + usage.cacheCreation5mInputTokens;
-                                }
-                                if (usage.cacheCreation1hInputTokens) {
-                                    current.usage.cacheCreation1hInputTokens = (current.usage.cacheCreation1hInputTokens ?? 0) + usage.cacheCreation1hInputTokens;
-                                }
-                                if (usage.webSearchRequests) {
-                                    current.usage.webSearchRequests = (current.usage.webSearchRequests ?? 0) + usage.webSearchRequests;
-                                }
-                            }
-                            else {
-                                current.usage = { ...usage };
-                            }
-                            callbacks.onFileUpdate(name, filename, {
-                                currentHunk: current.currentHunk,
-                                usage: current.usage,
-                            });
-                        }
-                    },
-                    onLargePrompt: callbacks.onLargePrompt
-                        ? (lineRange, chars, estimatedTokens) => {
-                            callbacks.onLargePrompt?.(name, filename, lineRange, chars, estimatedTokens);
-                        }
-                        : undefined,
-                    onPromptSize: callbacks.onPromptSize
-                        ? (lineRange, systemChars, userChars, totalChars, estimatedTokens) => {
-                            callbacks.onPromptSize?.(name, filename, lineRange, systemChars, userChars, totalChars, estimatedTokens);
-                        }
-                        : undefined,
-                    onExtractionResult: callbacks.onExtractionResult
-                        ? (lineRange, findingsCount, method) => {
-                            callbacks.onExtractionResult?.(name, filename, lineRange, findingsCount, method);
-                        }
-                        : undefined,
-                    onChunkComplete: callbacks.onChunkComplete
-                        ? (chunk) => {
-                            callbacks.onChunkComplete?.(skill.name, chunk);
-                        }
-                        : undefined,
-                    onHunkFailed: callbacks.onHunkFailed
-                        ? (lineRange, error) => {
-                            callbacks.onHunkFailed?.(name, filename, lineRange, error);
-                        }
-                        : undefined,
-                    onExtractionFailure: callbacks.onExtractionFailure
-                        ? (lineRange, error, preview) => {
-                            callbacks.onExtractionFailure?.(name, filename, lineRange, error, preview);
-                        }
-                        : undefined,
-                    onRetry: callbacks.onRetry
-                        ? (lineRange, attempt, maxRetries, error, delayMs) => {
-                            callbacks.onRetry?.(name, filename, lineRange, attempt, maxRetries, error, delayMs);
-                        }
-                        : undefined,
-                };
-                const result = await (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .analyzeFile */ .xy)(skill, prepared, context.repoPath, runnerOptions, fileCallbacks, prContext, analysisQueue);
-                // Detect if this file was aborted before any real work happened
-                const fileDurationMs = fileStartTime === undefined ? 0 : Date.now() - fileStartTime;
-                const aborted = runnerOptions.abortController?.signal.aborted ?? false;
-                const noWork = !result.usage || (result.usage.inputTokens === 0 && result.usage.outputTokens === 0);
-                const fileStatus = (aborted && noWork) ? 'skipped' : 'done';
-                if (localState)
-                    localState.status = fileStatus;
-                callbacks.onFileUpdate(name, filename, {
-                    status: fileStatus,
-                    findings: result.findings,
-                    usage: result.usage,
-                    durationMs: fileDurationMs,
-                });
-                return {
-                    findings: result.findings,
-                    usage: result.usage,
-                    durationMs: fileDurationMs,
-                    failedHunks: result.failedHunks,
-                    failedExtractions: result.failedExtractions,
-                    hunkFailures: result.hunkFailures,
-                    auxiliaryUsage: result.auxiliaryUsage,
-                    traces: result.traces,
-                    responseModels: result.responseModels,
-                };
-            };
-            // Files only group results and progress. The shared queue schedules every hunk.
-            const allResults = await Promise.all(preparedFiles.map((file, index) => processFile(file, index)));
-            // Mark never-dispatched files as skipped
-            for (const fileState of fileStates) {
-                if (fileState.status === 'pending') {
-                    callbacks.onFileUpdate(name, fileState.filename, { status: 'skipped' });
-                }
+            for (const state of fileStates) {
+                if (state.status === 'running')
+                    finishFile(state);
+                else if (state.status === 'pending')
+                    callbacks.onFileUpdate(name, state.filename, { status: 'skipped' });
             }
-            // Build report
             const duration = Date.now() - startTime;
-            const allFindings = allResults.flatMap((r) => r.findings);
-            const allUsage = allResults.map((r) => r.usage).filter((u) => u !== undefined);
-            const allAuxEntries = allResults.flatMap((r) => r.auxiliaryUsage ?? []);
-            const allTraces = allResults.flatMap((r) => r.traces ?? []);
-            const allResponseModels = allResults.flatMap((r) => r.responseModels ?? []);
-            resolvedModel = (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .resolveResponseModel */ .X5)(allResponseModels, runnerOptions?.model);
-            const totalFailedHunks = allResults.reduce((sum, r) => sum + r.failedHunks, 0);
-            const totalFailedExtractions = allResults.reduce((sum, r) => sum + r.failedExtractions, 0);
-            const allHunkFailures = allResults.flatMap((r) => r.hunkFailures);
-            const totalHunks = preparedFiles.reduce((sum, f) => sum + f.hunks.length, 0);
-            // Each hunk contributes to at most one of failedHunks / failedExtractions
-            // (mutually exclusive in analyzeFile), so summing them gives the total
-            // failed-hunk count. Counting only analysis failures would miss the
-            // scenario where every hunk's SDK call succeeded but every extraction
-            // failed — a silent zero-findings run otherwise.
-            const totalAttemptFailures = totalFailedHunks + totalFailedExtractions;
-            const circuitReason = runnerOptions.circuitBreaker?.reason;
-            if (totalHunks > 0
-                && allFindings.length === 0
-                && totalAttemptFailures > 0
-                && (circuitReason
-                    || (totalAttemptFailures === totalHunks
-                        && !(runnerOptions.abortController?.signal.aborted ?? false)))) {
-                const auxUsage = (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .aggregateAuxiliaryUsage */ .RL)(allAuxEntries);
+            const aborted = runnerOptions.abortController?.signal.aborted ?? false;
+            if (failure && (runnerOptions.circuitBreaker?.reason || !aborted)) {
                 const error = summarizeRunFailure({
-                    totalHunks,
-                    hunkFailures: allHunkFailures,
+                    totalHunks: failure.slices,
+                    hunkFailures: failure.hunkFailures,
                     circuitBreaker: runnerOptions.circuitBreaker,
                     runtime: runnerOptions.runtime,
-                    scope: runnerOptions,
+                    scope: failure.scope,
                 });
                 const errorReport = {
-                    skill: skill.name,
+                    ...report,
                     summary: `${skill.name}: failed (${error.code})`,
                     findings: [],
-                    usage: (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .aggregateUsage */ .Z$)(allUsage),
                     durationMs: duration,
-                    model: resolvedModel,
-                    runtime,
-                    // Preserve per-file metadata (timing, partial usage, attempted
-                    // filenames) on failure runs too — `warden runs` and JSONL
-                    // consumers iterate this array to count attempted files. Without
-                    // it, a failed run shows totalFiles: 0.
-                    files: preparedFiles.map((file, i) => {
-                        const r = allResults[i];
-                        return {
-                            filename: file.filename,
-                            findings: r?.findings.length ?? 0,
-                            durationMs: r?.durationMs,
-                            usage: r?.usage,
-                        };
-                    }),
-                    failedHunks: totalFailedHunks,
-                    hunkFailures: allHunkFailures,
+                    failedHunks: report.failedHunks ?? 0,
                     error: {
                         code: error.code,
                         message: error.message,
                         timestamp: new Date().toISOString(),
                     },
                 };
-                if (totalFailedExtractions > 0)
-                    errorReport.failedExtractions = totalFailedExtractions;
-                if (skippedFiles.length > 0)
-                    errorReport.skippedFiles = skippedFiles;
-                if (auxUsage)
-                    errorReport.auxiliaryUsage = auxUsage;
-                if (runnerOptions.captureTraces && allTraces.length > 0)
-                    errorReport.traces = allTraces;
                 span.setAttribute('warden.finding.count', 0);
                 callbacks.onSkillError(name, error.message);
                 // Mirror the success path: emit a final completion event with the
                 // (errored) report so terminal renderers print the per-skill
-                // summary line. Without this, console mode shows the error string
-                // alone with no breakdown of timing, cost, or attempted files.
+                // summary line.
                 callbacks.onSkillUpdate(name, {
                     status: 'error',
                     durationMs: duration,
@@ -9156,75 +9091,12 @@ async function runSkillTask(options, callbacks, sharedAnalysisQueue) {
                 const runnerError = new _sdk_errors_js__WEBPACK_IMPORTED_MODULE_2__/* .SkillRunnerError */ .cy(error.message, {
                     code: error.code,
                     providerContext: error.providerContext,
-                    hunkFailures: allHunkFailures,
+                    hunkFailures: failure.hunkFailures,
                 });
                 return { name, report: errorReport, error: runnerError, failOn, minConfidence };
             }
-            const processed = await (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .postProcessFindings */ .yp)(allFindings, {
-                skill,
-                repoPath: context.repoPath,
-                apiKey: runnerOptions.apiKey,
-                runtime: runnerOptions.runtime,
-                auxiliaryModel: runnerOptions.auxiliaryModel,
-                auxiliaryEffort: runnerOptions.auxiliaryEffort,
-                synthesisModel: runnerOptions.synthesisModel,
-                auxiliaryMaxRetries: runnerOptions.auxiliaryMaxRetries,
-                verifyFindings: runnerOptions.verifyFindings,
-                maxTurns: runnerOptions.maxTurns,
-                abortController: runnerOptions.abortController,
-                pathToClaudeCodeExecutable: runnerOptions.pathToClaudeCodeExecutable,
-                prContext,
-                onFindingProcessing: (event) => {
-                    callbacks.onFindingProcessing?.(name, event);
-                },
-            });
-            const finalFindings = processed.findings;
-            allAuxEntries.push(...processed.auxiliaryUsage);
-            const report = {
-                skill: skill.name,
-                summary: (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .generateSummary */ .ur)(skill.name, finalFindings),
-                findings: finalFindings,
-                usage: (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .aggregateUsage */ .Z$)(allUsage),
-                durationMs: duration,
-                model: resolvedModel,
-                runtime,
-                files: (0,_sdk_report_files_js__WEBPACK_IMPORTED_MODULE_11__/* .buildFileReports */ .K)(preparedFiles.map((file, i) => {
-                    const r = allResults[i];
-                    return {
-                        filename: file.filename,
-                        durationMs: r?.durationMs,
-                        usage: r?.usage,
-                    };
-                }), finalFindings),
-            };
-            if (skippedFiles.length > 0) {
-                report.skippedFiles = skippedFiles;
-            }
-            if (hunkGate) {
-                report.hunkGate = hunkGate;
-            }
-            if (totalFailedHunks > 0) {
-                report.failedHunks = totalFailedHunks;
-            }
-            if (totalFailedExtractions > 0) {
-                report.failedExtractions = totalFailedExtractions;
-            }
-            if (allHunkFailures.length > 0) {
-                report.hunkFailures = allHunkFailures;
-            }
-            if (runnerOptions.captureTraces && allTraces.length > 0) {
-                report.traces = allTraces;
-            }
-            const auxUsage = (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .aggregateAuxiliaryUsage */ .RL)(allAuxEntries);
-            if (auxUsage) {
-                report.auxiliaryUsage = auxUsage;
-            }
-            if (processed.verifierRejections) {
-                report.verifierRejections = processed.verifierRejections;
-            }
+            report.durationMs = duration;
             span.setAttribute('warden.finding.count', report.findings.length);
-            // Emit metrics and log completion
-            (0,_sentry_js__WEBPACK_IMPORTED_MODULE_1__/* .emitSkillMetrics */ .s7)(report);
             _sentry_js__WEBPACK_IMPORTED_MODULE_1__/* .logger */ .vF.info(_sentry_js__WEBPACK_IMPORTED_MODULE_1__/* .logger */ .vF.fmt `Skill execution complete: ${displayName}`, {
                 'warden.finding.count': report.findings.length,
                 'duration_ms': report.durationMs,
@@ -9233,7 +9105,7 @@ async function runSkillTask(options, callbacks, sharedAnalysisQueue) {
             callbacks.onSkillUpdate(name, {
                 status: 'done',
                 durationMs: duration,
-                findings: finalFindings,
+                findings: report.findings,
                 usage: report.usage,
                 auxiliaryUsage: report.auxiliaryUsage,
             });
@@ -9271,6 +9143,54 @@ async function runSkillTask(options, callbacks, sharedAnalysisQueue) {
         }
     });
 }
+/** Run a plugin reviewer as a task. `runReviewer` owns the span, metrics, and report. */
+async function runReviewerTask(options, reviewer, callbacks, runnerOptions, analysisQueue) {
+    const { name, displayName = name, triggerName, failOn, minConfidence, context } = options;
+    const startTime = Date.now();
+    callbacks.onSkillStart({ name, displayName, status: 'running', startTime, files: [], findings: [] });
+    try {
+        const { plugin, version } = await reviewer.load();
+        const report = await (0,_sdk_reviewer_run_js__WEBPACK_IMPORTED_MODULE_5__/* .runReviewer */ .FO)(plugin, context, {
+            ...runnerOptions,
+            analysisQueue,
+            triggerName,
+            pluginOptions: reviewer.pluginOptions,
+            pluginVersion: version,
+            settings: reviewer.settings,
+            filters: reviewer.filters,
+            onLog: (line) => _sentry_js__WEBPACK_IMPORTED_MODULE_1__/* .logger */ .vF.info(_sentry_js__WEBPACK_IMPORTED_MODULE_1__/* .logger */ .vF.fmt `${displayName}: ${line}`),
+            callbacks: {
+                ...runnerOptions.callbacks,
+                onFindingProcessing: (event) => callbacks.onFindingProcessing?.(name, event),
+            },
+        });
+        callbacks.onSkillUpdate(name, {
+            status: 'done',
+            durationMs: report.durationMs,
+            findings: report.findings,
+            usage: report.usage,
+            auxiliaryUsage: report.auxiliaryUsage,
+        });
+        callbacks.onSkillComplete(name, report);
+        return { name, report, failOn, minConfidence };
+    }
+    catch (err) {
+        const { code, message } = (0,_sdk_errors_js__WEBPACK_IMPORTED_MODULE_2__/* .classifyError */ .fe)(err);
+        callbacks.onSkillError(name, message);
+        const errorReport = {
+            skill: name,
+            summary: `${name}: failed (${code})`,
+            findings: [],
+            durationMs: Date.now() - startTime,
+            model: runnerOptions.model,
+            runtime: runnerOptions.runtime ?? 'pi',
+            error: { code, message, timestamp: new Date().toISOString() },
+        };
+        callbacks.onSkillUpdate(name, { status: 'error', durationMs: errorReport.durationMs, findings: [] });
+        callbacks.onSkillComplete(name, errorReport);
+        return { name, report: errorReport, error: err, failOn, minConfidence };
+    }
+}
 /**
  * Create default progress callbacks for console output.
  * In TTY mode: colored icons, chalk formatting.
@@ -9288,11 +9208,11 @@ function createDefaultCallbacks(tasks, mode, verbosity) {
     const skippedSkills = new Set();
     return {
         onSkillStart: (skill) => {
-            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Quiet)
+            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Quiet)
                 return;
             if (!mode.isTTY) {
                 const fileCount = skill.files.length;
-                logPlain(`Running ${displayNameFor(skill.name)} (${fileCount} ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .pluralize */ .td)(fileCount, 'file')})...`);
+                logPlain(`Running ${displayNameFor(skill.name)} (${fileCount} ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .pluralize */ .td)(fileCount, 'file')})...`);
             }
         },
         onSkillUpdate: () => { },
@@ -9301,23 +9221,23 @@ function createDefaultCallbacks(tasks, mode, verbosity) {
                 skippedCounts.set(_skillName, (skippedCounts.get(_skillName) ?? 0) + 1);
                 return;
             }
-            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Quiet || mode.isTTY)
+            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Quiet || mode.isTTY)
                 return;
             if (updates.status !== 'done')
                 return;
-            const duration = updates.durationMs !== undefined ? (0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .formatDuration */ .a3)(updates.durationMs) : '?';
-            const cost = updates.usage ? ` ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .formatCost */ .BD)(updates.usage.costUSD)}` : '';
+            const duration = updates.durationMs !== undefined ? (0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .formatDuration */ .a3)(updates.durationMs) : '?';
+            const cost = updates.usage ? ` ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .formatCost */ .BD)(updates.usage.costUSD)}` : '';
             const n = updates.findings?.length ?? 0;
-            const suffix = n > 0 ? ` ${n} ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .pluralize */ .td)(n, 'finding')}` : '';
+            const suffix = n > 0 ? ` ${n} ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .pluralize */ .td)(n, 'finding')}` : '';
             logPlain(`  ${displayNameFor(_skillName)} > ${filename} done ${duration}${cost}${suffix}`);
         },
         onHunkStart: (skillName, filename, hunkNum, totalHunks, lineRange) => {
-            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Quiet || mode.isTTY)
+            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Quiet || mode.isTTY)
                 return;
             logPlain(`  ${displayNameFor(skillName)} > ${filename} [${hunkNum}/${totalHunks}] ${lineRange}`);
         },
         onSkillComplete: (name, report) => {
-            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Quiet)
+            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Quiet)
                 return;
             if (skippedSkills.has(name))
                 return;
@@ -9327,108 +9247,108 @@ function createDefaultCallbacks(tasks, mode, verbosity) {
             // printed the error message; this line carries timing only.
             if (report.error) {
                 if (mode.isTTY) {
-                    const duration = report.durationMs !== undefined ? ` ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.dim(`[${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .formatDuration */ .a3)(report.durationMs)}]`)}` : '';
-                    console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.red('✗')} ${displayName}${duration} ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.red(`(${report.error.code})`)}`);
+                    const duration = report.durationMs !== undefined ? ` ${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.dim(`[${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .formatDuration */ .a3)(report.durationMs)}]`)}` : '';
+                    console.error(`${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.red('✗')} ${displayName}${duration} ${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.red(`(${report.error.code})`)}`);
                 }
                 else {
-                    const duration = report.durationMs !== undefined ? (0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .formatDuration */ .a3)(report.durationMs) : '?';
+                    const duration = report.durationMs !== undefined ? (0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .formatDuration */ .a3)(report.durationMs) : '?';
                     logPlain(`${displayName} failed in ${duration} (${report.error.code})`);
                 }
                 return;
             }
             if (mode.isTTY) {
-                const duration = report.durationMs !== undefined ? ` ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.dim(`[${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .formatDuration */ .a3)(report.durationMs)}]`)}` : '';
-                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.green(_icons_js__WEBPACK_IMPORTED_MODULE_12__/* .ICON_CHECK */ .hP)} ${displayName}${duration}`);
+                const duration = report.durationMs !== undefined ? ` ${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.dim(`[${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .formatDuration */ .a3)(report.durationMs)}]`)}` : '';
+                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.green(_icons_js__WEBPACK_IMPORTED_MODULE_12__/* .ICON_CHECK */ .hP)} ${displayName}${duration}`);
                 // Debug: log finding details
-                if (verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Debug && report.findings.length > 0) {
+                if (verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Debug && report.findings.length > 0) {
                     for (const finding of report.findings) {
-                        debugLog(mode, `${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .formatSeverityPlain */ .xz)(finding.severity)} ${findingLocation(finding)}: ${finding.title}`);
+                        debugLog(mode, `${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .formatSeverityPlain */ .xz)(finding.severity)} ${findingLocation(finding)}: ${finding.title}`);
                     }
                 }
             }
             else {
                 // Log mode: timestamped completion with duration and finding summary
-                const duration = report.durationMs !== undefined ? (0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .formatDuration */ .a3)(report.durationMs) : '?';
-                const counts = (0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .countBySeverity */ .Ot)(report.findings);
-                const summary = (0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .formatFindingCountsPlain */ .Xr)(counts);
+                const duration = report.durationMs !== undefined ? (0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .formatDuration */ .a3)(report.durationMs) : '?';
+                const counts = (0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .countBySeverity */ .Ot)(report.findings);
+                const summary = (0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .formatFindingCountsPlain */ .Xr)(counts);
                 logPlain(`${displayName} completed in ${duration} - ${summary}`);
                 // Show per-finding lines at Verbose+ verbosity in log mode
                 // (the final report already shows findings with full detail)
-                if (verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Verbose) {
+                if (verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Verbose) {
                     for (const finding of report.findings) {
-                        logPlain(`  ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .formatSeverityPlain */ .xz)(finding.severity)} ${findingLocation(finding)}: ${finding.title}`);
+                        logPlain(`  ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .formatSeverityPlain */ .xz)(finding.severity)} ${findingLocation(finding)}: ${finding.title}`);
                     }
                 }
                 const skipped = skippedCounts.get(name) ?? 0;
                 if (skipped > 0) {
-                    logPlain(`  ${skipped} ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .pluralize */ .td)(skipped, 'file')} skipped`);
+                    logPlain(`  ${skipped} ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .pluralize */ .td)(skipped, 'file')} skipped`);
                 }
             }
         },
         onSkillSkipped: (name) => {
             skippedSkills.add(name);
-            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Quiet)
+            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Quiet)
                 return;
             const displayName = displayNameFor(name);
             if (mode.isTTY) {
-                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.yellow(_icons_js__WEBPACK_IMPORTED_MODULE_12__/* .ICON_SKIPPED */ .xj)} ${displayName} ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.dim('[skipped]')}`);
+                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.yellow(_icons_js__WEBPACK_IMPORTED_MODULE_12__/* .ICON_SKIPPED */ .xj)} ${displayName} ${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.dim('[skipped]')}`);
             }
             else {
                 logPlain(`${displayName} skipped`);
             }
         },
         onSkillError: (name, error) => {
-            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Quiet)
+            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Quiet)
                 return;
             const displayName = displayNameFor(name);
             if (mode.isTTY) {
-                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.red('\u2717')} ${displayName} - ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.red(error)}`);
+                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.red('\u2717')} ${displayName} - ${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.red(error)}`);
             }
             else {
                 logPlain(`ERROR: ${displayName} - ${error}`);
                 const skipped = skippedCounts.get(name) ?? 0;
                 if (skipped > 0) {
-                    logPlain(`  ${skipped} ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .pluralize */ .td)(skipped, 'file')} skipped`);
+                    logPlain(`  ${skipped} ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .pluralize */ .td)(skipped, 'file')} skipped`);
                 }
             }
         },
         // Warn about large prompts (always shown unless quiet)
         onLargePrompt: (_skillName, filename, lineRange, chars, estimatedTokens) => {
-            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Quiet)
+            if (verbosity === _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Quiet)
                 return;
             const location = `${filename}:${lineRange}`;
             const size = `${Math.round(chars / 1000)}k chars (~${Math.round(estimatedTokens / 1000)}k tokens)`;
             if (mode.isTTY) {
-                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_13__/* ["default"] */ .Ay.warning)}  Large prompt for ${location}: ${size}`);
+                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_13__/* ["default"] */ .Ay.warning)}  Large prompt for ${location}: ${size}`);
             }
             else {
                 logPlain(`WARN: Large prompt for ${location}: ${size}`);
             }
         },
         // Debug mode: show prompt sizes
-        onPromptSize: verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Debug
+        onPromptSize: verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Debug
             ? (_skillName, filename, lineRange, systemChars, userChars, totalChars, estimatedTokens) => {
                 const location = `${filename}:${lineRange}`;
                 debugLog(mode, `Prompt for ${location}: system=${systemChars}, user=${userChars}, total=${totalChars} chars (~${estimatedTokens} tokens)`);
             }
             : undefined,
         // Debug mode: show extraction results
-        onExtractionResult: verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Debug
+        onExtractionResult: verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Debug
             ? (_skillName, filename, lineRange, findingsCount, method) => {
-                debugLog(mode, `Extracted ${findingsCount} ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .pluralize */ .td)(findingsCount, 'finding')} from ${filename}:${lineRange} via ${method}`);
+                debugLog(mode, `Extracted ${findingsCount} ${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_7__/* .pluralize */ .td)(findingsCount, 'finding')} from ${filename}:${lineRange} via ${method}`);
             }
             : undefined,
-        onFindingProcessing: verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Debug
+        onFindingProcessing: verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Debug
             ? (_skillName, event) => {
                 debugLog(mode, formatFindingProcessingEvent(event));
             }
             : undefined,
         // Verbose mode: show per-hunk analysis failures (spec: event #16 hunk_failed)
-        onHunkFailed: verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Verbose
+        onHunkFailed: verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Verbose
             ? (_skillName, filename, lineRange, error) => {
                 const location = `${filename}:${lineRange}`;
                 if (mode.isTTY) {
-                    console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_13__/* ["default"] */ .Ay.warning)}  Chunk failed: ${location} ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.dim(`\u2014 ${error}`)}`);
+                    console.error(`${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_13__/* ["default"] */ .Ay.warning)}  Chunk failed: ${location} ${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.dim(`\u2014 ${error}`)}`);
                 }
                 else {
                     logPlain(`WARN: Chunk failed: ${location} \u2014 ${error}`);
@@ -9436,25 +9356,25 @@ function createDefaultCallbacks(tasks, mode, verbosity) {
             }
             : undefined,
         // Verbose mode: show per-hunk extraction failures (spec: event #17 extraction_failure)
-        onExtractionFailure: verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Verbose
+        onExtractionFailure: verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Verbose
             ? (_skillName, filename, lineRange, error, preview) => {
                 const location = `${filename}:${lineRange}`;
                 if (mode.isTTY) {
-                    console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_13__/* ["default"] */ .Ay.warning)}  Extraction failed: ${location} ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.dim(`\u2014 ${error}`)}`);
-                    if (verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Debug && preview) {
+                    console.error(`${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_13__/* ["default"] */ .Ay.warning)}  Extraction failed: ${location} ${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.dim(`\u2014 ${error}`)}`);
+                    if (verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Debug && preview) {
                         debugLog(mode, `  Output preview: ${preview.slice(0, 200)}`);
                     }
                 }
                 else {
                     logPlain(`WARN: Extraction failed: ${location} \u2014 ${error}`);
-                    if (verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Debug && preview) {
+                    if (verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Debug && preview) {
                         logPlain(`DEBUG: Output preview: ${preview.slice(0, 200)}`);
                     }
                 }
             }
             : undefined,
         // Verbose mode: show retry attempts (spec: event #18 retry)
-        onRetry: verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Verbose
+        onRetry: verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Verbose
             ? (_skillName, filename, lineRange, attempt, maxRetries, error, delayMs) => {
                 const location = `${filename}:${lineRange}`;
                 const retryInfo = `attempt ${attempt}/${maxRetries}`;
@@ -9742,6 +9662,32 @@ class ConfigLoadError extends Error {
         this.name = 'ConfigLoadError';
     }
 }
+/**
+ * Fail on the config keys that were renamed from "chunk" to "slice", instead
+ * of silently ignoring them. Zod strips unknown keys from `[defaults]`, so a
+ * repo that still sets `[defaults.chunking]` would lose its settings unnoticed.
+ */
+function rejectRenamedSlicingKeys(rawConfig) {
+    const defaults = isRecord(rawConfig) ? rawConfig['defaults'] : undefined;
+    if (!isRecord(defaults))
+        return;
+    const renamed = [];
+    if ('chunking' in defaults) {
+        renamed.push('[defaults.chunking] was renamed to [defaults.slicing]');
+    }
+    const slicing = defaults['slicing'] ?? defaults['chunking'];
+    const coalesce = isRecord(slicing) ? slicing['coalesce'] : undefined;
+    if (isRecord(coalesce) && 'maxChunkSize' in coalesce) {
+        renamed.push('coalesce.maxChunkSize was renamed to coalesce.maxSliceSize');
+    }
+    if (renamed.length > 0) {
+        throw new ConfigLoadError(`Renamed configuration keys:\n${renamed.map((line) => `  - ${line}`).join('\n')}\n\n` +
+            'Rename them in warden.toml. See https://warden.sentry.dev/config/slicing/');
+    }
+}
+function isRecord(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 function parseConfigContent(content) {
     let rawConfig;
     try {
@@ -9760,6 +9706,7 @@ function parseConfigContent(content) {
             '  actions = [...]                 actions = [...]\n\n' +
             'See the migration guide for details.');
     }
+    rejectRenamedSlicingKeys(rawConfig);
     const result = _schema_js__WEBPACK_IMPORTED_MODULE_6__/* .WardenConfigSchema */ .kV.safeParse(rawConfig);
     if (!result.success) {
         const issues = result.error.issues.map(i => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
@@ -9796,7 +9743,7 @@ function mergeCoalesceConfig(base, overlay) {
         return base;
     return { ...base, ...overlay };
 }
-function mergeChunkingConfig(base, overlay) {
+function mergeSlicingConfig(base, overlay) {
     if (!base)
         return overlay;
     if (!overlay)
@@ -9844,7 +9791,7 @@ function mergeDefaults(base, overlay) {
         synthesis: mergeNestedConfig(base.synthesis, overlay.synthesis),
         verification: mergeNestedConfig(base.verification, overlay.verification),
         ignorePaths: mergeArray(base.ignorePaths, overlay.ignorePaths),
-        chunking: mergeChunkingConfig(base.chunking, overlay.chunking),
+        slicing: mergeSlicingConfig(base.slicing, overlay.slicing),
         ignore: mergeIgnoreConfig(base.ignore, overlay.ignore),
         scan: mergeScanConfig(base.scan, overlay.scan),
     };
@@ -9961,12 +9908,30 @@ function withoutBaseDuplicateSkills(base, repo, options = {}) {
     }
     return skipped.size > 0 ? { ...repo, skills } : repo;
 }
+/**
+ * Drop `[plugins.*]` sections from a repo config layered on a base config.
+ * The repo config comes from the pull request head, and plugins run code, so
+ * only plugins the base config names may run, with the base config's options.
+ */
+function withoutRepoPlugins(repo, options = {}) {
+    if (!repo.plugins)
+        return repo;
+    const repoPath = options.repoConfigPath ?? 'repo config';
+    for (const name of Object.keys(repo.plugins)) {
+        options.onWarning?.(`Plugin "${name}" in ${repoPath} is ignored because a base config is in use. ` +
+            'Only plugins named in the base config run.');
+    }
+    const { plugins: _plugins, ...rest } = repo;
+    return rest;
+}
 function mergeWardenConfigs(base, overlay, options = {}) {
     const effectiveOverlay = withoutBaseDuplicateSkills(base, overlay, options);
     const mergedConfig = {
         version: 1,
         defaults: mergeDefaults(base.defaults, effectiveOverlay.defaults),
         skills: [...base.skills, ...effectiveOverlay.skills],
+        // Plugins run code, so only the base config can turn them on. See withoutRepoPlugins.
+        ...(base.plugins && { plugins: base.plugins }),
         runner: mergeRunnerConfig(base.runner, effectiveOverlay.runner),
         logs: mergeLogsConfig(base.logs, effectiveOverlay.logs),
         service: mergeServiceConfig(base.service, effectiveOverlay.service),
@@ -10039,11 +10004,12 @@ function loadLayeredWardenConfig(repoPath, options = {}) {
     if (!(0,node_fs__WEBPACK_IMPORTED_MODULE_0__.existsSync)(repoConfigPath)) {
         return { config: baseConfig, baseConfig };
     }
-    const repoConfig = withoutBaseDuplicateSkills(baseConfig, loadWardenConfigFile(repoConfigPath), {
+    const mergeOptions = {
         baseConfigPath: options.baseConfigPath,
         repoConfigPath: options.configPath ?? 'warden.toml',
         onWarning: options.onWarning,
-    });
+    };
+    const repoConfig = withoutRepoPlugins(withoutBaseDuplicateSkills(baseConfig, loadWardenConfigFile(repoConfigPath), mergeOptions), mergeOptions);
     return {
         config: mergeWardenConfigs(baseConfig, repoConfig),
         baseConfig,
@@ -10054,8 +10020,9 @@ function loadLayeredWardenConfig(repoPath, options = {}) {
 function deriveSkillExecutionId(identity) {
     return (0,node_crypto__WEBPACK_IMPORTED_MODULE_1__.createHash)('sha256').update(identity).digest('hex').slice(0, 12);
 }
-function triggerIdentity(skill, trigger) {
+function triggerIdentity(skill, trigger, plugin) {
     return JSON.stringify({
+        ...(plugin && { plugin }),
         skill: skill.name,
         remote: skill.remote,
         paths: skill.paths,
@@ -10094,6 +10061,20 @@ function resolveSkillSource(skill, skillRootsByName) {
     };
 }
 /**
+ * Read a `[plugins.<name>]` section as a skill entry, so plugins share the
+ * skill fallbacks. `[plugins.<name>.agent]` wins over the flat `model` and
+ * `maxTurns` keys, which are the names skills use.
+ */
+function pluginAsSkill(name, section) {
+    const { package: _package, version: _version, agent, auxiliary: _auxiliary, options: _options, ...shared } = section;
+    return {
+        ...shared,
+        name,
+        model: emptyToUndefined(agent?.model) ?? shared.model,
+        maxTurns: agent?.maxTurns ?? shared.maxTurns,
+    };
+}
+/**
  * Convert empty strings to undefined.
  * GitHub Actions substitutes unconfigured secrets with empty strings,
  * so we need to treat '' as "not set" for optional config values.
@@ -10126,15 +10107,35 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
         auxiliaryModel;
     const auxiliaryMaxRetries = defaults?.auxiliary?.maxRetries ??
         defaults?.auxiliaryMaxRetries;
-    for (const skill of config.skills) {
-        const skillSource = resolveSkillSource(skill, skillRootsByName);
+    const entries = [
+        ...config.skills.map((skill) => ({ skill })),
+        ...Object.entries(config.plugins ?? {}).map(([name, section]) => ({
+            skill: pluginAsSkill(name, section),
+            plugin: {
+                package: (0,_schema_js__WEBPACK_IMPORTED_MODULE_6__/* .pluginPackageName */ .Dv)(name, section),
+                ...(section.version && { version: section.version }),
+                ...(section.options && { options: section.options }),
+            },
+            section,
+        })),
+    ];
+    for (const { skill, plugin, section } of entries) {
+        const skillSource = plugin ? {} : resolveSkillSource(skill, skillRootsByName);
         const baseModel = emptyToUndefined(skill.model) ??
             emptyToUndefined(defaults?.agent?.model) ??
             emptyToUndefined(defaults?.model) ??
             emptyToUndefined(cliModel) ??
             envModel;
         const baseMaxTurns = skill.maxTurns ?? defaults?.agent?.maxTurns ?? defaults?.maxTurns;
-        const effort = defaults?.agent?.effort;
+        const effort = section?.agent?.effort ?? defaults?.agent?.effort;
+        const lanes = {
+            effort,
+            runtime,
+            auxiliaryModel: emptyToUndefined(section?.auxiliary?.model) ?? auxiliaryModel,
+            auxiliaryEffort: section?.auxiliary?.effort ?? auxiliaryEffort,
+            synthesisModel,
+            auxiliaryMaxRetries,
+        };
         // Merge ignorePaths: skill-level + defaults (additive, not override)
         const mergedIgnorePaths = [
             ...(defaults?.ignorePaths ?? []),
@@ -10147,8 +10148,8 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
         if (!skill.triggers || skill.triggers.length === 0) {
             // Wildcard: no triggers means run everywhere
             result.push({
-                id: triggerIdentity(skill, undefined),
-                skillExecutionId: deriveSkillExecutionId(triggerIdentity(skill, undefined)),
+                id: triggerIdentity(skill, undefined, plugin),
+                skillExecutionId: deriveSkillExecutionId(triggerIdentity(skill, undefined, plugin)),
                 name: skill.name,
                 skill: skill.name,
                 type: '*',
@@ -10165,26 +10166,22 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
                 incrementalApp: defaults?.incrementalApp,
                 model: baseModel,
                 maxTurns: baseMaxTurns,
-                effort,
-                runtime,
-                auxiliaryModel,
-                auxiliaryEffort,
-                synthesisModel,
-                auxiliaryMaxRetries,
+                ...lanes,
                 verifyFindings: resolveVerifyFindings(defaults, skill),
                 minConfidence: skill.minConfidence ?? defaults?.minConfidence,
                 batchDelayMs: defaults?.batchDelayMs,
-                maxContextFiles: defaults?.chunking?.maxContextFiles,
+                maxContextFiles: defaults?.slicing?.maxContextFiles,
                 ignore: defaults?.ignore,
                 scan: defaults?.scan,
-                chunking: defaults?.chunking,
+                slicing: defaults?.slicing,
+                ...(plugin && { plugin }),
             });
         }
         else {
             for (const trigger of skill.triggers) {
                 result.push({
-                    id: triggerIdentity(skill, trigger),
-                    skillExecutionId: deriveSkillExecutionId(triggerIdentity(skill, trigger)),
+                    id: triggerIdentity(skill, trigger, plugin),
+                    skillExecutionId: deriveSkillExecutionId(triggerIdentity(skill, trigger, plugin)),
                     name: skill.name,
                     skill: skill.name,
                     type: trigger.type,
@@ -10205,20 +10202,16 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
                     incrementalApp: defaults?.incrementalApp,
                     model: emptyToUndefined(trigger.model) ?? baseModel,
                     maxTurns: trigger.maxTurns ?? baseMaxTurns,
-                    effort,
-                    runtime,
-                    auxiliaryModel,
-                    auxiliaryEffort,
-                    synthesisModel,
-                    auxiliaryMaxRetries,
+                    ...lanes,
                     verifyFindings: resolveVerifyFindings(defaults, skill, trigger),
                     minConfidence: trigger.minConfidence ?? skill.minConfidence ?? defaults?.minConfidence,
                     batchDelayMs: defaults?.batchDelayMs,
-                    maxContextFiles: defaults?.chunking?.maxContextFiles,
+                    maxContextFiles: defaults?.slicing?.maxContextFiles,
                     ignore: defaults?.ignore,
                     scan: defaults?.scan,
-                    chunking: defaults?.chunking,
+                    slicing: defaults?.slicing,
                     schedule: trigger.schedule,
+                    ...(plugin && { plugin }),
                 });
             }
         }
@@ -10257,10 +10250,12 @@ function resolveLayeredSkillConfigs(layered, cliModel, skillRootsByName) {
 __webpack_require__.d(__webpack_exports__, {
   H0: () => (/* binding */ DEFAULT_SCAN_LIMITS),
   Tx: () => (/* binding */ ServiceConfigSchema),
-  kV: () => (/* binding */ WardenConfigSchema)
+  kV: () => (/* binding */ WardenConfigSchema),
+  fS: () => (/* binding */ bundledPluginDir),
+  Dv: () => (/* binding */ pluginPackageName)
 });
 
-// UNUSED EXPORTS: AgentRuntimeConfigSchema, AuxiliaryRuntimeConfigSchema, ChunkingConfigSchema, CoalesceConfigSchema, DefaultsSchema, EffortSchema, FilePatternSchema, IgnoreConfigSchema, LogCleanupModeSchema, LogsConfigSchema, RunnerConfigSchema, RuntimeNameSchema, ScanConfigSchema, ScheduleConfigSchema, SkillConfigSchema, SkillDefinitionSchema, SkillTriggerSchema, SynthesisRuntimeConfigSchema, ToolConfigSchema, ToolNameSchema, TriggerTypeSchema, VerificationConfigSchema
+// UNUSED EXPORTS: AgentRuntimeConfigSchema, AuxiliaryRuntimeConfigSchema, BUNDLED_PLUGIN_PACKAGES, CoalesceConfigSchema, DefaultsSchema, EffortSchema, FilePatternSchema, IgnoreConfigSchema, LogCleanupModeSchema, LogsConfigSchema, PLUGIN_NAME_PATTERN, PluginConfigSchema, RunnerConfigSchema, RuntimeNameSchema, ScanConfigSchema, ScheduleConfigSchema, SkillConfigSchema, SkillDefinitionSchema, SkillTriggerSchema, SlicingConfigSchema, SynthesisRuntimeConfigSchema, ToolConfigSchema, ToolNameSchema, TriggerTypeSchema, VerificationConfigSchema
 
 // EXTERNAL MODULE: ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/schemas.js + 7 modules
 var schemas = __webpack_require__(51737);
@@ -10427,12 +10422,39 @@ const SkillConfigSchema = schemas/* object */.Ikc({
     /** Triggers defining when/where this skill runs. Omit to run everywhere (wildcard). */
     triggers: schemas/* array */.YOg(SkillTriggerSchema).optional(),
 });
+/** Plugin names are lowercase ids, the same rule `defineWardenPlugin` checks. */
+const PLUGIN_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
+/** An exact npm version such as `1.4.2` or `2.0.0-beta.1`. Ranges are rejected. */
+const EXACT_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+// Plugin configuration ([plugins.<name>]). The section turns the plugin on.
+const PluginConfigSchema = SkillConfigSchema.omit({ name: true, remote: true }).extend({
+    /** npm package that ships the plugin. Defaults to `@sentry/warden-plugin-<name>`. */
+    package: schemas/* string */.YjP().min(1).optional(),
+    /** Exact package version. Required for plugins that are not bundled with Warden. */
+    version: schemas/* string */.YjP().regex(EXACT_VERSION_PATTERN, 'version must be an exact version, such as 1.4.2').optional(),
+    /** Model settings for the reviewer's agent. Fall back to `model`/`maxTurns`, then `[defaults]`. */
+    agent: AgentRuntimeConfigSchema.optional(),
+    /** Model settings for `warden.ask` and other one-off calls. Fall back to `[defaults.auxiliary]`. */
+    auxiliary: AuxiliaryRuntimeConfigSchema.omit({ maxRetries: true }).optional(),
+    /** The plugin's own settings, checked by its `options` schema when the config loads. */
+    options: schemas/* record */.g1P(schemas/* string */.YjP(), schemas/* unknown */.L5J()).optional(),
+});
+/** Plugin packages bundled with Warden. Their version is the Warden version. */
+const BUNDLED_PLUGIN_PACKAGES = ['@sentry/warden-plugin-security-review', '@sentry/warden-plugin-code-review'];
+/** The monorepo directory of a bundled plugin package, such as `warden-plugin-security-review`. */
+function bundledPluginDir(packageName) {
+    return packageName.slice(packageName.indexOf('/') + 1);
+}
+/** The npm package a `[plugins.<name>]` section loads. */
+function pluginPackageName(name, plugin) {
+    return plugin.package ?? `@sentry/warden-plugin-${name}`;
+}
 // Runner configuration
 const RunnerConfigSchema = schemas/* object */.Ikc({
     /** Max concurrent hunk analyses across all skills (default: 4) */
     concurrency: schemas/* number */.aig().int().positive().optional(),
 });
-// File pattern for chunking configuration
+// File pattern for slicing configuration
 const FilePatternSchema = schemas/* object */.Ikc({
     /** Glob pattern to match files (e.g., "**\/pnpm-lock.yaml") */
     pattern: schemas/* string */.YjP(),
@@ -10445,11 +10467,11 @@ const CoalesceConfigSchema = schemas/* object */.Ikc({
     enabled: schemas/* boolean */.zMY().default(true),
     /** Max lines gap between hunks to merge (default: 30) */
     maxGapLines: schemas/* number */.aig().int().nonnegative().default(30),
-    /** Target max size per chunk in characters (default: 8000) */
-    maxChunkSize: schemas/* number */.aig().int().positive().default(8000),
+    /** Target max size per slice in characters (default: 8000) */
+    maxSliceSize: schemas/* number */.aig().int().positive().default(8000),
 });
-// Chunking configuration for controlling how files are processed
-const ChunkingConfigSchema = schemas/* object */.Ikc({
+// Slicing configuration for controlling how files are processed
+const SlicingConfigSchema = schemas/* object */.Ikc({
     /** Patterns to control file processing mode */
     filePatterns: schemas/* array */.YOg(FilePatternSchema).optional(),
     /** Coalescing options for merging nearby hunks */
@@ -10530,9 +10552,9 @@ const DefaultsSchema = schemas/* object */.Ikc({
     ignorePaths: schemas/* array */.YOg(schemas/* string */.YjP()).optional(),
     /** Default branch for the repository (e.g., 'main', 'master', 'develop'). Auto-detected if not specified. */
     defaultBranch: schemas/* string */.YjP().optional(),
-    /** Chunking configuration for controlling how files are processed */
-    chunking: ChunkingConfigSchema.optional(),
-    /** Global file ignore policy applied before scan limits and chunking */
+    /** Slicing configuration for controlling how files are processed */
+    slicing: SlicingConfigSchema.optional(),
+    /** Global file ignore policy applied before scan limits and slicing */
     ignore: IgnoreConfigSchema.optional(),
     /** Global scan limits applied after ignore filtering */
     scan: ScanConfigSchema.optional(),
@@ -10588,6 +10610,7 @@ const WardenConfigSchema = schemas/* object */.Ikc({
     version: schemas/* literal */.euz(1),
     defaults: DefaultsSchema.optional(),
     skills: schemas/* array */.YOg(SkillConfigSchema).default([]),
+    plugins: schemas/* record */.g1P(schemas/* string */.YjP(), PluginConfigSchema).optional(),
     runner: RunnerConfigSchema.optional(),
     logs: LogsConfigSchema.optional(),
     service: ServiceConfigSchema.optional(),
@@ -10601,6 +10624,45 @@ const WardenConfigSchema = schemas/* object */.Ikc({
             message: `Duplicate skill names: ${[...new Set(duplicates)].join(', ')}`,
             path: ['skills'],
         });
+    }
+    for (const [name, plugin] of Object.entries(config.plugins ?? {})) {
+        if (!PLUGIN_NAME_PATTERN.test(name)) {
+            ctx.addIssue({
+                code: compat/* ZodIssueCode */.eq.custom,
+                message: `Plugin name "${name}" must be a lowercase id, such as "security-review"`,
+                path: ['plugins', name],
+            });
+        }
+        if (names.includes(name)) {
+            ctx.addIssue({
+                code: compat/* ZodIssueCode */.eq.custom,
+                message: `"${name}" is both a skill and a plugin. They share check run names, so rename one`,
+                path: ['plugins', name],
+            });
+        }
+        const bundled = BUNDLED_PLUGIN_PACKAGES.includes(pluginPackageName(name, plugin));
+        if (!bundled && !plugin.version) {
+            ctx.addIssue({
+                code: compat/* ZodIssueCode */.eq.custom,
+                message: `Plugin "${name}" needs an exact version, such as version = "1.4.2", because it is not bundled with Warden`,
+                path: ['plugins', name, 'version'],
+            });
+        }
+        if (bundled && plugin.version) {
+            ctx.addIssue({
+                code: compat/* ZodIssueCode */.eq.custom,
+                message: `Plugin "${name}" is bundled with Warden, so its version is the Warden version. Remove version`,
+                path: ['plugins', name, 'version'],
+            });
+        }
+        // A schedule run reviews whole files, so it needs paths to say which ones, as for skills.
+        if (plugin.triggers?.some((trigger) => trigger.type === 'schedule') && !plugin.paths?.length) {
+            ctx.addIssue({
+                code: compat/* ZodIssueCode */.eq.custom,
+                message: 'paths is required for plugins with schedule triggers',
+                path: ['plugins', name, 'paths'],
+            });
+        }
     }
     // Validate schedule skills have paths
     for (const [i, skill] of config.skills.entries()) {
@@ -10629,15 +10691,17 @@ const WardenConfigSchema = schemas/* object */.Ikc({
 __webpack_require__.d(__webpack_exports__, {
   TX: () => (/* reexport */ classifyFile),
   x$: () => (/* reexport */ coalesceHunks),
-  ZC: () => (/* reexport */ expandDiffContext),
+  od: () => (/* reexport */ detectLanguage),
+  Qp: () => (/* reexport */ expandHunkContext),
   xP: () => (/* reexport */ formatHunkForAnalysis),
   sK: () => (/* reexport */ getHunkLineRange),
   jx: () => (/* reexport */ parseFileDiff),
   iz: () => (/* reexport */ parsePatch),
+  Lh: () => (/* reexport */ readSourceFileLines),
   PQ: () => (/* reexport */ splitLargeHunks)
 });
 
-// UNUSED EXPORTS: DEFAULT_MAX_CHUNK_SIZE, DEFAULT_MAX_GAP_LINES, applyDiffToContent, clearFileCache, expandHunkContext, getExpandedLineRange, wouldCoalesceReduce
+// UNUSED EXPORTS: DEFAULT_MAX_GAP_LINES, DEFAULT_MAX_SLICE_SIZE, applyDiffToContent, clearFileCache, expandDiffContext, getExpandedLineRange, wouldCoalesceReduce
 
 ;// CONCATENATED MODULE: ./src/diff/parser.ts
 /**
@@ -10783,6 +10847,11 @@ function readWorkingTreeLines(repoPath, filename) {
         return null;
     }
     try {
+        // A symlink in the diff can point outside the checkout. Read only files that really live inside it.
+        const realRepo = (0,external_node_fs_.realpathSync)(repoPath);
+        const realFile = (0,external_node_fs_.realpathSync)(filePath);
+        if (realFile !== realRepo && !realFile.startsWith(realRepo + '/'))
+            return null;
         const content = (0,external_node_fs_.readFileSync)(filePath, 'utf-8');
         return content.split('\n');
     }
@@ -10821,6 +10890,13 @@ function getCachedFileLines(repoPath, filename, source) {
         : readGitSourceLines(repoPath, filename, source);
     fileCache.set(key, lines);
     return lines;
+}
+/**
+ * Read every line of a file from the diff's new side, or null when it cannot
+ * be read. Shares the context cache.
+ */
+function readSourceFileLines(repoPath, filename, source = { type: 'working-tree' }) {
+    return getCachedFileLines(repoPath, filename, source);
 }
 /**
  * Detect language from filename.
@@ -10944,14 +11020,14 @@ function formatHunkForAnalysis(hunkCtx) {
 var matcher = __webpack_require__(49431);
 ;// CONCATENATED MODULE: ./src/diff/classify.ts
 /**
- * File classification for chunking - determines how files should be processed
+ * File classification for slicing - determines how files should be processed
  */
 
 /**
  * Classify a file to determine how it should be processed.
  *
  * @param filename - The file path to classify
- * @param userPatterns - Optional user-defined chunking patterns
+ * @param userPatterns - Optional user-defined slicing patterns
  * @returns The processing mode: 'per-hunk', 'whole-file', or 'skip'
  */
 function classifyFile(filename, userPatterns) {
@@ -10967,15 +11043,15 @@ function classifyFile(filename, userPatterns) {
 /**
  * Hunk coalescing and splitting - manages hunk sizes for LLM analysis.
  *
- * - splitLargeHunks: Breaks large hunks into smaller chunks at logical breakpoints
- * - coalesceHunks: Merges nearby small hunks into fewer, larger chunks
+ * - splitLargeHunks: Breaks large hunks into smaller slices at logical breakpoints
+ * - coalesceHunks: Merges nearby small hunks into fewer, larger slices
  *
  * Pipeline: parsePatch() → splitLargeHunks() → coalesceHunks() → expandDiffContext()
  */
 /** Default maximum gap in lines between hunks to merge */
 const DEFAULT_MAX_GAP_LINES = 30;
-/** Default maximum chunk size in characters */
-const DEFAULT_MAX_CHUNK_SIZE = 8000;
+/** Default maximum slice size in characters */
+const DEFAULT_MAX_SLICE_SIZE = 8000;
 /**
  * Merge two adjacent hunks into one.
  *
@@ -11016,24 +11092,24 @@ function calculateGap(a, b) {
     return b.newStart - aEnd;
 }
 /**
- * Coalesce hunks that are close together into larger chunks.
+ * Coalesce hunks that are close together into larger slices.
  *
  * This reduces the number of LLM API calls by merging nearby hunks,
- * while respecting size limits to keep chunks manageable.
+ * while respecting size limits to keep slices manageable.
  *
  * @param hunks - Array of hunks to coalesce
- * @param options - Coalescing options (maxGapLines, maxChunkSize)
+ * @param options - Coalescing options (maxGapLines, maxSliceSize)
  * @returns Array of coalesced hunks (may be smaller than input)
  *
  * Algorithm:
  * 1. Sort hunks by start line
  * 2. For each hunk, check if it can be merged with the previous:
  *    - Gap between hunks <= maxGapLines
- *    - Combined size <= maxChunkSize
- * 3. If both conditions are met, merge; otherwise start a new chunk
+ *    - Combined size <= maxSliceSize
+ * 3. If both conditions are met, merge; otherwise start a new slice
  */
 function coalesceHunks(hunks, options = {}) {
-    const { maxGapLines = DEFAULT_MAX_GAP_LINES, maxChunkSize = DEFAULT_MAX_CHUNK_SIZE } = options;
+    const { maxGapLines = DEFAULT_MAX_GAP_LINES, maxSliceSize = DEFAULT_MAX_SLICE_SIZE } = options;
     // Nothing to coalesce with 0 or 1 hunks
     if (hunks.length <= 1) {
         return hunks;
@@ -11048,16 +11124,16 @@ function coalesceHunks(hunks, options = {}) {
         const gap = calculateGap(current, next);
         const combinedSize = current.content.length + next.content.length;
         // Merge if: close enough AND combined size under limit
-        if (gap <= maxGapLines && combinedSize <= maxChunkSize) {
+        if (gap <= maxGapLines && combinedSize <= maxSliceSize) {
             current = mergeHunks(current, next);
         }
         else {
-            // Can't merge - save current and start a new chunk
+            // Can't merge - save current and start a new slice
             result.push(current);
             current = next;
         }
     }
-    // Don't forget the last chunk
+    // Don't forget the last slice
     result.push(current);
     return result;
 }
@@ -11103,7 +11179,7 @@ const LOGICAL_BREAKPOINT_PATTERNS = [
  */
 function getBreakpointPriority(line) {
     // Match source syntax, not the unified-diff marker. File scans use '+' on
-    // every line, including the blank lines that should separate chunks.
+    // every line, including the blank lines that should separate slices.
     const source = /^[ +-]/.test(line) ? line.slice(1) : line;
     const index = LOGICAL_BREAKPOINT_PATTERNS.findIndex((pattern) => pattern.test(source));
     return index;
@@ -11119,7 +11195,7 @@ function getBreakpointPriority(line) {
  * @returns Index of the best split point
  */
 function findBestSplitPoint(lines, startIdx, endIdx, targetIdx) {
-    // Search window: look within 20% of chunk size from target
+    // Search window: look within 20% of slice size from target
     const windowSize = Math.max(10, Math.floor((targetIdx - startIdx) * 0.2));
     const searchStart = Math.max(startIdx + 1, targetIdx - windowSize);
     const searchEnd = Math.min(endIdx - 1, targetIdx + windowSize);
@@ -11181,31 +11257,31 @@ function createSubHunk(originalHunk, lines, lineOffset) {
     };
 }
 /**
- * Split a single large hunk into smaller chunks.
+ * Split a single large hunk into smaller slices.
  *
  * @param hunk - The hunk to split
- * @param maxChunkSize - Maximum size in characters per chunk
+ * @param maxSliceSize - Maximum size in characters per slice
  * @returns Array of smaller hunks (may be single element if no split needed)
  */
-function splitHunk(hunk, maxChunkSize) {
+function splitHunk(hunk, maxSliceSize) {
     // If hunk is small enough, return as-is
-    if (hunk.content.length <= maxChunkSize) {
+    if (hunk.content.length <= maxSliceSize) {
         return [hunk];
     }
     const result = [];
     const lines = hunk.lines;
     let currentStart = 0;
     while (currentStart < lines.length) {
-        // Estimate how many lines fit in maxChunkSize
+        // Estimate how many lines fit in maxSliceSize
         // Use average line length as a rough guide
         const avgLineLength = hunk.content.length / Math.max(1, lines.length);
-        const estimatedLines = Math.floor(maxChunkSize / avgLineLength);
+        const estimatedLines = Math.floor(maxSliceSize / avgLineLength);
         const targetEnd = Math.min(currentStart + estimatedLines, lines.length);
         // Calculate remaining content size
         const remainingLines = lines.slice(currentStart);
         const remainingSize = remainingLines.join('\n').length;
-        // If remaining content fits in maxChunkSize, take it all
-        if (remainingSize <= maxChunkSize) {
+        // If remaining content fits in maxSliceSize, take it all
+        if (remainingSize <= maxSliceSize) {
             result.push(createSubHunk(hunk, remainingLines, currentStart));
             break;
         }
@@ -11217,38 +11293,38 @@ function splitHunk(hunk, maxChunkSize) {
         // Keep a small blank-only tail here instead of starting another agent for
         // trailing whitespace. Large whitespace changes must still be split.
         const tail = lines.slice(splitIdx);
-        if (tail.join('\n').length <= maxChunkSize * 0.1
+        if (tail.join('\n').length <= maxSliceSize * 0.1
             && tail.every((line) => /^[ +-]?\s*$/.test(line))) {
             splitIdx = lines.length;
         }
-        // Extract lines for this chunk
-        const chunkLines = lines.slice(currentStart, splitIdx);
-        result.push(createSubHunk(hunk, chunkLines, currentStart));
+        // Extract lines for this slice
+        const sliceLines = lines.slice(currentStart, splitIdx);
+        result.push(createSubHunk(hunk, sliceLines, currentStart));
         currentStart = splitIdx;
     }
     return result;
 }
 /**
- * Split large hunks into smaller chunks for LLM analysis.
+ * Split large hunks into smaller slices for LLM analysis.
  *
  * Large files (1000+ lines) that become single hunks in file-based analysis
  * can generate prompts exceeding practical limits. This function splits
  * such hunks at logical breakpoints (blank lines, function definitions)
- * to keep chunk sizes manageable.
+ * to keep slice sizes manageable.
  *
  * @param hunks - Array of hunks to potentially split
- * @param options - Split options (maxChunkSize)
+ * @param options - Split options (maxSliceSize)
  * @returns Array of hunks (may be larger than input if splits occurred)
  *
  * @example
  * // Pipeline usage:
  * const diff = parseFileDiff(filename, patch, status);
- * const splitHunks = splitLargeHunks(diff.hunks, { maxChunkSize: 8000 });
+ * const splitHunks = splitLargeHunks(diff.hunks, { maxSliceSize: 8000 });
  * const coalescedHunks = coalesceHunks(splitHunks, { maxGapLines: 30 });
  */
 function splitLargeHunks(hunks, options = {}) {
-    const { maxChunkSize = DEFAULT_MAX_CHUNK_SIZE } = options;
-    return hunks.flatMap((hunk) => splitHunk(hunk, maxChunkSize));
+    const { maxSliceSize = DEFAULT_MAX_SLICE_SIZE } = options;
+    return hunks.flatMap((hunk) => splitHunk(hunk, maxSliceSize));
 }
 
 ;// CONCATENATED MODULE: ./src/diff/index.ts
@@ -12781,6 +12857,244 @@ async function resolveStaleComments(octokit, staleComments, options = {}) {
 
 /***/ }),
 
+/***/ 67869:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+
+// EXPORTS
+__webpack_require__.d(__webpack_exports__, {
+  fG: () => (/* binding */ loadConfiguredPlugins),
+  mu: () => (/* binding */ pluginReviewerTask),
+  h0: () => (/* binding */ pluginSkillIdentity)
+});
+
+// UNUSED EXPORTS: BUNDLED_PLUGINS, PluginLoadError, loadPlugin
+
+// EXTERNAL MODULE: external "node:fs"
+var external_node_fs_ = __webpack_require__(73024);
+// EXTERNAL MODULE: external "node:os"
+var external_node_os_ = __webpack_require__(48161);
+// EXTERNAL MODULE: external "node:path"
+var external_node_path_ = __webpack_require__(76760);
+// EXTERNAL MODULE: external "node:url"
+var external_node_url_ = __webpack_require__(73136);
+// EXTERNAL MODULE: ../warden-plugin-api/dist/index.js + 1 modules
+var dist = __webpack_require__(21479);
+;// CONCATENATED MODULE: ../warden-plugin-code-review/dist/index.js
+
+/**
+ * The Warden code-review plugin: runs the `code-review` skill with every
+ * default hook, so it reviews what the built-in skill reviews.
+ */
+const codeReviewPlugin = (0,dist/* defineWardenPlugin */.is)({
+    name: 'code-review',
+    skill: 'code-review',
+    root: import.meta.url,
+});
+/* harmony default export */ const warden_plugin_code_review_dist = (codeReviewPlugin);
+//# sourceMappingURL=index.js.map
+;// CONCATENATED MODULE: ../warden-plugin-security-review/dist/index.js
+
+/**
+ * The Warden security-review plugin: runs the `security-review` skill with
+ * every default hook, so it reviews what the built-in skill reviews.
+ */
+const securityReviewPlugin = (0,dist/* defineWardenPlugin */.is)({
+    name: 'security-review',
+    skill: 'security-review',
+    root: import.meta.url,
+});
+/* harmony default export */ const warden_plugin_security_review_dist = (securityReviewPlugin);
+//# sourceMappingURL=index.js.map
+// EXTERNAL MODULE: ./src/config/schema.ts + 1 modules
+var schema = __webpack_require__(96120);
+// EXTERNAL MODULE: ./src/skills/loader.ts
+var loader = __webpack_require__(34691);
+// EXTERNAL MODULE: ./src/utils/exec.ts
+var exec = __webpack_require__(82224);
+// EXTERNAL MODULE: ./src/sdk/offline.ts
+var offline = __webpack_require__(8695);
+;// CONCATENATED MODULE: ./src/plugins/loader.ts
+
+
+
+
+
+
+
+
+
+
+
+
+/** A plugin failed to install, load, or accept its options. The run stops before any review. */
+class PluginLoadError extends Error {
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'PluginLoadError';
+    }
+}
+/**
+ * Plugins bundled with Warden, keyed by package. Must match
+ * BUNDLED_PLUGIN_PACKAGES. The action bundle inlines their code, so their own
+ * `root` points into dist/, and `bundledRoot` finds their skills/ instead.
+ */
+const BUNDLED_PLUGINS = {
+    '@sentry/warden-plugin-security-review': warden_plugin_security_review_dist,
+    '@sentry/warden-plugin-code-review': warden_plugin_code_review_dist,
+};
+const loaded = new Map();
+function bundledRoot(plugin, packageName) {
+    const dir = (0,schema/* bundledPluginDir */.fS)(packageName);
+    const candidates = [plugin.root, ...(0,loader/* resolvePackageRootCandidates */.pP)().map((root) => (0,external_node_path_.join)(root, '..', dir))];
+    return candidates.find((candidate) => candidate !== undefined && (0,external_node_fs_.existsSync)((0,external_node_path_.join)(candidate, 'skills')));
+}
+/** Directory where third-party plugins are installed, keyed by `name@version`. */
+function getPluginsCacheDir() {
+    const stateDir = process.env['WARDEN_STATE_DIR'];
+    return stateDir ? (0,external_node_path_.join)(stateDir, 'plugins') : (0,external_node_path_.join)((0,external_node_os_.homedir)(), '.local', 'warden', 'plugins');
+}
+/** The file an ESM `import` of a package resolves to, from its package.json. */
+function packageEntry(packageDir) {
+    const manifest = JSON.parse((0,external_node_fs_.readFileSync)((0,external_node_path_.join)(packageDir, 'package.json'), 'utf8'));
+    const root = typeof manifest.exports === 'object' && manifest.exports !== null && '.' in manifest.exports
+        ? manifest.exports['.']
+        : manifest.exports;
+    const target = typeof root === 'string'
+        ? root
+        : typeof root === 'object' && root !== null
+            ? (root['import'] ?? root['default'])
+            : undefined;
+    return (0,external_node_path_.join)(packageDir, typeof target === 'string' ? target : manifest.module ?? manifest.main ?? 'index.js');
+}
+function readVersion(packageDir) {
+    const manifest = JSON.parse((0,external_node_fs_.readFileSync)((0,external_node_path_.join)(packageDir, 'package.json'), 'utf8'));
+    return manifest.version;
+}
+/** The package directory under the nearest node_modules, the way Node looks it up. Ignores `exports`. */
+function projectPackageDir(repoPath, name) {
+    const lookup = /* createRequire() */ undefined.resolve.paths(name) ?? [];
+    return lookup.map((dir) => (0,external_node_path_.join)(dir, ...name.split('/'))).find((dir) => (0,external_node_fs_.existsSync)((0,external_node_path_.join)(dir, 'package.json')));
+}
+/** Install `name@version` into the cache without running its install scripts, and return its directory. */
+function installedPackageDir(name, version) {
+    const prefix = (0,external_node_path_.join)(getPluginsCacheDir(), `${name.replace('/', '__')}@${version}`);
+    const packageDir = (0,external_node_path_.join)(prefix, 'node_modules', ...name.split('/'));
+    if ((0,external_node_fs_.existsSync)((0,external_node_path_.join)(packageDir, 'package.json')))
+        return packageDir;
+    if ((0,offline/* isWardenOffline */.XK)()) {
+        throw new PluginLoadError(`Plugin package ${name}@${version} is not installed, and Warden is offline`);
+    }
+    (0,external_node_fs_.mkdirSync)(prefix, { recursive: true });
+    try {
+        (0,exec/* execFileNonInteractive */.FR)('npm', [
+            'install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-save', '--prefix', prefix, `${name}@${version}`,
+        ], { timeout: 120_000 });
+    }
+    catch (error) {
+        throw new PluginLoadError(`Failed to install plugin package ${name}@${version}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    }
+    if (!(0,external_node_fs_.existsSync)((0,external_node_path_.join)(packageDir, 'package.json'))) {
+        throw new PluginLoadError(`npm did not install ${name}@${version} into ${prefix}`);
+    }
+    return packageDir;
+}
+async function importPlugin(name, ref, options) {
+    const bundled = BUNDLED_PLUGINS[ref.package];
+    if (bundled) {
+        const root = bundledRoot(bundled, ref.package);
+        return { plugin: root ? { ...bundled, root } : bundled };
+    }
+    if (!ref.version) {
+        throw new PluginLoadError(`Plugin "${name}" needs an exact version because ${ref.package} is not bundled with Warden`);
+    }
+    const projectDir = options.useProjectModules ? projectPackageDir(options.repoPath, ref.package) : undefined;
+    const projectVersion = projectDir ? readVersion(projectDir) : undefined;
+    if (projectDir && projectVersion !== ref.version) {
+        throw new PluginLoadError(`Plugin "${name}" asks for ${ref.package}@${ref.version}, but node_modules has ${projectVersion ?? 'an unknown version'}`);
+    }
+    const packageDir = projectDir ?? installedPackageDir(ref.package, ref.version);
+    let module;
+    try {
+        module = await __webpack_require__(39498)((0,external_node_url_.pathToFileURL)(packageEntry(packageDir)).href);
+    }
+    catch (error) {
+        throw new PluginLoadError(`Failed to load plugin package ${ref.package}@${ref.version}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    }
+    const plugin = module.default;
+    if (!plugin || typeof plugin.review !== 'function') {
+        throw new PluginLoadError(`${ref.package} does not export a Warden plugin as its default export`);
+    }
+    return { plugin: plugin.root ? plugin : { ...plugin, root: packageDir }, version: ref.version };
+}
+/**
+ * Load the plugin a `[plugins.<name>]` section names, once per run. Checks
+ * that the package's plugin has the section's name and that the section's
+ * options pass the plugin's schema, so bad config fails before any review.
+ */
+function loadPlugin(name, ref, options) {
+    const key = JSON.stringify([name, ref.package, ref.version ?? null]);
+    let pending = loaded.get(key);
+    if (!pending) {
+        pending = importPlugin(name, ref, options).then((result) => {
+            if (result.plugin.name !== name) {
+                throw new PluginLoadError(`[plugins.${name}] loads ${ref.package}, whose plugin is named "${result.plugin.name}". Rename the section to [plugins.${result.plugin.name}]`);
+            }
+            return result;
+        });
+        loaded.set(key, pending);
+        pending.catch(() => loaded.delete(key));
+    }
+    return pending.then((result) => {
+        try {
+            (0,dist/* parseWardenPluginOptions */.SW)(result.plugin, ref.options);
+        }
+        catch (error) {
+            throw new PluginLoadError(error instanceof Error ? error.message : String(error), { cause: error });
+        }
+        return result;
+    });
+}
+/** Load every plugin the triggers name and check its options. Throws PluginLoadError on the first bad one. */
+async function loadConfiguredPlugins(triggers, options) {
+    for (const trigger of triggers) {
+        if (trigger.plugin)
+            await loadPlugin(trigger.skill, trigger.plugin, options);
+    }
+}
+/**
+ * The reviewer task for a trigger from a `[plugins.<name>]` section. Shared
+ * settings come from the trigger; Warden applies them and also hands them to
+ * the reviewer as `warden.settings`.
+ */
+function pluginReviewerTask(trigger, options) {
+    return {
+        load: () => loadPlugin(trigger.skill, trigger.plugin, options),
+        pluginOptions: trigger.plugin.options,
+        filters: trigger.filters,
+        settings: {
+            paths: trigger.filters.paths,
+            ignorePaths: trigger.filters.ignorePaths,
+            failOn: trigger.failOn,
+            reportOn: trigger.reportOn,
+            minConfidence: trigger.minConfidence,
+            maxFindings: trigger.maxFindings,
+            incremental: trigger.incremental,
+        },
+    };
+}
+/**
+ * Stand-in skill for a plugin trigger, for code that keys on a skill, such as
+ * the incremental fingerprint. The plugin package and version are keyed
+ * separately, so the prompt is empty.
+ */
+function pluginSkillIdentity(name) {
+    return { name, description: `Warden plugin ${name}`, prompt: '' };
+}
+
+
+/***/ }),
+
 /***/ 4169:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
@@ -13453,9 +13767,11 @@ function buildFindingsOutput(reports, context, findingObservations = [], options
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   pd: () => (/* binding */ runSkill),
-/* harmony export */   ur: () => (/* binding */ generateSummary),
-/* harmony export */   xy: () => (/* binding */ analyzeFile)
+/* harmony export */   H6: () => (/* binding */ allChunksFailedError),
+/* harmony export */   JR: () => (/* binding */ analyzeHunk),
+/* harmony export */   h8: () => (/* binding */ attachElapsedTime),
+/* harmony export */   tA: () => (/* binding */ formatHunkLineRange),
+/* harmony export */   ur: () => (/* binding */ generateSummary)
 /* harmony export */ });
 /* unused harmony exports filterOutOfRangeFindings, buildSourceSnippet */
 /* harmony import */ var _types_index_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(78481);
@@ -13464,20 +13780,12 @@ function buildFindingsOutput(reports, context, findingObservations = [], options
 /* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(98229);
 /* harmony import */ var _otel_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(85884);
 /* harmony import */ var _retry_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(2022);
-/* harmony import */ var _usage_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(44759);
+/* harmony import */ var _usage_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(44759);
 /* harmony import */ var _prompt_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(12204);
 /* harmony import */ var _extract_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(29709);
-/* harmony import */ var _post_process_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(10048);
-/* harmony import */ var _report_files_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(79418);
-/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(23473);
-/* harmony import */ var _types_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(88973);
-/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(15507);
-/* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(82272);
-/* harmony import */ var _sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(68016);
-
-
-
-
+/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(23473);
+/* harmony import */ var _types_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(88973);
+/* harmony import */ var _sentry_trace_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(68016);
 
 
 
@@ -13506,7 +13814,7 @@ function isCircuitBreakerCode(code) {
 function hunkFailureFromCircuit(reason, usage, attempts, trace, responseModel) {
     return {
         findings: [],
-        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(usage),
+        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(usage),
         failed: true,
         extractionFailed: false,
         failureCode: reason.code,
@@ -13543,7 +13851,7 @@ function allHunksFailedGuidance(runtime) {
 function buildHunkTrace(args) {
     if (!args.enabled)
         return undefined;
-    const spanContext = (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .getSpanContext */ .w8)(args.span);
+    const spanContext = (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_9__/* .getSpanContext */ .w8)(args.span);
     const spans = args.traceRecorder?.snapshot();
     const childTraceId = spans?.find((span) => span.traceId)?.traceId;
     const trace = {
@@ -13599,7 +13907,7 @@ async function parseHunkOutput(result, filename, skillName, options) {
                 findings: (0,_extract_js__WEBPACK_IMPORTED_MODULE_7__/* .validateFindings */ .Fk)(fallback.findings, filename),
                 extractionFailed: false,
                 extractionMethod: 'llm',
-                extractionUsage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(extractionUsage),
+                extractionUsage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(extractionUsage),
             };
         }
         lastFailure = fallback;
@@ -13610,7 +13918,7 @@ async function parseHunkOutput(result, filename, skillName, options) {
         extractionMethod: 'none',
         extractionError: lastFailure?.error ?? extracted.error,
         extractionPreview: lastFailure?.preview ?? extracted.preview,
-        extractionUsage: extractionUsage.length > 0 ? (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(extractionUsage) : undefined,
+        extractionUsage: extractionUsage.length > 0 ? (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(extractionUsage) : undefined,
     };
 }
 /**
@@ -13697,6 +14005,7 @@ function attachSourceSnippets(findings, hunkCtx) {
 /**
  * Analyze a single hunk with retry logic for transient failures.
  */
+/** Review one hunk with a skill's agent: prompt, retries, findings extraction, and trace. */
 async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prContext, parentSpan) {
     if (options.captureTraces) {
         (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .ensureLocalTracing */ .G_)();
@@ -13714,18 +14023,18 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
     }, async (span) => {
         const { abortController, retry } = options;
         const runtimeName = options.runtime ?? 'pi';
-        const traceRecorder = options.captureTraces ? (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .startTraceRecorder */ .qr)(span) : undefined;
+        const traceRecorder = options.captureTraces ? (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_9__/* .startTraceRecorder */ .qr)(span) : undefined;
         const systemPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkSystemPrompt */ .qE)(skill, options.historicalEvidence);
         const userPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkUserPrompt */ ._R)(skill, hunkCtx, prContext);
         // Report prompt size information
         const systemChars = systemPrompt.length;
         const userChars = userPrompt.length;
         const totalChars = systemChars + userChars;
-        const estimatedTokensCount = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .estimateTokens */ .bP)(totalChars);
+        const estimatedTokensCount = (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .estimateTokens */ .bP)(totalChars);
         // Always call onPromptSize if provided (for debug mode)
         callbacks?.onPromptSize?.(callbacks.lineRange, systemChars, userChars, totalChars, estimatedTokensCount);
         // Warn about large prompts
-        if (totalChars > _types_js__WEBPACK_IMPORTED_MODULE_14__/* .LARGE_PROMPT_THRESHOLD_CHARS */ .j) {
+        if (totalChars > _types_js__WEBPACK_IMPORTED_MODULE_11__/* .LARGE_PROMPT_THRESHOLD_CHARS */ .j) {
             callbacks?.onLargePrompt?.(callbacks.lineRange, totalChars, estimatedTokensCount);
         }
         // Merge retry config with defaults
@@ -13754,7 +14063,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted');
                 return {
                     findings: [],
-                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                     failed: true,
                     extractionFailed: false,
                     failureCode: 'aborted',
@@ -13772,8 +14081,8 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 };
             }
             try {
-                const runtime = (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_9__/* .getRuntime */ .fr)(runtimeName);
-                const { result: resultMessage, authError } = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .withTraceRecorder */ .gP)(traceRecorder, () => runtime.runSkill({
+                const runtime = (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_8__/* .getRuntime */ .fr)(runtimeName);
+                const { result: resultMessage, authError } = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_9__/* .withTraceRecorder */ .gP)(traceRecorder, () => runtime.runSkill({
                     apiKey: options.apiKey,
                     systemPrompt,
                     userPrompt,
@@ -13789,7 +14098,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                         effort: options.effort,
                         abortController: options.abortController,
                     },
-                    providerOptions: (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_9__/* .getRuntimeProviderOptions */ .g_)(runtimeName, {
+                    providerOptions: (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_8__/* .getRuntimeProviderOptions */ .g_)(runtimeName, {
                         pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
                     }),
                 }));
@@ -13802,7 +14111,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     notifyHunkFailed(callbacks, callbacks?.lineRange ?? lineRange, 'SDK returned no result');
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode: 'sdk_error',
@@ -13824,6 +14133,11 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 accumulatedUsage.push(usage);
                 if (resultMessage.numTurns !== undefined) {
                     span.setAttribute('warden.sdk.num_turns', resultMessage.numTurns);
+                }
+                // Shows how often a run limit, not the agent, ended a review.
+                const wrapUp = resultMessage.status === 'turn_limit' ? 'exhausted' : resultMessage.wrapUp?.stage;
+                if (wrapUp) {
+                    span.setAttribute('warden.hunk.wrap_up', wrapUp);
                 }
                 // Check if the SDK returned an error result (e.g., max turns, budget exceeded)
                 const isError = resultMessage.status !== 'success';
@@ -13869,7 +14183,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     }
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode,
@@ -13889,7 +14203,42 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     };
                 }
                 options.circuitBreaker?.recordSuccess();
-                const parseResult = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .withTraceRecorder */ .gP)(traceRecorder, () => parseHunkOutput(resultMessage, hunkCtx.filename, skill.name, options));
+                const parseResult = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_9__/* .withTraceRecorder */ .gP)(traceRecorder, () => parseHunkOutput(resultMessage, hunkCtx.filename, skill.name, options));
+                // The extra turn after the limit exists to salvage findings. When it
+                // returns nothing usable, fail like a run cut off at the limit.
+                if (resultMessage.wrapUp?.stage === 'final_turn' && parseResult.extractionFailed) {
+                    span.setAttribute('warden.hunk.wrap_up', 'exhausted');
+                    const failureMessage = 'Runtime execution failed: the final turn after the turn limit returned no usable findings';
+                    notifyHunkFailed(callbacks, callbacks?.lineRange ?? lineRange, failureMessage);
+                    return {
+                        findings: [],
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        failed: true,
+                        extractionFailed: false,
+                        failureCode: 'max_turns',
+                        failureMessage,
+                        attempts: attempt + 1,
+                        auxiliaryUsage: parseResult.extractionUsage
+                            ? [{
+                                    agent: 'extraction',
+                                    usage: parseResult.extractionUsage,
+                                    model: options.auxiliaryModel,
+                                    runtime: runtimeName,
+                                }]
+                            : undefined,
+                        responseModel: resultMessage.responseModel,
+                        trace: buildHunkTrace({
+                            enabled: options.captureTraces,
+                            span,
+                            filename: hunkCtx.filename,
+                            lineRange,
+                            runtime: runtimeName,
+                            status: 'turn_limit',
+                            result: resultMessage,
+                            traceRecorder,
+                        }),
+                    };
+                }
                 // Filter findings outside hunk line range (defense-in-depth)
                 const hunkRange = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_1__/* .getHunkLineRange */ .sK)(hunkCtx.hunk);
                 const { filtered, dropped } = filterOutOfRangeFindings(parseResult.findings, hunkRange);
@@ -13919,7 +14268,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 span.setAttribute('warden.finding.count', filteredFindings.length);
                 return {
                     findings: filteredFindings,
-                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                     failed: false,
                     extractionFailed: parseResult.extractionFailed,
                     extractionError: parseResult.extractionError,
@@ -13951,7 +14300,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted');
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode: 'aborted',
@@ -14013,7 +14362,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted during retry delay');
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode: 'aborted',
@@ -14069,7 +14418,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
         }
         return {
             findings: [],
-            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
             failed: true,
             extractionFailed: false,
             failureCode: retryCode,
@@ -14090,6 +14439,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
 /**
  * Format a hunk's line range as a display string (e.g. "10-20" or "10").
  */
+/** The new-side line range of a hunk, such as `10-14`. */
 function formatHunkLineRange(hunk) {
     const start = hunk.hunk.newStart;
     const end = start + hunk.hunk.newCount - 1;
@@ -14107,139 +14457,44 @@ function attachElapsedTime(findings, skillStartTime) {
     }
 }
 /**
- * Analyze a single prepared file's hunks.
+ * The error for a run where the agent could not review anything: every chunk
+ * failed and no finding came back, or the stop switch tripped. Undefined when
+ * the run is fine. Callers that throw keep their exception-based contract;
+ * the CLI turns the same facts into a failure record instead.
  */
-async function analyzeFile(skill, file, repoPath, options = {}, callbacks, prContext, analysisQueue) {
-    return _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({
-        op: 'skill.analyze_file',
-        name: `analyze file ${file.filename}`,
-        attributes: {
-            'gen_ai.agent.name': skill.name,
-            'code.file.path': file.filename,
-            'warden.hunk.count': file.hunks.length,
-        },
-    }, async (span) => {
-        const abortController = options.abortController ?? new AbortController();
-        const hunkOptions = options.abortController
-            ? options
-            : { ...options, abortController };
-        const fileFindings = [];
-        const fileUsage = [];
-        const fileAuxiliaryUsage = [];
-        const hunkFailures = [];
-        const hunkTraces = [];
-        const fileResponseModels = [];
-        let failedHunks = 0;
-        let failedExtractions = 0;
-        const concurrency = options.parallel === false
-            ? 1
-            : options.concurrency ?? _types_js__WEBPACK_IMPORTED_MODULE_14__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R;
-        const queue = analysisQueue ?? new _utils_index_js__WEBPACK_IMPORTED_MODULE_11__/* .AsyncWorkQueue */ .Z_(concurrency);
-        const batchDelayMs = options.parallel === false ? 0 : options.batchDelayMs;
-        const completedHunks = await Promise.all(file.hunks.map((hunk, hunkIndex) => queue.run(async () => {
-            if (abortController?.signal.aborted)
-                return undefined;
-            const lineRange = formatHunkLineRange(hunk);
-            callbacks?.onHunkStart?.(hunkIndex + 1, file.hunks.length, lineRange);
-            const hunkCallbacks = callbacks
-                ? {
-                    lineRange,
-                    onLargePrompt: callbacks.onLargePrompt,
-                    onPromptSize: callbacks.onPromptSize,
-                    onRetry: callbacks.onRetry,
-                    onExtractionFailure: callbacks.onExtractionFailure,
-                    onExtractionResult: callbacks.onExtractionResult,
-                    onHunkFailed: callbacks.onHunkFailed,
-                }
-                : undefined;
-            const hunkStartTime = Date.now();
-            const result = await analyzeHunk(skill, hunk, repoPath, hunkOptions, hunkCallbacks, prContext, span).catch((error) => {
-                abortController.abort();
-                throw error;
-            });
-            const hunkDurationMs = Date.now() - hunkStartTime;
-            attachElapsedTime(result.findings, callbacks?.skillStartTime);
-            callbacks?.onHunkComplete?.(hunkIndex + 1, result.findings, result.usage);
-            const chunkResult = {
-                filename: file.filename,
-                model: options.model,
-                index: hunkIndex + 1,
-                total: file.hunks.length,
-                lineRange,
-                findings: result.findings,
-                usage: result.usage,
-                durationMs: hunkDurationMs,
-                failed: result.failed && result.failureCode !== 'aborted',
-                extractionFailed: result.extractionFailed,
-                failureCode: result.failureCode,
-                failureMessage: result.failureMessage,
-                extractionError: result.extractionError,
-                extractionPreview: result.extractionPreview,
-                auxiliaryUsage: result.auxiliaryUsage,
-                trace: result.trace,
-            };
-            callbacks?.onChunkComplete?.(chunkResult);
-            return { lineRange, result };
-        }, { delayMs: batchDelayMs, signal: abortController?.signal })));
-        // Promise.all preserves hunk order even when analyses finish out of order.
-        for (const completed of completedHunks) {
-            if (!completed)
-                continue;
-            const { lineRange, result } = completed;
-            // `failed` and `extractionFailed` are conceptually mutually exclusive:
-            // if analysis failed (no output produced), there's nothing to extract.
-            // Use else-if so a future change that violates this invariant doesn't
-            // silently double-count (one hunk → two hunkFailures entries +
-            // failedHunks AND failedExtractions both incremented).
-            if (result.failed && result.failureCode !== 'aborted') {
-                failedHunks++;
-                hunkFailures.push({
-                    type: 'analysis',
-                    filename: file.filename,
-                    lineRange,
-                    code: result.failureCode ?? 'unknown',
-                    message: result.failureMessage ?? 'unknown error',
-                    ...(result.attempts !== undefined ? { attempts: result.attempts } : {}),
-                });
-            }
-            else if (result.extractionFailed) {
-                failedExtractions++;
-                hunkFailures.push({
-                    type: 'extraction',
-                    filename: file.filename,
-                    lineRange,
-                    code: (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .mapExtractionErrorCode */ .bk)(result.extractionError),
-                    message: result.extractionError ?? 'unknown extraction error',
-                    ...(result.extractionPreview !== undefined ? { preview: result.extractionPreview } : {}),
-                });
-            }
-            if (result.trace) {
-                hunkTraces.push(result.trace);
-            }
-            if (result.responseModel) {
-                fileResponseModels.push(result.responseModel);
-            }
-            fileFindings.push(...result.findings);
-            fileUsage.push(result.usage);
-            if (result.auxiliaryUsage) {
-                fileAuxiliaryUsage.push(...result.auxiliaryUsage);
-            }
+function allChunksFailedError(args) {
+    const { chunks, failures, findings, hunkFailures, options } = args;
+    const circuitReason = options.circuitBreaker?.reason;
+    if (circuitReason && failures > 0 && findings === 0) {
+        return new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(circuitReason.message, {
+            code: circuitReason.code,
+            providerContext: options.circuitBreaker?.providerContextFor(args.scope ?? options),
+        });
+    }
+    if (failures === 0 || failures !== chunks || findings > 0)
+        return undefined;
+    const plural = chunks === 1 ? '' : 's';
+    const extractionFailures = hunkFailures.filter((failure) => failure.type === 'extraction');
+    if (extractionFailures.length === hunkFailures.length
+        && extractionFailures.every((failure) => (0,_types_index_js__WEBPACK_IMPORTED_MODULE_0__/* .isExtractionErrorCode */ .nE)(failure.code))) {
+        const extractionCodes = [...new Set(extractionFailures.map((failure) => failure.code))];
+        const primaryCode = extractionCodes[0];
+        if (primaryCode) {
+            return new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`Findings extraction failed for all ${chunks} chunk${plural} (${extractionCodes.join(', ')}).`, { code: primaryCode, hunkFailures });
         }
-        span.setAttribute('warden.finding.count', fileFindings.length);
-        span.setAttribute('warden.hunk.failed_count', failedHunks);
-        span.setAttribute('warden.extraction.failed_count', failedExtractions);
-        return {
-            filename: file.filename,
-            findings: fileFindings,
-            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(fileUsage),
-            failedHunks,
-            failedExtractions,
-            hunkFailures,
-            auxiliaryUsage: fileAuxiliaryUsage.length > 0 ? fileAuxiliaryUsage : undefined,
-            traces: hunkTraces.length > 0 ? hunkTraces : undefined,
-            responseModels: fileResponseModels.length > 0 ? fileResponseModels : undefined,
-        };
-    });
+    }
+    const analysisFailures = hunkFailures.filter((failure) => failure.type === 'analysis');
+    const traces = args.traces.length > 0 ? args.traces : undefined;
+    if (analysisFailures.length > 0 && analysisFailures.every((failure) => failure.code === 'invalid_model_selector')) {
+        return new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(analysisFailures[0]?.message ?? 'Invalid Pi model selector.', { code: 'invalid_model_selector' });
+    }
+    if (analysisFailures.length > 0 && analysisFailures.every((failure) => failure.code === 'provider_unavailable')) {
+        return new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`Provider unavailable: all ${chunks} chunk${plural} failed to analyze. Warden stopped early.`, { code: 'provider_unavailable', traces });
+    }
+    const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
+    return new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`All ${chunks} chunk${plural} failed to analyze` +
+        `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
+        `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`, { code: 'all_hunks_failed', traces });
 }
 /**
  * Generate a summary of findings.
@@ -14260,301 +14515,6 @@ function generateSummary(skillName, findings) {
     if (counts['low'])
         parts.push(`${counts['low']} low`);
     return `${skillName}: Found ${findings.length} issue${findings.length === 1 ? '' : 's'} (${parts.join(', ')})`;
-}
-/**
- * Run a skill on a PR, analyzing each hunk separately.
- */
-async function runSkill(skill, context, options = {}) {
-    // Start tracing before the run span: spans started without a client are never recorded.
-    if (options.captureTraces) {
-        (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .ensureLocalTracing */ .G_)();
-    }
-    // This clone's identity scopes circuit-breaker provider diagnostics to this skill run.
-    const scopedOptions = {
-        ...options,
-        abortController: options.abortController ?? new AbortController(),
-    };
-    return _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({
-        op: 'skill.run',
-        name: `run ${skill.name}`,
-        attributes: {
-            'gen_ai.agent.name': skill.name,
-            ...(options.triggerName ? { 'warden.trigger.name': options.triggerName } : {}),
-            'warden.file.count': context.pullRequest?.files.length ?? 0,
-        },
-    }, async (span) => {
-        try {
-            const report = await runSkillAnalysis(skill, context, scopedOptions);
-            span.setAttribute('warden.finding.count', report.findings.length);
-            (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .emitSkillMetrics */ .s7)(report);
-            return report;
-        }
-        catch (error) {
-            span.setAttribute('warden.finding.count', 0);
-            throw error;
-        }
-    });
-}
-async function runSkillAnalysis(skill, context, options = {}) {
-    const { parallel = true, callbacks, abortController } = options;
-    const startTime = Date.now();
-    if (!context.pullRequest) {
-        throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy('Pull request context required for skill execution');
-    }
-    const { files: fileHunks, skippedFiles, hunkGate } = (0,_prepare_js__WEBPACK_IMPORTED_MODULE_10__/* .prepareSkillFiles */ .kV)(skill, context, {
-        contextLines: options.contextLines,
-        ignore: options.ignore,
-        scan: options.scan,
-        chunking: options.chunking,
-        skipHunks: options.skipHunks,
-    });
-    if (fileHunks.length === 0) {
-        const report = {
-            skill: skill.name,
-            summary: (0,_prepare_js__WEBPACK_IMPORTED_MODULE_10__/* .emptyRunSummary */ .xc)(hunkGate),
-            findings: [],
-            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .emptyUsage */ .ly)(),
-            durationMs: Date.now() - startTime,
-            model: options.model,
-            runtime: options.runtime ?? 'pi',
-        };
-        if (skippedFiles.length > 0) {
-            report.skippedFiles = skippedFiles;
-        }
-        if (hunkGate) {
-            report.hunkGate = hunkGate;
-        }
-        return report;
-    }
-    const totalFiles = fileHunks.length;
-    const totalHunks = fileHunks.reduce((sum, file) => sum + file.hunks.length, 0);
-    const allFindings = [];
-    // Track all usage stats for aggregation
-    const allUsage = [];
-    const allAuxiliaryUsage = [];
-    const allTraces = [];
-    const allResponseModels = [];
-    // Track failed hunks across all files
-    let totalFailedHunks = 0;
-    let totalFailedExtractions = 0;
-    // Build PR context for inclusion in prompts (helps LLM understand the full scope of changes)
-    // For non-PR contexts (CLI file/diff mode), skip the "Other Files" list to avoid
-    // bloating every hunk prompt with thousands of filenames.
-    const isPullRequest = context.pullRequest.number !== 0;
-    const prContext = {
-        repository: context.repository.fullName,
-        changedFiles: isPullRequest ? context.pullRequest.files.map((f) => f.filename) : [],
-        title: context.pullRequest.title,
-        body: context.pullRequest.body,
-        maxContextFiles: options.maxContextFiles,
-    };
-    /** Wrap analyzeFile with progress callbacks. */
-    async function processFile(fileHunkEntry, fileIndex) {
-        const { filename } = fileHunkEntry;
-        let fileStartTime;
-        const fileCallbacks = {
-            skillStartTime: callbacks?.skillStartTime,
-            onHunkStart: (hunkNum, totalHunks, lineRange) => {
-                if (fileStartTime === undefined) {
-                    fileStartTime = Date.now();
-                    callbacks?.onFileStart?.(filename, fileIndex, totalFiles);
-                }
-                callbacks?.onHunkStart?.(filename, hunkNum, totalHunks, lineRange);
-            },
-            onHunkComplete: (hunkNum, findings, usage) => {
-                callbacks?.onHunkComplete?.(filename, hunkNum, findings, usage);
-            },
-            onLargePrompt: callbacks?.onLargePrompt
-                ? (lineRange, chars, estTokens) => {
-                    callbacks.onLargePrompt?.(filename, lineRange, chars, estTokens);
-                }
-                : undefined,
-            onPromptSize: callbacks?.onPromptSize
-                ? (lineRange, systemChars, userChars, totalCharsVal, estTokens) => {
-                    callbacks.onPromptSize?.(filename, lineRange, systemChars, userChars, totalCharsVal, estTokens);
-                }
-                : undefined,
-            onRetry: callbacks?.onRetry
-                ? (lineRange, attemptNum, maxRetries, error, delayMs) => {
-                    callbacks.onRetry?.(filename, lineRange, attemptNum, maxRetries, error, delayMs);
-                }
-                : undefined,
-            onExtractionFailure: callbacks?.onExtractionFailure
-                ? (lineRange, error, preview) => {
-                    callbacks.onExtractionFailure?.(filename, lineRange, error, preview);
-                }
-                : undefined,
-            onExtractionResult: callbacks?.onExtractionResult
-                ? (lineRange, findingsCount, method) => {
-                    callbacks.onExtractionResult?.(filename, lineRange, findingsCount, method);
-                }
-                : undefined,
-            onHunkFailed: callbacks?.onHunkFailed
-                ? (lineRange, error) => {
-                    callbacks.onHunkFailed?.(filename, lineRange, error);
-                }
-                : undefined,
-        };
-        const result = await analyzeFile(skill, fileHunkEntry, context.repoPath, options, fileCallbacks, prContext, analysisQueue);
-        if (fileStartTime !== undefined) {
-            callbacks?.onFileComplete?.(filename, fileIndex, totalFiles);
-        }
-        return {
-            filename,
-            result,
-            durationMs: fileStartTime === undefined ? 0 : Date.now() - fileStartTime,
-        };
-    }
-    const concurrency = parallel
-        ? options.concurrency ?? _types_js__WEBPACK_IMPORTED_MODULE_14__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R
-        : 1;
-    const analysisQueue = new _utils_index_js__WEBPACK_IMPORTED_MODULE_11__/* .AsyncWorkQueue */ .Z_(concurrency);
-    // Collect results in input order (Promise.all preserves order)
-    const fileResults = [];
-    // Process files - parallel or sequential based on options
-    if (parallel) {
-        fileResults.push(...await Promise.all(fileHunks.map((fileHunkEntry, index) => processFile(fileHunkEntry, index))));
-    }
-    else {
-        // Process files sequentially
-        for (const [fileIndex, fileHunkEntry] of fileHunks.entries()) {
-            // Check for abort before starting new file
-            if (abortController?.signal.aborted)
-                break;
-            fileResults.push(await processFile(fileHunkEntry, fileIndex));
-        }
-    }
-    // Accumulate results from ordered fileResults
-    const allHunkFailures = [];
-    for (const fr of fileResults) {
-        allFindings.push(...fr.result.findings);
-        allUsage.push(fr.result.usage);
-        totalFailedHunks += fr.result.failedHunks;
-        totalFailedExtractions += fr.result.failedExtractions;
-        if (fr.result.hunkFailures.length > 0) {
-            allHunkFailures.push(...fr.result.hunkFailures);
-        }
-        if (fr.result.auxiliaryUsage) {
-            allAuxiliaryUsage.push(...fr.result.auxiliaryUsage);
-        }
-        if (fr.result.traces) {
-            allTraces.push(...fr.result.traces);
-        }
-        if (fr.result.responseModels) {
-            allResponseModels.push(...fr.result.responseModels);
-        }
-    }
-    // All hunks failed — typically a systemic problem (auth, subprocess, etc).
-    // Throw so direct SDK consumers (evals, scheduled workflows) keep their
-    // prior exception-based contract. The CLI path (tasks.ts) has its own
-    // all-hunks-fail detection that emits a structured JSONL record instead.
-    // Count both analysis and extraction failures: each hunk contributes to
-    // at most one (analyzeFile makes them mutually exclusive), and an
-    // extraction-only failure scenario would otherwise slip through silently.
-    const totalAttemptFailures = totalFailedHunks + totalFailedExtractions;
-    const circuitReason = options.circuitBreaker?.reason;
-    if (circuitReason && totalAttemptFailures > 0 && allFindings.length === 0) {
-        throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(circuitReason.message, {
-            code: circuitReason.code,
-            providerContext: options.circuitBreaker?.providerContextFor(options),
-        });
-    }
-    if (totalAttemptFailures > 0 && totalAttemptFailures === totalHunks && allFindings.length === 0) {
-        const extractionFailures = allHunkFailures.filter((failure) => failure.type === 'extraction');
-        if (extractionFailures.length === allHunkFailures.length
-            && extractionFailures.every((failure) => (0,_types_index_js__WEBPACK_IMPORTED_MODULE_0__/* .isExtractionErrorCode */ .nE)(failure.code))) {
-            const extractionCodes = [...new Set(extractionFailures.map((failure) => failure.code))];
-            const primaryCode = extractionCodes[0];
-            if (primaryCode) {
-                throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`Findings extraction failed for all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} (${extractionCodes.join(', ')}).`, { code: primaryCode, hunkFailures: allHunkFailures });
-            }
-        }
-        const analysisFailures = allHunkFailures.filter((failure) => failure.type === 'analysis');
-        const traces = allTraces.length > 0 ? allTraces : undefined;
-        if (analysisFailures.length > 0
-            && analysisFailures.every((failure) => failure.code === 'invalid_model_selector')) {
-            throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(analysisFailures[0]?.message ?? 'Invalid Pi model selector.', { code: 'invalid_model_selector' });
-        }
-        if (analysisFailures.length > 0
-            && analysisFailures.every((failure) => failure.code === 'provider_unavailable')) {
-            throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`Provider unavailable: all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze. Warden stopped early.`, { code: 'provider_unavailable', traces });
-        }
-        const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
-        throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`All ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze` +
-            `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
-            `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`, { code: 'all_hunks_failed', traces });
-    }
-    let finalFindings = allFindings;
-    let verifierRejections;
-    if (options.postProcessFindings !== false) {
-        const processed = await (0,_post_process_js__WEBPACK_IMPORTED_MODULE_8__/* .postProcessFindings */ .y)(allFindings, {
-            skill,
-            repoPath: context.repoPath,
-            apiKey: options.apiKey,
-            runtime: options.runtime,
-            auxiliaryModel: options.auxiliaryModel,
-            auxiliaryEffort: options.auxiliaryEffort,
-            synthesisModel: options.synthesisModel,
-            auxiliaryMaxRetries: options.auxiliaryMaxRetries,
-            verifyFindings: options.verifyFindings,
-            maxTurns: options.maxTurns,
-            abortController: options.abortController,
-            pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
-            prContext,
-            onFindingProcessing: options.callbacks?.onFindingProcessing,
-        });
-        finalFindings = processed.findings;
-        allAuxiliaryUsage.push(...processed.auxiliaryUsage);
-        verifierRejections = processed.verifierRejections;
-    }
-    // Generate summary
-    const summary = generateSummary(skill.name, finalFindings);
-    // Aggregate usage across all hunks
-    const totalUsage = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(allUsage);
-    const report = {
-        skill: skill.name,
-        summary,
-        findings: finalFindings,
-        usage: totalUsage,
-        durationMs: Date.now() - startTime,
-        model: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .resolveResponseModel */ .X5)(allResponseModels, options.model),
-        files: (0,_report_files_js__WEBPACK_IMPORTED_MODULE_15__/* .buildFileReports */ .K)(fileResults.map((fr) => ({
-            filename: fr.filename,
-            durationMs: fr.durationMs,
-            usage: fr.result.usage,
-        })), finalFindings),
-    };
-    report.runtime = options.runtime ?? 'pi';
-    if (skippedFiles.length > 0) {
-        report.skippedFiles = skippedFiles;
-    }
-    if (hunkGate) {
-        report.hunkGate = hunkGate;
-    }
-    if (totalFailedHunks > 0) {
-        report.failedHunks = totalFailedHunks;
-    }
-    if (totalFailedExtractions > 0) {
-        report.failedExtractions = totalFailedExtractions;
-    }
-    if (allHunkFailures.length > 0) {
-        report.hunkFailures = allHunkFailures;
-    }
-    if (options.captureTraces && allTraces.length > 0) {
-        report.traces = allTraces;
-    }
-    const auxUsage = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateAuxiliaryUsage */ .RL)(allAuxiliaryUsage);
-    if (auxUsage) {
-        report.auxiliaryUsage = auxUsage;
-    }
-    const auxAttribution = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateAuxiliaryUsageAttribution */ .UN)(allAuxiliaryUsage);
-    if (auxAttribution) {
-        report.auxiliaryUsageAttribution = auxAttribution;
-    }
-    if (verifierRejections) {
-        report.verifierRejections = verifierRejections;
-    }
-    return report;
 }
 
 
@@ -14694,12 +14654,13 @@ class ProviderFailureCircuitBreaker {
 /* harmony export */   Kz: () => (/* binding */ extractFindingsJson),
 /* harmony export */   YB: () => (/* binding */ extractBalancedJson),
 /* harmony export */   ad: () => (/* binding */ canUseRuntimeAuth),
+/* harmony export */   jd: () => (/* binding */ generateShortId),
 /* harmony export */   l1: () => (/* binding */ extractFindingsWithLLM),
 /* harmony export */   of: () => (/* binding */ mergeCrossLocationFindings),
 /* harmony export */   v9: () => (/* binding */ deduplicateFindings),
 /* harmony export */   we: () => (/* binding */ FINDING_COMPARISON_MAX_TOKENS)
 /* harmony export */ });
-/* unused harmony exports FINDINGS_JSON_START, truncateForLLMFallback, SHORT_ID_LENGTH, generateShortId, mergeGroupLocations */
+/* unused harmony exports FINDINGS_JSON_START, truncateForLLMFallback, SHORT_ID_LENGTH, mergeGroupLocations */
 /* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(73024);
 /* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_fs__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(76760);
@@ -15196,11 +15157,11 @@ Singletons should not appear. Return [] if no findings describe the same issue.`
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   H8: () => (/* binding */ createIntegrityGate),
 /* harmony export */   QZ: () => (/* binding */ hasPushScopedGate),
-/* harmony export */   UD: () => (/* binding */ integrityGateAlwaysScans),
-/* harmony export */   h0: () => (/* binding */ applyIntegrityGate)
+/* harmony export */   UD: () => (/* binding */ integrityGateAlwaysScans)
 /* harmony export */ });
-/* unused harmony export matchIntegritySignals */
+/* unused harmony exports matchIntegritySignals, applyIntegrityGate */
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(76760);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
@@ -15423,11 +15384,11 @@ function integrityGateAlwaysScans(skill) {
     return isBuiltinIntegrityReview(skill) ? (filename) => LOCKFILE_PATH.test(filename) : undefined;
 }
 /**
- * Apply the integrity-review gate to prepared files. Returns undefined for
- * every other skill. Text aimed at reviewers in the PR title or body sends
- * every eligible hunk to the model, because that signal has no hunk of its own.
+ * The integrity-review gate for this run, or undefined for every other
+ * skill. Text aimed at reviewers in the PR title or body sends every chunk to
+ * the model. On a push, only chunks that overlap the push are kept.
  */
-function applyIntegrityGate(skill, context, files) {
+function createIntegrityGate(skill, context) {
     if (!isBuiltinIntegrityReview(skill))
         return undefined;
     const pr = context.pullRequest;
@@ -15436,12 +15397,22 @@ function applyIntegrityGate(skill, context, files) {
     const prTextDirected = REVIEWER_DIRECTED.test(`${pr?.title ?? ''}\n${pr?.body ?? ''}`);
     // Push-scoped runs only see the push, so an earlier manifest change in the PR does not explain its lockfile edits.
     const manifestChanged = (push?.files ?? pr?.files ?? []).some((file) => DEPENDENCY_MANIFEST.test(file.filename));
+    return {
+        pushScoped: pushRanges !== undefined,
+        keep: (hunk) => (!pushRanges || overlapsPush(hunk, pushRanges)) &&
+            (prTextDirected || matchIntegritySignals(hunk, manifestChanged).length > 0),
+    };
+}
+/** Apply the integrity-review gate to prepared files. Returns undefined for every other skill. */
+function applyIntegrityGate(skill, context, files) {
+    const gate = createIntegrityGate(skill, context);
+    if (!gate)
+        return undefined;
     let skippedHunks = 0;
     const gated = [];
     for (const file of files) {
         const hunks = file.hunks.filter((hunk) => {
-            const keep = (!pushRanges || overlapsPush(hunk, pushRanges)) &&
-                (prTextDirected || matchIntegritySignals(hunk, manifestChanged).length > 0);
+            const keep = gate.keep(hunk);
             if (!keep)
                 skippedHunks++;
             return keep;
@@ -15449,7 +15420,7 @@ function applyIntegrityGate(skill, context, files) {
         if (hunks.length > 0)
             gated.push({ filename: file.filename, hunks });
     }
-    return { files: gated, skippedHunks, pushScoped: pushRanges !== undefined };
+    return { files: gated, skippedHunks, pushScoped: gate.pushScoped };
 }
 
 
@@ -15571,7 +15542,7 @@ async function parseJsonFromOutput(options) {
 /***/ ((module, __webpack_exports__, __webpack_require__) => {
 
 __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __webpack_async_result__) => { try {
-/* unused harmony exports runLocalSkill, verifyLocalFindings */
+/* unused harmony exports runLocalSkill, runLocalReviewer, verifyLocalFindings */
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77598);
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(76760);
@@ -15581,11 +15552,13 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _utils_path_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(60702);
 /* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(82272);
 /* harmony import */ var _service_index_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(33941);
-/* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(97712);
+/* harmony import */ var _reviewer_skill_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(62363);
 /* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(98229);
 /* harmony import */ var _verify_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(69835);
+/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(17042);
 var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_cli_context_js__WEBPACK_IMPORTED_MODULE_2__]);
 _cli_context_js__WEBPACK_IMPORTED_MODULE_2__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
+
 
 
 
@@ -15682,6 +15655,13 @@ async function runLocalSkill(options) {
     await publishReport(service, report, report.error ? 'failure' : 'success');
     return { skill, context, report };
 }
+/** Run a plugin reviewer against a local git diff, the way `runLocalSkill` runs a skill. */
+async function runLocalReviewer(options) {
+    const { plugin, base, head, cwd, defaultBranch, staged, ...reviewerOptions } = options;
+    const context = buildLocalEventContext({ base, head, cwd, defaultBranch, staged });
+    const report = await runReviewer(plugin, context, reviewerOptions);
+    return { context, report };
+}
 /** Verify candidate findings against a local repository using Warden's verifier. */
 async function verifyLocalFindings(options) {
     const { skillPath, findings, repoPath, ...verifyOptions } = options;
@@ -15773,19 +15753,13 @@ async function postProcessFindings(findings, options) {
 /***/ 15507:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   kV: () => (/* binding */ prepareSkillFiles),
-/* harmony export */   xc: () => (/* binding */ emptyRunSummary)
-/* harmony export */ });
 /* unused harmony exports groupHunksByFile, prepareFiles */
 /* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(96497);
 /* harmony import */ var _scan_policy_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(47394);
-/* harmony import */ var _integrity_gate_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(46967);
 
 
-
-function matchingChunkingSkipPattern(filename, patterns) {
-    return patterns?.find((pattern) => (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .classifyFile */ .TX)(filename, [pattern]) === 'skip')?.pattern;
+function matchingSlicingSkipPattern(filename, patterns) {
+    return patterns?.find((pattern) => classifyFile(filename, [pattern]) === 'skip')?.pattern;
 }
 /**
  * Group hunks by filename into PreparedFile entries.
@@ -15808,14 +15782,14 @@ function groupHunksByFile(hunks) {
  * Returns files that have changes to analyze and files that were skipped.
  */
 function prepareFiles(context, options = {}) {
-    const { contextLines = 20, chunking } = options;
+    const { contextLines = 20, slicing } = options;
     if (!context.pullRequest) {
         return { files: [], skippedFiles: [] };
     }
     const pr = context.pullRequest;
     const allHunks = [];
     const skippedFiles = [];
-    const scanPolicy = (0,_scan_policy_js__WEBPACK_IMPORTED_MODULE_1__/* .applyScanPolicy */ .oj)(pr.files, {
+    const scanPolicy = applyScanPolicy(pr.files, {
         repoPath: context.repoPath,
         ignore: options.ignore,
         scan: options.scan,
@@ -15826,12 +15800,12 @@ function prepareFiles(context, options = {}) {
     });
     skippedFiles.push(...scanPolicy.skippedFiles);
     for (const file of scanPolicy.files) {
-        const mode = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .classifyFile */ .TX)(file.filename, chunking?.filePatterns);
+        const mode = classifyFile(file.filename, slicing?.filePatterns);
         if (mode === 'skip') {
             skippedFiles.push({
                 filename: file.filename,
                 reason: 'pattern',
-                pattern: matchingChunkingSkipPattern(file.filename, chunking?.filePatterns),
+                pattern: matchingSlicingSkipPattern(file.filename, slicing?.filePatterns),
             });
             continue;
         }
@@ -15845,7 +15819,7 @@ function prepareFiles(context, options = {}) {
             unchanged: 'modified',
         };
         const status = statusMap[file.status] ?? 'modified';
-        const diff = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .parseFileDiff */ .jx)(file.filename, file.patch, status);
+        const diff = parseFileDiff(file.filename, file.patch, status);
         // Skip files with no meaningful diff content (e.g., empty files)
         if (diff.hunks.length === 0 || diff.hunks.every((h) => h.newCount === 0 && h.oldCount === 0)) {
             skippedFiles.push({ filename: file.filename, reason: 'builtin' });
@@ -15862,18 +15836,18 @@ function prepareFiles(context, options = {}) {
             continue;
         }
         // Split large hunks first (handles large files becoming single hunks)
-        const splitHunks = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .splitLargeHunks */ .PQ)(rawHunks, {
-            maxChunkSize: chunking?.coalesce?.maxChunkSize,
+        const splitHunks = splitLargeHunks(rawHunks, {
+            maxSliceSize: slicing?.coalesce?.maxSliceSize,
         });
         // Then coalesce nearby small ones if enabled (default: enabled)
-        const coalesceEnabled = chunking?.coalesce?.enabled !== false;
+        const coalesceEnabled = slicing?.coalesce?.enabled !== false;
         const hunks = coalesceEnabled
-            ? (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .coalesceHunks */ .x$)(splitHunks, {
-                maxGapLines: chunking?.coalesce?.maxGapLines,
-                maxChunkSize: chunking?.coalesce?.maxChunkSize,
+            ? coalesceHunks(splitHunks, {
+                maxGapLines: slicing?.coalesce?.maxGapLines,
+                maxSliceSize: slicing?.coalesce?.maxSliceSize,
             })
             : splitHunks;
-        const hunksWithContext = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .expandDiffContext */ .ZC)(context.repoPath, { ...diff, hunks }, {
+        const hunksWithContext = expandDiffContext(context.repoPath, { ...diff, hunks }, {
             contextLines,
             contentSource: context.diffContextSource,
         });
@@ -15883,27 +15857,6 @@ function prepareFiles(context, options = {}) {
         files: groupHunksByFile(allHunks),
         skippedFiles,
     };
-}
-/**
- * Prepare files for one skill: parse the diff, then apply the skill's
- * deterministic hunk gate when it has one.
- */
-function prepareSkillFiles(skill, context, options = {}) {
-    const prepared = prepareFiles(context, { ...options, alwaysScan: (0,_integrity_gate_js__WEBPACK_IMPORTED_MODULE_2__/* .integrityGateAlwaysScans */ .UD)(skill) });
-    const gate = (0,_integrity_gate_js__WEBPACK_IMPORTED_MODULE_2__/* .applyIntegrityGate */ .h0)(skill, context, prepared.files);
-    if (!gate)
-        return prepared;
-    return {
-        files: gate.files,
-        skippedFiles: prepared.skippedFiles,
-        hunkGate: { skippedHunks: gate.skippedHunks, pushScoped: gate.pushScoped },
-    };
-}
-/** Summary for a skill run with nothing left to analyze. */
-function emptyRunSummary(hunkGate) {
-    return hunkGate && hunkGate.skippedHunks > 0
-        ? 'No changes matched the skill gate'
-        : 'No code changes to analyze';
 }
 
 
@@ -16173,36 +16126,6 @@ Only report findings that are explicitly covered by the skill instructions. Do n
 
 /***/ }),
 
-/***/ 79418:
-/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
-
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   K: () => (/* binding */ buildFileReports)
-/* harmony export */ });
-/* unused harmony export findingAppliesToFile */
-/**
- * Return whether a final finding should be counted against a file.
- */
-function findingAppliesToFile(finding, filename) {
-    if (finding.location?.path === filename)
-        return true;
-    return finding.additionalLocations?.some((location) => location.path === filename) ?? false;
-}
-/**
- * Count final findings per file while preserving timing and usage metadata.
- */
-function buildFileReports(files, findings) {
-    return files.map((file) => ({
-        filename: file.filename,
-        findings: findings.filter((finding) => findingAppliesToFile(finding, file.filename)).length,
-        durationMs: file.durationMs,
-        usage: file.usage,
-    }));
-}
-
-
-/***/ }),
-
 /***/ 2022:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
@@ -16245,20 +16168,1071 @@ async function sleep(ms, abortSignal) {
 
 /***/ }),
 
+/***/ 17042:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+
+// EXPORTS
+__webpack_require__.d(__webpack_exports__, {
+  xc: () => (/* binding */ emptyRunSummary),
+  lU: () => (/* binding */ reviewWith),
+  FO: () => (/* binding */ runReviewer)
+});
+
+// EXTERNAL MODULE: ../warden-plugin-api/dist/index.js + 1 modules
+var dist = __webpack_require__(21479);
+// EXTERNAL MODULE: ./src/sentry.ts
+var sentry = __webpack_require__(30340);
+// EXTERNAL MODULE: ./src/types/index.ts
+var types = __webpack_require__(78481);
+// EXTERNAL MODULE: ./src/sdk/analyze.ts
+var analyze = __webpack_require__(97712);
+// EXTERNAL MODULE: ./src/sdk/errors.ts
+var errors = __webpack_require__(98229);
+;// CONCATENATED MODULE: ./src/sdk/report-files.ts
+/**
+ * Return whether a final finding should be counted against a file.
+ */
+function findingAppliesToFile(finding, filename) {
+    if (finding.location?.path === filename)
+        return true;
+    return finding.additionalLocations?.some((location) => location.path === filename) ?? false;
+}
+/**
+ * Count final findings per file while preserving timing and usage metadata.
+ */
+function buildFileReports(files, findings) {
+    return files.map((file) => ({
+        filename: file.filename,
+        findings: findings.filter((finding) => findingAppliesToFile(finding, file.filename)).length,
+        durationMs: file.durationMs,
+        usage: file.usage,
+    }));
+}
+
+// EXTERNAL MODULE: ./src/sdk/usage.ts
+var usage = __webpack_require__(44759);
+// EXTERNAL MODULE: ./src/diff/index.ts + 4 modules
+var src_diff = __webpack_require__(96497);
+// EXTERNAL MODULE: ./src/sdk/scan-policy.ts
+var scan_policy = __webpack_require__(47394);
+;// CONCATENATED MODULE: ./src/sdk/reviewer/pull-request.ts
+
+
+const STATUS = {
+    added: 'added',
+    removed: 'removed',
+    modified: 'modified',
+    renamed: 'renamed',
+    copied: 'added',
+    changed: 'modified',
+    unchanged: 'modified',
+};
+/** Which sides of a patch end without a final newline, from git's `\ No newline at end of file` lines. */
+function missingFinalNewline(patch) {
+    const missing = { old: false, new: false };
+    let previous = '';
+    for (const line of (patch ?? '').split('\n')) {
+        if (line.startsWith('\\')) {
+            if (previous === '-' || previous === ' ')
+                missing.old = true;
+            if (previous === '+' || previous === ' ')
+                missing.new = true;
+        }
+        else {
+            previous = line[0] ?? '';
+        }
+    }
+    return missing;
+}
+/**
+ * Rebuild the old version of a file from its new lines and its diff. This
+ * needs no git history, so it works in shallow checkouts, after the base
+ * branch moved on, and for renames. `newLines` is the new file split on
+ * newlines, and is empty for a removed file. Throws when the new lines do not
+ * match the diff.
+ */
+function rebuildOldFile(path, newLines, hunks, patch, removed) {
+    // Splitting a file that ends in a newline leaves an empty last entry. It is not a line.
+    const newEndsWithNewline = newLines.length > 0 && newLines[newLines.length - 1] === '';
+    const lines = newEndsWithNewline ? newLines.slice(0, -1) : newLines;
+    const old = [];
+    let next = 0;
+    const mismatch = () => new Error(`file.before(): ${path} does not match its diff, so Warden cannot rebuild the old version`);
+    for (const hunk of hunks) {
+        // A hunk that adds no lines starts after line newStart instead of at it.
+        const start = hunk.newCount === 0 ? hunk.newStart : hunk.newStart - 1;
+        if (start < next || start > lines.length)
+            throw mismatch();
+        old.push(...lines.slice(next, start));
+        next = start;
+        for (const line of hunk.lines) {
+            const kind = line[0];
+            const text = line.slice(1);
+            if (kind === '-') {
+                old.push(text);
+            }
+            else if (kind === ' ' || kind === '+') {
+                if (lines[next] !== text)
+                    throw mismatch();
+                if (kind === ' ')
+                    old.push(text);
+                next++;
+            }
+        }
+    }
+    old.push(...lines.slice(next));
+    if (old.length === 0)
+        return '';
+    // git marks a side that ends without a newline. With no mark, the old end matches the new end.
+    const missing = missingFinalNewline(patch);
+    const oldEndsWithNewline = removed || missing.new ? !missing.old : !missing.old && newEndsWithNewline;
+    return old.join('\n') + (oldEndsWithNewline ? '\n' : '');
+}
+/**
+ * Build the pull request a reviewer sees. Applies the same ignore rules,
+ * size limits, and slicing skip patterns as Warden does for skills, and marks
+ * hunks `skipHunks` says were reviewed before.
+ * The caller has already applied the trigger's path filters to `context`.
+ */
+function preparePullRequest(context, options = {}) {
+    const source = context.pullRequest;
+    const origins = new WeakMap();
+    const skippedFiles = [];
+    const files = [];
+    if (source) {
+        const scanned = (0,scan_policy/* applyScanPolicy */.oj)(source.files, {
+            repoPath: context.repoPath,
+            ignore: options.ignore,
+            scan: options.scan,
+            diffContextSource: context.diffContextSource,
+            enforceChangedLineBudget: context.explicitFileTargets !== true,
+            alwaysScan: options.alwaysScan,
+            skipHunks: options.skipHunks,
+        });
+        skippedFiles.push(...scanned.skippedFiles);
+        for (const change of scanned.files) {
+            const patterns = options.slicing?.filePatterns;
+            if ((0,src_diff/* classifyFile */.TX)(change.filename, patterns) === 'skip') {
+                const pattern = patterns?.find((p) => (0,src_diff/* classifyFile */.TX)(change.filename, [p]) === 'skip')?.pattern;
+                skippedFiles.push({ filename: change.filename, reason: 'pattern', pattern });
+                continue;
+            }
+            const status = STATUS[change.status] ?? 'modified';
+            const diff = (0,src_diff/* parseFileDiff */.jx)(change.filename, change.patch, status);
+            if (diff.hunks.length === 0 || diff.hunks.every((h) => h.newCount === 0 && h.oldCount === 0)) {
+                skippedFiles.push({ filename: change.filename, reason: 'builtin' });
+                continue;
+            }
+            const path = change.filename;
+            // Reading the file costs time, so do it only when a reviewer asks.
+            let newLines;
+            const loadNewLines = () => newLines === undefined
+                ? (newLines = status === 'removed' ? null : (0,src_diff/* readSourceFileLines */.Lh)(context.repoPath, path, context.diffContextSource))
+                : newLines;
+            const reviewed = options.skipHunks?.get(path);
+            const hunks = diff.hunks.map((hunk, index) => {
+                const view = {
+                    oldStart: hunk.oldStart,
+                    oldCount: hunk.oldCount,
+                    newStart: hunk.newStart,
+                    newCount: hunk.newCount,
+                    ...(hunk.header ? { header: hunk.header } : {}),
+                    lines: hunk.lines,
+                    reviewedBefore: reviewed?.has(index) ?? false,
+                };
+                origins.set(view, { path, index, hunk });
+                return view;
+            });
+            const readNewLines = () => {
+                if (status === 'removed')
+                    return [];
+                const lines = loadNewLines();
+                if (!lines)
+                    throw new Error(`Warden cannot read ${path} at the head commit`);
+                return lines;
+            };
+            files.push({
+                path,
+                status,
+                language: (0,src_diff/* detectLanguage */.od)(path),
+                hunks,
+                before: async () => (status === 'added' ? undefined : rebuildOldFile(path, readNewLines(), diff.hunks, change.patch, status === 'removed')),
+                after: async () => (status === 'removed' ? undefined : readNewLines().join('\n')),
+            });
+        }
+    }
+    const pr = {
+        title: source?.title ?? '',
+        body: source?.body ?? null,
+        base: { ref: source?.baseBranch ?? '', sha: source?.baseSha ?? '' },
+        head: { ref: source?.headBranch ?? '', sha: source?.headSha ?? '' },
+        files,
+        scheduled: context.eventType === 'schedule',
+    };
+    return { pr, skippedFiles, origins };
+}
+
+// EXTERNAL MODULE: external "node:child_process"
+var external_node_child_process_ = __webpack_require__(31421);
+// EXTERNAL MODULE: external "node:fs"
+var external_node_fs_ = __webpack_require__(73024);
+// EXTERNAL MODULE: external "node:path"
+var external_node_path_ = __webpack_require__(76760);
+// EXTERNAL MODULE: external "node:util"
+var external_node_util_ = __webpack_require__(57975);
+// EXTERNAL MODULE: ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/schemas.js + 7 modules
+var schemas = __webpack_require__(51737);
+// EXTERNAL MODULE: ./src/skills/loader.ts
+var loader = __webpack_require__(34691);
+// EXTERNAL MODULE: ./src/triggers/matcher.ts
+var matcher = __webpack_require__(49431);
+// EXTERNAL MODULE: ./src/utils/index.ts + 1 modules
+var utils = __webpack_require__(82272);
+// EXTERNAL MODULE: ./src/utils/exec.ts
+var exec = __webpack_require__(82224);
+// EXTERNAL MODULE: ./src/utils/path.ts
+var utils_path = __webpack_require__(60702);
+// EXTERNAL MODULE: ./src/sdk/integrity-gate.ts
+var integrity_gate = __webpack_require__(46967);
+// EXTERNAL MODULE: ./src/sdk/post-process.ts
+var post_process = __webpack_require__(10048);
+// EXTERNAL MODULE: ./src/sdk/extract.ts
+var extract = __webpack_require__(29709);
+// EXTERNAL MODULE: ./src/sdk/retry.ts
+var sdk_retry = __webpack_require__(2022);
+// EXTERNAL MODULE: ./src/sdk/runtimes/index.ts + 1 modules
+var runtimes = __webpack_require__(23473);
+// EXTERNAL MODULE: ./src/sdk/types.ts
+var sdk_types = __webpack_require__(88973);
+;// CONCATENATED MODULE: ./src/sdk/reviewer/toolkit.ts
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/** An empty ledger for one reviewer run. */
+function emptyLedger() {
+    return {
+        agentUsage: [],
+        auxiliaryUsage: [],
+        slices: [],
+        gate: { ran: false, skippedSlices: 0, pushScoped: false },
+        plannedSlices: new Map(),
+        sliceCalls: 0,
+        verifierRejections: [],
+        responseModels: [],
+    };
+}
+const AnswerSchema = schemas/* object */.Ikc({ answer: schemas/* string */.YjP() });
+/** Error codes for agent runs that did not succeed. Other statuses are `sdk_error`. */
+const AGENT_STATUS_CODES = {
+    turn_limit: 'max_turns',
+    provider_error: 'provider_unavailable',
+    auth_error: 'auth_failed',
+    aborted: 'aborted',
+};
+const MAX_SEARCH_MATCHES = 200;
+const MAX_READ_BYTES = 1_048_576;
+const SEARCH_MAX_BUFFER = 16 * 1024 * 1024;
+function git(repoPath, args, maxBuffer = MAX_READ_BYTES * 2) {
+    const result = (0,external_node_child_process_.spawnSync)('git', args, {
+        cwd: repoPath,
+        encoding: 'utf-8',
+        env: { ...process.env, ...exec/* GIT_NON_INTERACTIVE_ENV */.OO },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer,
+    });
+    return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', error: result.error };
+}
+/** The path relative to the repo root, or undefined when it points outside the repo. */
+function repoRelative(repoPath, path) {
+    const root = (0,external_node_path_.resolve)(repoPath);
+    const relativePath = (0,utils_path/* normalizePath */.Fd)((0,external_node_path_.relative)(root, (0,external_node_path_.resolve)(root, path)));
+    return (0,utils_path/* isRepoRelativePath */.Ms)(relativePath) ? relativePath : undefined;
+}
+function readWorkingTreeFile(repoPath, path) {
+    const full = (0,external_node_path_.join)(repoPath, path);
+    if (!(0,external_node_fs_.existsSync)(full) || !(0,external_node_fs_.statSync)(full).isFile())
+        return { ok: false, reason: 'not_found' };
+    // A symlink can point outside the repo, so check where the file really is.
+    if (repoRelative((0,external_node_fs_.realpathSync)(repoPath), (0,external_node_fs_.realpathSync)(full)) === undefined) {
+        return { ok: false, reason: 'outside_repo' };
+    }
+    if ((0,external_node_fs_.statSync)(full).size > MAX_READ_BYTES)
+        return { ok: false, reason: 'too_large' };
+    return { ok: true, text: (0,external_node_fs_.readFileSync)(full, 'utf-8') };
+}
+const AGENT_SYSTEM_PROMPT = `<role>
+You are a Warden reviewer agent. Use read-only tools to inspect the repository. Never change files.
+</role>`;
+/** Fallback criteria for `warden.verify` when no skill is named. */
+function genericVerificationSkill(plugin) {
+    return {
+        name: plugin.name,
+        description: `Findings from the ${plugin.name} reviewer`,
+        prompt: 'Keep findings that describe a real, concrete problem in the changed code.',
+    };
+}
+/** Rebuild a raw diff hunk for a slice a plugin made itself. */
+function diffHunkOf(slice) {
+    const header = slice.header ? ` ${slice.header}` : '';
+    const range = `@@ -${slice.oldStart},${slice.oldCount} +${slice.newStart},${slice.newCount} @@${header}`;
+    return {
+        oldStart: slice.oldStart,
+        oldCount: slice.oldCount,
+        newStart: slice.newStart,
+        newCount: slice.newCount,
+        ...(slice.header ? { header: slice.header } : {}),
+        content: [range, ...slice.lines].join('\n'),
+        lines: [...slice.lines],
+    };
+}
+function formatLogPart(part) {
+    return typeof part === 'string' ? part : (0,external_node_util_.inspect)(part, { depth: 4, breakLength: Infinity });
+}
+/** Give each finding an id so verification and reporting can track it. */
+function withFindingIds(findings) {
+    return findings.map((finding) => ({ ...finding, id: finding.id ?? (0,extract/* generateShortId */.jd)() }));
+}
+/** What `warden.runSkill` reports for a slice the skill's agent ran on. */
+function skillResultOf(result) {
+    if (result.failed) {
+        return { status: 'failed', code: result.failureCode ?? 'unknown', message: result.failureMessage ?? 'unknown error' };
+    }
+    if (result.extractionFailed) {
+        const message = result.extractionError ?? 'unknown extraction error';
+        return { status: 'failed', code: (0,errors/* mapExtractionErrorCode */.bk)(result.extractionError), message };
+    }
+    return { status: 'reviewed', findings: result.findings };
+}
+/** Build the `warden` toolkit for one reviewer run. */
+function createToolkit(input) {
+    const { plugin, context, runner, ledger } = input;
+    const runtimeName = runner.runtime ?? 'pi';
+    const skills = new Map([...(input.skills ?? [])].map(([name, skill]) => [name, Promise.resolve(skill)]));
+    const filesByPath = new Map(input.files.map((file) => [file.path, file]));
+    const sliceHunks = new WeakMap();
+    const gates = new Map();
+    let sliceOrder = 0;
+    let reviewStarted = false;
+    const progress = new Map();
+    // Slices a plugin made itself are not planned, so count at least the ones started.
+    const plannedFor = (path, started) => Math.max(ledger.plannedSlices.get(path) ?? 0, started);
+    const concurrency = runner.parallel === false ? 1 : runner.concurrency ?? sdk_types/* DEFAULT_ANALYSIS_CONCURRENCY */.R;
+    const queue = runner.analysisQueue ?? new utils/* AsyncWorkQueue */.Z_(concurrency);
+    const queued = (work) => queue.run(work, { signal: runner.abortController?.signal });
+    const ignored = (path) => (0,scan_policy/* isIgnoredPath */.wY)(path, runner.ignore)
+        || (input.filters?.ignorePaths ?? []).some((pattern) => (0,matcher/* matchGlob */.sB)(pattern, path));
+    const resolveSkill = (name) => {
+        let skill = skills.get(name);
+        if (!skill) {
+            const shipped = plugin.root ? (0,external_node_path_.join)(plugin.root, 'skills', name) : undefined;
+            skill = shipped && (0,external_node_fs_.existsSync)((0,external_node_path_.join)(shipped, 'SKILL.md'))
+                ? (0,loader/* resolveSkillAsync */.Cy)(shipped)
+                : (0,loader/* resolveSkillAsync */.Cy)(name);
+            skills.set(name, skill);
+        }
+        return skill;
+    };
+    const models = {
+        agent: { model: runner.model, maxTurns: runner.maxTurns, effort: runner.effort },
+        auxiliary: { model: runner.auxiliaryModel, effort: runner.auxiliaryEffort },
+    };
+    const prContext = context.pullRequest
+        ? {
+            repository: context.repository.fullName,
+            changedFiles: context.pullRequest.number !== 0 ? context.pullRequest.files.map((f) => f.filename) : [],
+            title: context.pullRequest.title,
+            body: context.pullRequest.body,
+            maxContextFiles: runner.maxContextFiles,
+        }
+        : undefined;
+    // Auth and provider failures count toward the run's shared stop switch, as they do in the built-in loop.
+    const recordingProviderFailures = async (work) => {
+        try {
+            return await work();
+        }
+        catch (error) {
+            const { code, message } = (0,errors/* classifyError */.fe)(error);
+            if (code === 'auth_failed' || code === 'provider_unavailable') {
+                runner.circuitBreaker?.recordFailure(code, (0,errors/* sanitizeErrorMessage */.$w)(message));
+            }
+            throw error;
+        }
+    };
+    const originOf = (file, hunk, tool) => {
+        const origin = input.origins.get(hunk);
+        if (!origin || origin.path !== file.path) {
+            throw new Error(`warden.${tool}: hunks must come from pr.files (got one for ${file.path})`);
+        }
+        return origin;
+    };
+    const throwIfStopped = () => {
+        const reason = runner.circuitBreaker?.reason;
+        if (reason)
+            throw new errors/* SkillRunnerError */.cy(reason.message, { code: reason.code });
+        if (runner.abortController?.signal.aborted)
+            throw new errors/* SkillRunnerError */.cy('Review aborted', { code: 'aborted' });
+    };
+    return {
+        options: input.options,
+        models,
+        settings: input.settings,
+        async readFile(path) {
+            const relative = repoRelative(context.repoPath, path);
+            if (relative === undefined)
+                return { ok: false, reason: 'outside_repo' };
+            if (ignored(relative))
+                return { ok: false, reason: 'ignored' };
+            const source = context.diffContextSource ?? { type: 'working-tree' };
+            if (source.type === 'working-tree')
+                return readWorkingTreeFile(context.repoPath, relative);
+            const spec = source.type === 'git-index' ? `:${relative}` : `${source.ref}:${relative}`;
+            const type = git(context.repoPath, ['cat-file', '-t', spec]);
+            if (type.status !== 0 && type.stderr.includes('does not exist'))
+                return { ok: false, reason: 'not_found' };
+            if (type.status !== 0)
+                throw new Error(`warden.readFile: git cat-file ${spec} failed: ${type.stderr.trim()}`);
+            if (type.stdout.trim() !== 'blob')
+                return { ok: false, reason: 'not_found' };
+            const size = git(context.repoPath, ['cat-file', '-s', spec]);
+            if (Number(size.stdout.trim()) > MAX_READ_BYTES)
+                return { ok: false, reason: 'too_large' };
+            const shown = git(context.repoPath, ['cat-file', 'blob', spec]);
+            if (shown.status !== 0)
+                throw new Error(`warden.readFile: git cat-file ${spec} failed: ${shown.stderr.trim()}`);
+            return { ok: true, text: shown.stdout };
+        },
+        async search(text) {
+            if (text.length === 0)
+                throw new Error('warden.search: text must not be empty');
+            const source = context.diffContextSource;
+            const args = ['grep', '-n', '-I', '-F', '--no-color', '-e', text];
+            if (source?.type === 'git-index')
+                args.splice(1, 0, '--cached');
+            if (source?.type === 'git-ref')
+                args.push(source.ref);
+            const result = git(context.repoPath, args, SEARCH_MAX_BUFFER);
+            // git grep exits 1 when nothing matches. Output past the buffer is cut, so keep what fit.
+            const cut = result.error !== undefined && 'code' in result.error && result.error.code === 'ENOBUFS';
+            if (result.status === 1 && !cut)
+                return { matches: [], truncated: false };
+            if (result.status !== 0 && !cut)
+                throw new Error(`warden.search: git grep failed: ${result.stderr.trim() || result.error?.message}`);
+            const rows = result.stdout.split('\n');
+            if (cut)
+                rows.pop();
+            const prefix = source?.type === 'git-ref' ? `${source.ref}:` : '';
+            const matches = [];
+            let truncated = cut;
+            for (const row of rows) {
+                const line = row.startsWith(prefix) ? row.slice(prefix.length) : row;
+                const match = /^(.+?):(\d+):(.*)$/.exec(line);
+                if (!match?.[1] || !match[2] || ignored(match[1]))
+                    continue;
+                if (matches.length >= MAX_SEARCH_MATCHES) {
+                    truncated = true;
+                    break;
+                }
+                matches.push({ path: match[1], line: Number(match[2]), text: match[3] ?? '' });
+            }
+            return { matches, truncated };
+        },
+        ask(question, options = {}) {
+            return recordingProviderFailures(async () => {
+                const model = options.model ?? runner.auxiliaryModel;
+                const result = await queued(async () => {
+                    // Check again once a slot opens: the run may have stopped while this call waited.
+                    throwIfStopped();
+                    return (0,runtimes/* getRuntime */.fr)(runtimeName).runAuxiliary({
+                        task: 'reviewer_ask',
+                        agentName: plugin.name,
+                        apiKey: runner.apiKey,
+                        prompt: question,
+                        schema: AnswerSchema,
+                        model,
+                        effort: options.effort ?? runner.auxiliaryEffort,
+                        maxRetries: runner.auxiliaryMaxRetries,
+                    });
+                });
+                ledger.auxiliaryUsage.push({ agent: 'ask', usage: result.usage, model, runtime: runtimeName });
+                if (!result.success) {
+                    if ((0,errors/* isAuthenticationErrorMessage */.Ip)(result.error)) {
+                        throw new errors/* WardenAuthenticationError */.Aq(undefined, { runtime: runtimeName });
+                    }
+                    const code = (0,errors/* isProviderUnavailableMessage */.B6)(result.error) ? 'provider_unavailable' : 'sdk_error';
+                    throw new errors/* SkillRunnerError */.cy(`warden.ask failed: ${result.error}`, { code });
+                }
+                return result.data.answer;
+            });
+        },
+        async runAgent(prompt, options = {}) {
+            return sentry/* Sentry.startSpan */.sQ.startSpan({ op: 'reviewer.run_agent', name: `run agent ${plugin.name}`, attributes: { 'warden.plugin.name': plugin.name } }, () => queued(() => recordingProviderFailures(async () => {
+                const runtime = (0,runtimes/* getRuntime */.fr)(runtimeName);
+                const systemPrompt = options.system ? `${AGENT_SYSTEM_PROMPT}\n\n${options.system}` : AGENT_SYSTEM_PROMPT;
+                const retry = { ...sdk_retry/* DEFAULT_RETRY_CONFIG */.cI, ...runner.retry };
+                let lastError;
+                for (let attempt = 0; attempt <= retry.maxRetries; attempt++) {
+                    throwIfStopped();
+                    try {
+                        const { result, authError } = await runtime.runSkill({
+                            apiKey: runner.apiKey,
+                            systemPrompt,
+                            userPrompt: prompt,
+                            repoPath: context.repoPath,
+                            skillName: `${plugin.name}:agent`,
+                            skillRoot: plugin.root,
+                            options: {
+                                model: options.model ?? runner.model,
+                                maxTurns: capTurns(options.maxTurns, runner.maxTurns),
+                                effort: options.effort ?? runner.effort,
+                                abortController: runner.abortController,
+                            },
+                            providerOptions: (0,runtimes/* getRuntimeProviderOptions */.g_)(runtimeName, {
+                                pathToClaudeCodeExecutable: runner.pathToClaudeCodeExecutable,
+                            }),
+                        });
+                        if (authError)
+                            throw new errors/* WardenAuthenticationError */.Aq(authError, { runtime: runtimeName });
+                        if (!result)
+                            throw new errors/* SkillRunnerError */.cy('Agent returned no result', { code: 'sdk_error' });
+                        ledger.agentUsage.push(result.usage);
+                        if (result.responseModel)
+                            ledger.responseModels.push(result.responseModel);
+                        if (result.status === 'success') {
+                            runner.circuitBreaker?.recordSuccess();
+                            return result.text;
+                        }
+                        if (result.errors.some(errors/* isAuthenticationErrorMessage */.Ip)) {
+                            throw new errors/* WardenAuthenticationError */.Aq(undefined, { runtime: runtimeName });
+                        }
+                        const message = `Agent run failed: ${result.errors.join('; ') || result.status}`;
+                        if (result.status === 'provider_error' && attempt < retry.maxRetries) {
+                            lastError = new errors/* SkillRunnerError */.cy(message, { code: 'provider_unavailable' });
+                        }
+                        else {
+                            throw new errors/* SkillRunnerError */.cy(message, { code: AGENT_STATUS_CODES[result.status] ?? 'sdk_error' });
+                        }
+                    }
+                    catch (error) {
+                        if (!(0,errors/* isRetryableError */.$d)(error) || attempt >= retry.maxRetries)
+                            throw error;
+                        lastError = error;
+                    }
+                    await (0,sdk_retry/* sleep */.yy)((0,sdk_retry/* calculateRetryDelay */.gE)(attempt, retry), runner.abortController?.signal);
+                }
+                throw lastError;
+            })));
+        },
+        async runSkill(name, slice) {
+            const skill = await resolveSkill(name);
+            const file = filesByPath.get(slice.path);
+            if (!file)
+                throw new Error(`warden.runSkill: ${slice.path} is not a file in pr.files`);
+            const hunk = sliceHunks.get(slice) ?? diffHunkOf(slice);
+            const hunkCtx = (0,src_diff/* expandHunkContext */.Qp)(context.repoPath, file.path, hunk, {
+                contextLines: runner.contextLines,
+                contentSource: context.diffContextSource,
+            });
+            let gate = gates.get(skill.name);
+            if (!gates.has(skill.name))
+                gates.set(skill.name, (gate = (0,integrity_gate/* createIntegrityGate */.H8)(skill, context)));
+            if (gate) {
+                ledger.gate.ran = true;
+                ledger.gate.pushScoped ||= gate.pushScoped;
+            }
+            if (gate && !gate.keep(hunkCtx)) {
+                ledger.gate.skippedSlices++;
+                // A skipped slice is not reviewed, so it does not count toward the file's progress.
+                const planned = ledger.plannedSlices.get(file.path);
+                if (planned !== undefined)
+                    ledger.plannedSlices.set(file.path, planned - 1);
+                return { status: 'skipped', reason: 'not_relevant' };
+            }
+            const order = sliceOrder++;
+            ledger.sliceCalls++;
+            const lineRange = (0,analyze/* formatHunkLineRange */.tA)(hunkCtx);
+            const abortController = runner.abortController;
+            const callbacks = runner.callbacks;
+            const fileIndex = input.files.indexOf(file);
+            if (!reviewStarted) {
+                reviewStarted = true;
+                callbacks?.onReviewStart?.(input.files.flatMap((f) => {
+                    const slices = ledger.plannedSlices.get(f.path);
+                    return slices ? [{ filename: f.path, chunks: slices }] : [];
+                }));
+            }
+            return queue.run(async () => {
+                if (abortController?.signal.aborted) {
+                    return { status: 'failed', code: 'aborted', message: 'The run stopped before this slice was reviewed' };
+                }
+                const done = progress.get(file.path) ?? { started: 0, finished: 0 };
+                progress.set(file.path, done);
+                const number = ++done.started;
+                if (number === 1)
+                    callbacks?.onFileStart?.(file.path, fileIndex, input.files.length);
+                callbacks?.onHunkStart?.(file.path, number, plannedFor(file.path, number), lineRange);
+                const startedAt = Date.now();
+                const result = await (0,analyze/* analyzeHunk */.JR)(skill, hunkCtx, context.repoPath, runner, {
+                    lineRange,
+                    onLargePrompt: callbacks?.onLargePrompt && ((range, chars, tokens) => callbacks.onLargePrompt?.(file.path, range, chars, tokens)),
+                    onPromptSize: callbacks?.onPromptSize && ((range, system, user, total, tokens) => callbacks.onPromptSize?.(file.path, range, system, user, total, tokens)),
+                    onRetry: callbacks?.onRetry && ((range, attempt, max, error, delay) => callbacks.onRetry?.(file.path, range, attempt, max, error, delay)),
+                    onExtractionFailure: callbacks?.onExtractionFailure && ((range, error, preview) => callbacks.onExtractionFailure?.(file.path, range, error, preview)),
+                    onExtractionResult: callbacks?.onExtractionResult && ((range, count, method) => callbacks.onExtractionResult?.(file.path, range, count, method)),
+                    onHunkFailed: callbacks?.onHunkFailed && ((range, error) => callbacks.onHunkFailed?.(file.path, range, error)),
+                }, prContext).catch((error) => {
+                    // A thrown error ends the whole run, so stop the other slices too.
+                    abortController?.abort();
+                    throw error;
+                });
+                (0,analyze/* attachElapsedTime */.h8)(result.findings, callbacks?.skillStartTime);
+                ledger.slices.push({ order, filename: file.path, lineRange, result, startedAt, durationMs: Date.now() - startedAt });
+                if (result.auxiliaryUsage)
+                    ledger.auxiliaryUsage.push(...result.auxiliaryUsage);
+                if (result.responseModel)
+                    ledger.responseModels.push(result.responseModel);
+                callbacks?.onHunkComplete?.(file.path, number, result.findings, result.usage);
+                callbacks?.onChunkComplete?.({
+                    filename: file.path,
+                    model: runner.model,
+                    index: number,
+                    total: plannedFor(file.path, number),
+                    lineRange,
+                    findings: result.findings,
+                    usage: result.usage,
+                    durationMs: Date.now() - startedAt,
+                    failed: result.failed && result.failureCode !== 'aborted',
+                    extractionFailed: result.extractionFailed,
+                    failureCode: result.failureCode,
+                    failureMessage: result.failureMessage,
+                    extractionError: result.extractionError,
+                    extractionPreview: result.extractionPreview,
+                    auxiliaryUsage: result.auxiliaryUsage,
+                    trace: result.trace,
+                });
+                done.finished++;
+                if (done.finished === plannedFor(file.path, number))
+                    callbacks?.onFileComplete?.(file.path, fileIndex, input.files.length);
+                return skillResultOf(result);
+            }, { delayMs: runner.parallel === false ? 0 : runner.batchDelayMs, signal: abortController?.signal });
+        },
+        slice(file, hunks = file.hunks) {
+            const raw = hunks.map((hunk) => originOf(file, hunk, 'slice').hunk);
+            const coalesce = runner.slicing?.coalesce;
+            const split = (0,src_diff/* splitLargeHunks */.PQ)(raw, { maxSliceSize: coalesce?.maxSliceSize });
+            const merged = coalesce?.enabled === false
+                ? split
+                : (0,src_diff/* coalesceHunks */.x$)(split, { maxGapLines: coalesce?.maxGapLines, maxSliceSize: coalesce?.maxSliceSize });
+            if (merged.length > 0)
+                ledger.plannedSlices.set(file.path, (ledger.plannedSlices.get(file.path) ?? 0) + merged.length);
+            return merged.map((hunk) => {
+                const slice = {
+                    path: file.path,
+                    oldStart: hunk.oldStart,
+                    oldCount: hunk.oldCount,
+                    newStart: hunk.newStart,
+                    newCount: hunk.newCount,
+                    ...(hunk.header ? { header: hunk.header } : {}),
+                    lines: hunk.lines,
+                };
+                sliceHunks.set(slice, hunk);
+                return slice;
+            });
+        },
+        async verify(findings, skillName = plugin.skill) {
+            const candidates = withFindingIds(findings);
+            if (runner.postProcessFindings === false || candidates.length === 0)
+                return candidates;
+            const skill = skillName ? await resolveSkill(skillName) : genericVerificationSkill(plugin);
+            const processed = await (0,post_process/* postProcessFindings */.y)(candidates, {
+                skill,
+                repoPath: context.repoPath,
+                apiKey: runner.apiKey,
+                runtime: runner.runtime,
+                auxiliaryModel: runner.auxiliaryModel,
+                auxiliaryEffort: runner.auxiliaryEffort,
+                synthesisModel: runner.synthesisModel,
+                auxiliaryMaxRetries: runner.auxiliaryMaxRetries,
+                verifyFindings: input.settings.verification.enabled,
+                maxTurns: runner.maxTurns,
+                abortController: runner.abortController,
+                pathToClaudeCodeExecutable: runner.pathToClaudeCodeExecutable,
+                prContext,
+                onFindingProcessing: runner.callbacks?.onFindingProcessing,
+            });
+            ledger.auxiliaryUsage.push(...processed.auxiliaryUsage);
+            if (processed.verifierRejections)
+                ledger.verifierRejections.push(processed.verifierRejections);
+            return processed.findings;
+        },
+        log(...parts) {
+            const line = parts.map(formatLogPart).join(' ');
+            sentry/* logger */.vF.info(line, { 'warden.plugin.name': plugin.name });
+            input.onLog?.(line);
+        },
+        spent() {
+            const { inputTokens, outputTokens, costUSD } = ledgerUsage(ledger);
+            return { inputTokens, outputTokens, costUSD };
+        },
+    };
+}
+/**
+ * The turn limit for one agent loop. The configured `maxTurns` (trigger, then
+ * plugin section, then `[defaults]`) is a ceiling: a plugin may ask for fewer
+ * turns, never more.
+ */
+function capTurns(requested, configured) {
+    if (requested === undefined)
+        return configured;
+    return configured === undefined ? requested : Math.min(requested, configured);
+}
+/** Everything a reviewer has spent on models so far, from its ledger. */
+function ledgerUsage(ledger) {
+    return (0,usage/* aggregateUsage */.Z$)([
+        ...ledger.agentUsage,
+        ...ledger.auxiliaryUsage.map((entry) => entry.usage),
+        // A slice's own auxiliary usage is already in auxiliaryUsage.
+        ...ledger.slices.map((slice) => slice.result.usage),
+    ]);
+}
+
+;// CONCATENATED MODULE: ./src/sdk/reviewer/run.ts
+
+
+
+
+
+
+
+
+
+/** Summary for a run with nothing left to review. */
+function emptyRunSummary(hunkGate) {
+    return (hunkGate?.skippedHunks ?? 0) > 0
+        ? 'No changes matched the skill gate'
+        : 'No code changes to analyze';
+}
+/** Keep findings that point into a reviewed file. Returns the kept findings and how many were dropped. */
+function keepFindingsInFiles(findings, paths) {
+    const kept = [];
+    let dropped = 0;
+    for (const finding of findings) {
+        if (finding.location && !paths.has(finding.location.path)) {
+            dropped++;
+            continue;
+        }
+        const extra = finding.additionalLocations?.filter((location) => paths.has(location.path));
+        kept.push(extra && extra.length !== finding.additionalLocations?.length
+            ? { ...finding, additionalLocations: extra.length > 0 ? extra : undefined }
+            : finding);
+    }
+    return { kept, dropped };
+}
+/** Validate the findings a reviewer returned, so a plugin bug fails the run instead of a comment. */
+function validateFindings(plugin, findings) {
+    if (!Array.isArray(findings)) {
+        throw new errors/* SkillRunnerError */.cy(`Warden plugin "${plugin.name}" review must return { findings: [...] }`, { code: 'sdk_error' });
+    }
+    return withFindingIds(findings).map((finding, index) => {
+        const parsed = types/* FindingSchema */.p_.safeParse(finding);
+        if (!parsed.success) {
+            throw new errors/* SkillRunnerError */.cy(`Warden plugin "${plugin.name}" returned an invalid finding at index ${index}: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`, { code: 'sdk_error' });
+        }
+        return parsed.data;
+    });
+}
+/** Count hunks the reviewer was given but left out of `covered`, ignoring hunks reviewed before. */
+function countUncovered(pr, covered) {
+    if (!covered)
+        return 0;
+    const seen = new Set(covered.flatMap((file) => file.hunks));
+    let uncovered = 0;
+    for (const file of pr.files) {
+        for (const hunk of file.hunks) {
+            if (!seen.has(hunk) && !hunk.reviewedBefore)
+                uncovered++;
+        }
+    }
+    return uncovered;
+}
+/** Turn one reviewed slice into the failure entry the report lists, if it failed. */
+function sliceFailure(slice) {
+    const { result, filename, lineRange } = slice;
+    if (result.failed && result.failureCode !== 'aborted') {
+        return {
+            type: 'analysis',
+            filename,
+            lineRange,
+            code: result.failureCode ?? 'unknown',
+            message: result.failureMessage ?? 'unknown error',
+            ...(result.attempts !== undefined ? { attempts: result.attempts } : {}),
+        };
+    }
+    if (result.extractionFailed) {
+        return {
+            type: 'extraction',
+            filename,
+            lineRange,
+            code: (0,errors/* mapExtractionErrorCode */.bk)(result.extractionError),
+            message: result.extractionError ?? 'unknown extraction error',
+            ...(result.extractionPreview !== undefined ? { preview: result.extractionPreview } : {}),
+        };
+    }
+    return undefined;
+}
+/**
+ * Per-file timing and usage for the report, from the slices reviewed in each
+ * file. A reviewer that made no slices lists every file it was given; a skill
+ * that made none lists no files, as a skill run always has.
+ */
+function fileEntries(pr, ledger, skillReviewer) {
+    const touched = pr.files.filter((file) => ledger.plannedSlices.has(file.path) || ledger.slices.some((c) => c.filename === file.path));
+    if (touched.length === 0)
+        return skillReviewer ? [] : pr.files.map((file) => ({ filename: file.path }));
+    return touched.map((file) => {
+        const slices = ledger.slices.filter((slice) => slice.filename === file.path);
+        if (slices.length === 0)
+            return { filename: file.path, durationMs: 0 };
+        const start = Math.min(...slices.map((slice) => slice.startedAt));
+        const end = Math.max(...slices.map((slice) => slice.startedAt + slice.durationMs));
+        return { filename: file.path, durationMs: end - start, usage: (0,usage/* aggregateUsage */.Z$)(slices.map((slice) => slice.result.usage)) };
+    });
+}
+/**
+ * Review a pull request with one reviewer and return its report, so the rest
+ * of Warden (comments, check runs, dedupe, incremental review) treats every
+ * reviewer the same. Warden applies ignore rules and size limits before the
+ * reviewer runs, and checks its findings and drops ones that point outside
+ * the reviewed files after it returns. The caller applies trigger path
+ * filters to `context`. When every slice the agent tried failed, the outcome
+ * has a `failure` and its report has no findings.
+ */
+async function reviewWith(plugin, context, options = {}) {
+    const pluginOptions = (0,dist/* parseWardenPluginOptions */.SW)(plugin, options.pluginOptions);
+    if (options.captureTraces) {
+        (0,sentry/* ensureLocalTracing */.G_)();
+    }
+    const attributes = {
+        'gen_ai.agent.name': plugin.name,
+        ...(options.skillReviewer ? {} : { 'warden.plugin.name': plugin.name }),
+        ...(options.pluginVersion ? { 'warden.plugin.version': options.pluginVersion } : {}),
+        ...(options.triggerName ? { 'warden.trigger.name': options.triggerName } : {}),
+        'warden.file.count': context.pullRequest?.files.length ?? 0,
+    };
+    const run = async (span) => {
+        const startTime = Date.now();
+        const runner = { ...options, abortController: options.abortController ?? new AbortController() };
+        const prepared = preparePullRequest(context, {
+            ignore: options.ignore,
+            scan: options.scan,
+            slicing: options.slicing,
+            skipHunks: options.skipHunks,
+            alwaysScan: options.alwaysScan,
+        });
+        const { pr } = prepared;
+        const settings = { ...options.settings, verification: { enabled: options.verifyFindings !== false } };
+        const ledger = emptyLedger();
+        const runtime = options.runtime ?? 'pi';
+        const pluginBlock = (dropped, uncovered) => options.skillReviewer
+            ? {}
+            : { plugin: { name: plugin.name, ...(options.pluginVersion ? { version: options.pluginVersion } : {}), droppedFindings: dropped, uncoveredHunks: uncovered } };
+        const warden = createToolkit({
+            plugin,
+            options: pluginOptions,
+            context,
+            files: pr.files,
+            origins: prepared.origins,
+            filters: options.filters,
+            settings,
+            runner,
+            ledger,
+            skills: options.skills,
+            onLog: options.onLog,
+        });
+        const result = pr.files.length > 0 ? await plugin.review(pr, warden) : { findings: [] };
+        const findings = validateFindings(plugin, result?.findings);
+        const { kept, dropped } = keepFindingsInFiles(findings, new Set(pr.files.map((file) => file.path)));
+        if (dropped > 0)
+            warden.log(`Warden dropped ${dropped} findings that point outside the changed files`);
+        const uncoveredHunks = countUncovered(pr, result.covered);
+        const slices = [...ledger.slices].sort((a, b) => a.order - b.order);
+        const hunkFailures = slices.flatMap((slice) => sliceFailure(slice) ?? []);
+        const failedHunks = hunkFailures.filter((failure) => failure.type === 'analysis').length;
+        const failedExtractions = hunkFailures.length - failedHunks;
+        const traces = slices.flatMap((slice) => (slice.result.trace ? [slice.result.trace] : []));
+        const rejections = ledger.verifierRejections;
+        const auxiliaryUsage = (0,usage/* aggregateAuxiliaryUsage */.RL)(ledger.auxiliaryUsage);
+        const auxiliaryAttribution = (0,usage/* aggregateAuxiliaryUsageAttribution */.UN)(ledger.auxiliaryUsage);
+        const gate = ledger.gate;
+        const hunkGate = gate.ran ? { skippedHunks: gate.skippedSlices, pushScoped: gate.pushScoped } : undefined;
+        const files = fileEntries(pr, ledger, options.skillReviewer === true);
+        const usedModels = slices.length > 0 || ledger.agentUsage.length > 0 || ledger.auxiliaryUsage.length > 0;
+        // A plugin can review files with rules alone, so only an empty pr, or a skill whose
+        // agent never ran, counts as having nothing to review.
+        const reviewedNothing = pr.files.length === 0 || (options.skillReviewer === true && !usedModels);
+        const report = {
+            skill: plugin.name,
+            summary: reviewedNothing && kept.length === 0 ? emptyRunSummary(hunkGate) : (0,analyze/* generateSummary */.ur)(plugin.name, kept),
+            findings: kept,
+            usage: usedModels ? (0,usage/* aggregateUsage */.Z$)([...ledger.agentUsage, ...slices.map((slice) => slice.result.usage)]) : (0,usage/* emptyUsage */.ly)(),
+            durationMs: Date.now() - startTime,
+            model: (0,usage/* resolveResponseModel */.X5)(ledger.responseModels, options.model),
+            runtime,
+            ...(files.length > 0 && { files: buildFileReports(files, kept) }),
+            ...pluginBlock(dropped, uncoveredHunks),
+            ...(prepared.skippedFiles.length > 0 && { skippedFiles: prepared.skippedFiles }),
+            ...(hunkGate && { hunkGate }),
+            ...(failedHunks > 0 && { failedHunks }),
+            ...(failedExtractions > 0 && { failedExtractions }),
+            ...(hunkFailures.length > 0 && { hunkFailures }),
+            ...(options.captureTraces && traces.length > 0 && { traces }),
+            ...(auxiliaryUsage && { auxiliaryUsage }),
+            ...(auxiliaryAttribution && { auxiliaryUsageAttribution: auxiliaryAttribution }),
+            ...(rejections.length > 0 && {
+                verifierRejections: {
+                    count: rejections.reduce((total, r) => total + r.count, 0),
+                    reasons: rejections.flatMap((r) => r.reasons),
+                },
+            }),
+        };
+        span.setAttribute('warden.finding.count', kept.length);
+        if (!options.skillReviewer) {
+            span.setAttribute('warden.plugin.dropped_findings', dropped);
+            span.setAttribute('warden.plugin.uncovered_hunks', uncoveredHunks);
+        }
+        const rawFindings = slices.reduce((total, slice) => total + slice.result.findings.length, 0);
+        const reviewedSlices = ledger.sliceCalls;
+        const failed = rawFindings === 0 && kept.length === 0 && hunkFailures.length > 0
+            && (options.circuitBreaker?.reason !== undefined || hunkFailures.length === reviewedSlices);
+        if (failed) {
+            return { report, reviewedSlices, failure: { slices: reviewedSlices, hunkFailures, traces, scope: runner } };
+        }
+        (0,sentry/* emitSkillMetrics */.s7)(report);
+        return { report, reviewedSlices };
+    };
+    if (options.span) {
+        options.span.setAttributes(attributes);
+        return run(options.span);
+    }
+    return sentry/* Sentry.startSpan */.sQ.startSpan({ op: 'skill.run', name: `run ${plugin.name}`, attributes }, run);
+}
+/**
+ * Run a reviewer and return its report. Throws when the agent could not
+ * review anything, the same way a skill run always has.
+ */
+async function runReviewer(plugin, context, options = {}) {
+    const { report, failure } = await reviewWith(plugin, context, options);
+    if (failure) {
+        const error = (0,analyze/* allChunksFailedError */.H6)({
+            chunks: failure.slices,
+            failures: failure.hunkFailures.length,
+            findings: 0,
+            hunkFailures: failure.hunkFailures,
+            traces: failure.traces,
+            options,
+            scope: failure.scope,
+        });
+        if (error)
+            throw error;
+    }
+    return report;
+}
+
+
+/***/ }),
+
+/***/ 62363:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   U: () => (/* binding */ reviewSkill),
+/* harmony export */   p: () => (/* binding */ runSkill)
+/* harmony export */ });
+/* harmony import */ var _sentry_warden_plugin_api__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(21479);
+/* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(97712);
+/* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(98229);
+/* harmony import */ var _integrity_gate_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(46967);
+/* harmony import */ var _run_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(17042);
+
+
+
+
+
+/**
+ * The reviewer Warden runs for a SKILL.md skill. Every hook is a default, so
+ * a skill is reviewed by the same loop as a plugin that sets only `skill`.
+ */
+function skillReviewer(skill) {
+    return { ..._sentry_warden_plugin_api__WEBPACK_IMPORTED_MODULE_0__/* .defaultHooks */ .se, name: skill.name, skill: skill.name };
+}
+/**
+ * Review a pull request with one SKILL.md skill. When every slice the agent
+ * tried failed, the outcome has a `failure` instead of throwing, so the CLI
+ * can record it.
+ */
+async function reviewSkill(skill, context, options = {}) {
+    if (!context.pullRequest) {
+        throw new _errors_js__WEBPACK_IMPORTED_MODULE_2__/* .SkillRunnerError */ .cy('Pull request context required for skill execution');
+    }
+    const outcome = await (0,_run_js__WEBPACK_IMPORTED_MODULE_4__/* .reviewWith */ .lU)(skillReviewer(skill), context, {
+        ...options,
+        skills: new Map([[skill.name, skill]]),
+        alwaysScan: (0,_integrity_gate_js__WEBPACK_IMPORTED_MODULE_3__/* .integrityGateAlwaysScans */ .UD)(skill),
+        skillReviewer: true,
+    });
+    const report = { ...outcome.report };
+    const gate = (0,_integrity_gate_js__WEBPACK_IMPORTED_MODULE_3__/* .createIntegrityGate */ .H8)(skill, context);
+    if (gate && !report.hunkGate)
+        report.hunkGate = { skippedHunks: 0, pushScoped: gate.pushScoped };
+    if (outcome.reviewedSlices === 0 && report.findings.length === 0) {
+        report.summary = (0,_run_js__WEBPACK_IMPORTED_MODULE_4__/* .emptyRunSummary */ .xc)(report.hunkGate);
+    }
+    return { ...outcome, report };
+}
+/**
+ * Run one SKILL.md skill on a pull request and return its report. Throws
+ * when the agent could not review anything.
+ */
+async function runSkill(skill, context, options = {}) {
+    const { report, failure } = await reviewSkill(skill, context, options);
+    if (failure) {
+        const error = (0,_analyze_js__WEBPACK_IMPORTED_MODULE_1__/* .allChunksFailedError */ .H6)({ ...failure, chunks: failure.slices, failures: failure.hunkFailures.length, findings: 0, options });
+        if (error)
+            throw error;
+    }
+    return report;
+}
+
+
+/***/ }),
+
 /***/ 45452:
 /***/ ((module, __webpack_exports__, __webpack_require__) => {
 
 __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __webpack_async_result__) => { try {
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   RL: () => (/* reexport safe */ _usage_js__WEBPACK_IMPORTED_MODULE_3__.RL),
-/* harmony export */   X5: () => (/* reexport safe */ _usage_js__WEBPACK_IMPORTED_MODULE_3__.X5),
+/* harmony export */   Ui: () => (/* reexport safe */ _reviewer_skill_js__WEBPACK_IMPORTED_MODULE_12__.U),
 /* harmony export */   Z$: () => (/* reexport safe */ _usage_js__WEBPACK_IMPORTED_MODULE_3__.Z$),
-/* harmony export */   kV: () => (/* reexport safe */ _prepare_js__WEBPACK_IMPORTED_MODULE_8__.kV),
-/* harmony export */   pd: () => (/* reexport safe */ _analyze_js__WEBPACK_IMPORTED_MODULE_11__.pd),
-/* harmony export */   ur: () => (/* reexport safe */ _analyze_js__WEBPACK_IMPORTED_MODULE_11__.ur),
-/* harmony export */   xc: () => (/* reexport safe */ _prepare_js__WEBPACK_IMPORTED_MODULE_8__.xc),
-/* harmony export */   xy: () => (/* reexport safe */ _analyze_js__WEBPACK_IMPORTED_MODULE_11__.xy),
-/* harmony export */   yp: () => (/* reexport safe */ _post_process_js__WEBPACK_IMPORTED_MODULE_10__.y)
+/* harmony export */   pd: () => (/* reexport safe */ _reviewer_skill_js__WEBPACK_IMPORTED_MODULE_12__.p)
 /* harmony export */ });
 /* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(98229);
 /* harmony import */ var _auth_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(30640);
@@ -16272,10 +17246,12 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _verify_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(69835);
 /* harmony import */ var _post_process_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(10048);
 /* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(97712);
-/* harmony import */ var _local_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(55623);
-/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(23473);
-var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_local_js__WEBPACK_IMPORTED_MODULE_12__]);
-_local_js__WEBPACK_IMPORTED_MODULE_12__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
+/* harmony import */ var _reviewer_skill_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(62363);
+/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(17042);
+/* harmony import */ var _local_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(55623);
+/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(23473);
+var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_local_js__WEBPACK_IMPORTED_MODULE_14__]);
+_local_js__WEBPACK_IMPORTED_MODULE_14__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
 /**
  * SDK Runner - Main orchestration for skill execution.
  *
@@ -16312,6 +17288,9 @@ _local_js__WEBPACK_IMPORTED_MODULE_12__ = (__webpack_async_dependencies__.then ?
 
 
 // Re-export analysis functions
+
+
+
 
 
 // Re-export runtime registry and adapter contracts
@@ -16876,7 +17855,8 @@ function getRuntimeProviderOptions(name, options) {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   oj: () => (/* binding */ applyScanPolicy),
-/* harmony export */   vC: () => (/* binding */ getPrePatchFileSkip)
+/* harmony export */   vC: () => (/* binding */ getPrePatchFileSkip),
+/* harmony export */   wY: () => (/* binding */ isIgnoredPath)
 /* harmony export */ });
 /* unused harmony export getFileLimitSkip */
 /* harmony import */ var node_child_process__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(31421);
@@ -17015,6 +17995,10 @@ function ignoredByBuiltinOrUser(filename, config, includeBuiltins = true) {
             : { filename, reason: 'ignored:user', pattern };
     }
     return skip;
+}
+/** Whether built-in or user ignore rules exclude a repository path. */
+function isIgnoredPath(filename, config) {
+    return ignoredByBuiltinOrUser(filename, config) !== undefined;
 }
 function filePathFor(repoPath, filename) {
     const root = (0,node_path__WEBPACK_IMPORTED_MODULE_2__.resolve)(repoPath);
@@ -18068,10 +19052,11 @@ const ServiceDataProfileSchema = (/* unused pure expression or super */ null && 
 /* harmony export */   Cy: () => (/* binding */ resolveSkillAsync),
 /* harmony export */   OB: () => (/* binding */ isBuiltinSkillName),
 /* harmony export */   hl: () => (/* binding */ loadSkillFromMarkdown),
+/* harmony export */   pP: () => (/* binding */ resolvePackageRootCandidates),
 /* harmony export */   qA: () => (/* binding */ AGENT_MARKER_FILE),
 /* harmony export */   vN: () => (/* binding */ SkillLoaderError)
 /* harmony export */ });
-/* unused harmony exports SKILL_DIRECTORIES, BUILTIN_SKILL_DIRECTORIES, BUILTIN_SKILL_NAMES, AGENT_DIRECTORIES, resolveSkillPath, resolvePackageRootCandidates, clearSkillsCache, loadSkillFromFile, loadSkillsFromDirectory, discoverAllSkills, discoverAllAgents, resolveAgentAsync */
+/* unused harmony exports SKILL_DIRECTORIES, BUILTIN_SKILL_DIRECTORIES, BUILTIN_SKILL_NAMES, AGENT_DIRECTORIES, resolveSkillPath, clearSkillsCache, loadSkillFromFile, loadSkillsFromDirectory, discoverAllSkills, discoverAllAgents, resolveAgentAsync */
 /* harmony import */ var node_fs_promises__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(51455);
 /* harmony import */ var node_fs_promises__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_fs_promises__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(76760);
@@ -18736,6 +19721,158 @@ function countSeverity(reports, severity) {
     return reports.reduce((count, report) => count + report.findings.filter((f) => f.severity === severity).length, 0);
 }
 
+
+/***/ }),
+
+/***/ 39498:
+/***/ ((module) => {
+
+function webpackEmptyAsyncContext(req) {
+	// Here Promise.resolve().then() is used instead of new Promise() to prevent
+	// uncaught exception popping up in devtools
+	return Promise.resolve().then(() => {
+		var e = new Error("Cannot find module '" + req + "'");
+		e.code = 'MODULE_NOT_FOUND';
+		throw e;
+	});
+}
+webpackEmptyAsyncContext.keys = () => ([]);
+webpackEmptyAsyncContext.resolve = webpackEmptyAsyncContext;
+webpackEmptyAsyncContext.id = 39498;
+module.exports = webpackEmptyAsyncContext;
+
+/***/ }),
+
+/***/ 21479:
+/***/ ((__unused_webpack___webpack_module__, __webpack_exports__, __webpack_require__) => {
+
+
+// EXPORTS
+__webpack_require__.d(__webpack_exports__, {
+  se: () => (/* reexport */ defaultHooks),
+  is: () => (/* binding */ defineWardenPlugin),
+  SW: () => (/* binding */ parseWardenPluginOptions)
+});
+
+// EXTERNAL MODULE: external "node:fs"
+var external_node_fs_ = __webpack_require__(73024);
+// EXTERNAL MODULE: external "node:path"
+var external_node_path_ = __webpack_require__(76760);
+// EXTERNAL MODULE: external "node:url"
+var external_node_url_ = __webpack_require__(73136);
+;// CONCATENATED MODULE: ../warden-plugin-api/dist/review.js
+/**
+ * How Warden reviews a pull request when a plugin does not write its own
+ * `review`. Hunks an earlier run already reviewed are skipped here, not in
+ * `select`, so a custom `review` sees every hunk and decides for itself.
+ * Slices are reviewed at the same time; Warden limits how many model calls
+ * run at once.
+ */
+async function review(pr, warden) {
+    const slices = [];
+    for (const file of pr.files) {
+        const hunks = file.hunks.filter((hunk) => !hunk.reviewedBefore && this.select(hunk, file));
+        slices.push(...(await this.slice(file, hunks, warden)));
+    }
+    const found = await Promise.all(slices.map((slice) => this.reviewSlice(slice, warden)));
+    return { findings: await warden.verify(found.flat()) };
+}
+/** The hooks a plugin gets for each one it leaves out. */
+const defaultHooks = {
+    select() {
+        return true;
+    },
+    slice(file, hunks, warden) {
+        return warden.slice(file, hunks);
+    },
+    async reviewSlice(slice, warden) {
+        if (!this.skill) {
+            throw new Error(`Warden plugin "${this.name}" needs a skill, or its own reviewSlice or review.`);
+        }
+        const result = await warden.runSkill(this.skill, slice);
+        return result.status === 'reviewed' ? result.findings : [];
+    },
+    review,
+};
+//# sourceMappingURL=review.js.map
+;// CONCATENATED MODULE: ../warden-plugin-api/dist/index.js
+/**
+ * Contract between Warden and its plugins. A plugin is exactly one reviewer:
+ * Warden hands its `review` hook the pull request and a toolkit, and the
+ * reviewer returns findings. Every hook has a default, so a plugin sets only
+ * the hooks it wants to change. Plugins depend on this package, never on
+ * `@sentry/warden`, and this package depends on nothing.
+ */
+
+
+
+
+
+const HOOKS = ['select', 'slice', 'reviewSlice', 'review'];
+const NAME_RE = /^[a-z][a-z0-9-]*$/;
+/** The package directory for `root`: a directory as given, or the nearest one with a package.json above a file. */
+function rootPath(root) {
+    if (root === undefined)
+        return undefined;
+    const path = typeof root === 'string' && !root.startsWith('file:') ? root : (0,external_node_url_.fileURLToPath)(root);
+    if (!(0,external_node_fs_.existsSync)(path) || !(0,external_node_fs_.statSync)(path).isFile())
+        return path;
+    for (let dir = (0,external_node_path_.dirname)(path);; dir = (0,external_node_path_.dirname)(dir)) {
+        if ((0,external_node_fs_.existsSync)((0,external_node_path_.join)(dir, 'package.json')))
+            return dir;
+        if ((0,external_node_path_.dirname)(dir) === dir)
+            return (0,external_node_path_.dirname)(path);
+    }
+}
+/** Define and validate a Warden plugin, so a bad definition fails when its module loads. */
+function defineWardenPlugin(input) {
+    const label = `Warden plugin "${input.name}"`;
+    if (!NAME_RE.test(input.name)) {
+        throw new Error(`Warden plugin name ${JSON.stringify(input.name)} must be a lowercase identifier.`);
+    }
+    for (const hook of HOOKS) {
+        if (input[hook] !== undefined && typeof input[hook] !== 'function') {
+            throw new Error(`${label} ${hook} must be a function.`);
+        }
+    }
+    if (input.options !== undefined && typeof input.options?.parse !== 'function') {
+        throw new Error(`${label} options must have a parse method.`);
+    }
+    if (input.skill !== undefined && (typeof input.skill !== 'string' || input.skill.length === 0)) {
+        throw new Error(`${label} skill must be a skill name or path.`);
+    }
+    const root = rootPath(input.root);
+    return {
+        name: input.name,
+        ...(root !== undefined && { root }),
+        ...(input.options && { options: input.options }),
+        ...(input.skill !== undefined && { skill: input.skill }),
+        select: input.select ?? defaultHooks.select,
+        slice: input.slice ?? defaultHooks.slice,
+        reviewSlice: input.reviewSlice ?? defaultHooks.reviewSlice,
+        review: input.review ?? defaultHooks.review,
+    };
+}
+/**
+ * Check a plugin's raw `options` against its schema. Throws with the plugin
+ * name when the value is bad, or when a plugin with no schema gets options.
+ */
+function parseWardenPluginOptions(plugin, raw) {
+    if (!plugin.options) {
+        if (raw !== undefined && !(typeof raw === 'object' && raw !== null && Object.keys(raw).length === 0)) {
+            throw new Error(`Warden plugin "${plugin.name}" takes no options.`);
+        }
+        return undefined;
+    }
+    try {
+        return plugin.options.parse(raw ?? {});
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`Invalid options for Warden plugin "${plugin.name}": ${message}`, { cause: error });
+    }
+}
+//# sourceMappingURL=index.js.map
 
 /***/ }),
 

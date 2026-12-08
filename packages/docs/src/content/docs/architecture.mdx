@@ -69,7 +69,7 @@ A matched trigger becomes a skill task. Each task contains:
 
 - the resolved `SKILL.md`
 - the filtered review context
-- model, runtime, max turns, chunking, and verification options
+- model, runtime, max turns, slicing, and verification options
 - output thresholds for failure and reporting
 
 Warden launches matched skills in parallel. A shared queue dispatches hunk
@@ -83,16 +83,18 @@ See [Runner](/config/runner/) for concurrency settings.
 Before a model sees code, Warden prepares the diff:
 
 1. Parse each changed file patch.
-2. Classify files as per-hunk, whole-file, or skipped by chunking rules.
-3. Split large hunks and coalesce nearby hunks.
-4. Expand each hunk with surrounding file context.
-5. Group hunks by file.
+2. Classify files as per-hunk, whole-file, or skipped by slicing rules.
+3. Keep the hunks the reviewer's `select` hook keeps. For a skill, that is
+   every hunk not reviewed on an earlier push.
+4. Split large hunks and coalesce nearby hunks.
+5. Expand each hunk with surrounding file context.
+6. Group hunks by file.
 
 The unit of main analysis is a hunk with context. Hunks are independent queue
 items, so workers may analyze multiple hunks from the same file concurrently.
 Reports preserve source order even when hunks finish out of order.
 
-See [Chunking](/config/chunking/) for file pattern modes and coalescing
+See [Slicing](/config/slicing/) for file pattern modes and coalescing
 settings.
 
 ## Agent Lanes
@@ -157,7 +159,7 @@ The runtime adapter is the boundary between Warden and model execution.
 | `claude` | Claude Code runtime for repo-aware execution, with API key or local Claude auth. |
 
 Everything before the runtime boundary is deterministic orchestration:
-configuration, trigger matching, diff parsing, chunking, concurrency, reporting,
+configuration, trigger matching, diff parsing, slicing, concurrency, reporting,
 and GitHub state management. Everything after it is model-backed review work
 scoped by the active skill and lane.
 

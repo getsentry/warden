@@ -2,7 +2,7 @@ import { afterAll, expect, it, vi } from 'vitest';
 import type { EventContext } from '../types/index.js';
 import { Sentry, ensureLocalTracing } from '../sentry.js';
 import { startTracedSpan } from '../sentry-trace.js';
-import { runSkill } from './analyze.js';
+import { runSkill } from './reviewer/skill.js';
 import { getRuntime, type Runtime } from './runtimes/index.js';
 
 // No Sentry.init here: this file covers trace capture when Warden has to start

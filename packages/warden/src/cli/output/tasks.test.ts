@@ -5,12 +5,12 @@ import { Verbosity } from './verbosity.js';
 import type { OutputMode } from './tty.js';
 import type { SkillReport, Finding, HunkFailure } from '../../types/index.js';
 import type { SkillTaskOptions } from './tasks.js';
-import type { FileAnalysisResult } from '../../sdk/types.js';
-import type { HunkWithContext } from '../../diff/index.js';
+import type { SkillRunnerOptions } from '../../sdk/types.js';
 import type { SkillDefinition } from '../../config/schema.js';
 import { SkillRunnerError, WardenAuthenticationError, type ProviderErrorContext } from '../../sdk/errors.js';
 import { ProviderFailureCircuitBreaker } from '../../sdk/circuit-breaker.js';
 import * as sdkRunner from '../../sdk/runner.js';
+import { defineWardenPlugin } from '@sentry/warden-plugin-api';
 
 function makeFinding(overrides: Partial<Finding> = {}): Finding {
   return {
@@ -40,6 +40,57 @@ function makeTask(name: string, displayName?: string): SkillTaskOptions {
     resolveSkill: vi.fn(),
     context: {} as SkillTaskOptions['context'],
   };
+}
+
+/** One file's review results, as a test hands them to the skill review stand-in. */
+interface FileResult {
+  filename: string;
+  findings: Finding[];
+  usage: { inputTokens: number; outputTokens: number; costUSD: number };
+  failedHunks: number;
+  failedExtractions: number;
+  hunkFailures: HunkFailure[];
+  responseModels?: string[];
+}
+
+/**
+ * Stand in for the skill review with one file's results. The task's job is
+ * to turn a review outcome into progress callbacks and a report, so this
+ * returns the outcome the reviewer would: post-processed findings, and a
+ * failure when every chunk failed.
+ */
+function mockFileReview(produce: FileResult | ((options: SkillRunnerOptions) => FileResult)) {
+  return vi.spyOn(sdkRunner, 'reviewSkill').mockImplementation(async (skill, _context, options = {}) => {
+    const result = typeof produce === 'function' ? produce(options) : produce;
+    const chunks = Math.max(result.hunkFailures.length, 1);
+    options.callbacks?.onReviewStart?.([{ filename: result.filename, chunks }]);
+    options.callbacks?.onHunkStart?.(result.filename, 1, chunks, '1');
+    options.callbacks?.onHunkComplete?.(result.filename, 1, result.findings, result.usage);
+    const processed = result.findings.length > 0 && vi.isMockFunction(sdkRunner.postProcessFindings)
+      ? await sdkRunner.postProcessFindings(result.findings, { skill, repoPath: '/tmp' })
+      : { findings: result.findings, auxiliaryUsage: [] };
+    const report: SkillReport = {
+      skill: skill.name,
+      summary: '',
+      findings: processed.findings,
+      usage: result.usage,
+      durationMs: 1,
+      runtime: options.runtime ?? 'pi',
+      model: result.responseModels?.[0] ?? options.model,
+      files: [{ filename: result.filename, findings: processed.findings.length, usage: result.usage }],
+      ...(result.failedHunks > 0 && { failedHunks: result.failedHunks }),
+      ...(result.failedExtractions > 0 && { failedExtractions: result.failedExtractions }),
+      ...(result.hunkFailures.length > 0 && { hunkFailures: result.hunkFailures }),
+      ...(processed.verifierRejections && { verifierRejections: processed.verifierRejections }),
+    };
+    const failed = result.findings.length === 0 && result.hunkFailures.length > 0
+      && (options.circuitBreaker?.reason !== undefined || result.hunkFailures.length === chunks);
+    return {
+      report,
+      reviewedSlices: chunks,
+      ...(failed && { failure: { slices: chunks, hunkFailures: result.hunkFailures, traces: [], scope: options } }),
+    };
+  });
 }
 
 function logMode(): OutputMode {
@@ -660,38 +711,26 @@ describe('runSkillTasks', () => {
   });
 
   it('shares the hunk concurrency limit across skills', async () => {
-    const fakeHunk = { hunk: { newStart: 1, newCount: 1 } } as unknown as HunkWithContext;
     const releases: (() => void)[] = [];
     let active = 0;
     let maxActive = 0;
 
-    const prepareFiles = vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'src/example.ts', hunks: [fakeHunk] }],
-      skippedFiles: [],
-    });
-    const analyzeFile = vi.spyOn(sdkRunner, 'analyzeFile').mockImplementation(
-      async (_skill, prepared, _repoPath, _options, _callbacks, _prContext, analysisQueue) => {
-        expect(analysisQueue).toBeDefined();
-        await analysisQueue!.run(async () => {
-          active++;
-          maxActive = Math.max(maxActive, active);
-          await new Promise<void>((resolve) => {
-            releases.push(() => {
-              active--;
-              resolve();
-            });
+    const review = vi.spyOn(sdkRunner, 'reviewSkill').mockImplementation(async (skill, _context, options) => {
+      const analysisQueue = options?.analysisQueue;
+      expect(analysisQueue).toBeDefined();
+      options?.callbacks?.onReviewStart?.([{ filename: 'src/example.ts', chunks: 1 }]);
+      await analysisQueue!.run(async () => {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise<void>((resolve) => {
+          releases.push(() => {
+            active--;
+            resolve();
           });
         });
-        return {
-          filename: prepared.filename,
-          findings: [],
-          usage: { inputTokens: 1, outputTokens: 1, costUSD: 0 },
-          failedHunks: 0,
-          failedExtractions: 0,
-          hunkFailures: [],
-        };
-      },
-    );
+      });
+      return { report: { skill: skill.name, summary: '', findings: [], durationMs: 1 }, reviewedSlices: 1 };
+    });
     const postProcessFindings = vi.spyOn(sdkRunner, 'postProcessFindings').mockResolvedValue({
       findings: [],
       auxiliaryUsage: [],
@@ -723,30 +762,22 @@ describe('runSkillTasks', () => {
     expect(maxActive).toBe(1);
     expect(results.map((result) => result.name)).toEqual(['skill-a', 'skill-b']);
 
-    prepareFiles.mockRestore();
-    analyzeFile.mockRestore();
+    review.mockRestore();
     postProcessFindings.mockRestore();
   });
 
   it('does not fail-fast on findings rejected by post-processing', async () => {
     const candidate = makeFinding();
     const controller = new AbortController();
-    const fakeHunk = {
-      hunk: { newStart: 1, newCount: 10 },
-    } as unknown as HunkWithContext;
 
-    const prepareFiles = vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: [fakeHunk] }],
-      skippedFiles: [],
-    });
-    const analyzeFile = vi.spyOn(sdkRunner, 'analyzeFile').mockResolvedValue({
+    const review = mockFileReview({
       filename: 'a.ts',
       findings: [candidate],
       usage: { inputTokens: 1, outputTokens: 1, costUSD: 0.001 },
       failedHunks: 0,
       failedExtractions: 0,
       hunkFailures: [],
-    } satisfies FileAnalysisResult);
+    } satisfies FileResult);
     const postProcessFindings = vi.spyOn(sdkRunner, 'postProcessFindings').mockResolvedValue({
       findings: [],
       auxiliaryUsage: [],
@@ -776,30 +807,22 @@ describe('runSkillTasks', () => {
     expect(postProcessFindings).toHaveBeenCalled();
     expect(results[0]?.report?.verifierRejections).toEqual({ count: 1, reasons: ['not reproducible'] });
 
-    prepareFiles.mockRestore();
-    analyzeFile.mockRestore();
+    review.mockRestore();
     postProcessFindings.mockRestore();
   });
 
   it('omits verifierRejections on the report when nothing is rejected', async () => {
     const finalFinding = makeFinding();
     const controller = new AbortController();
-    const fakeHunk = {
-      hunk: { newStart: 1, newCount: 10 },
-    } as unknown as HunkWithContext;
 
-    const prepareFiles = vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: [fakeHunk] }],
-      skippedFiles: [],
-    });
-    const analyzeFile = vi.spyOn(sdkRunner, 'analyzeFile').mockResolvedValue({
+    const review = mockFileReview({
       filename: 'a.ts',
       findings: [finalFinding],
       usage: { inputTokens: 1, outputTokens: 1, costUSD: 0.001 },
       failedHunks: 0,
       failedExtractions: 0,
       hunkFailures: [],
-    } satisfies FileAnalysisResult);
+    } satisfies FileResult);
     const postProcessFindings = vi.spyOn(sdkRunner, 'postProcessFindings').mockResolvedValue({
       findings: [finalFinding],
       auxiliaryUsage: [],
@@ -824,30 +847,22 @@ describe('runSkillTasks', () => {
 
     expect(results[0]?.report?.verifierRejections).toBeUndefined();
 
-    prepareFiles.mockRestore();
-    analyzeFile.mockRestore();
+    review.mockRestore();
     postProcessFindings.mockRestore();
   });
 
   it('fail-fast aborts after final findings are post-processed', async () => {
     const finalFinding = makeFinding();
     const controller = new AbortController();
-    const fakeHunk = {
-      hunk: { newStart: 1, newCount: 10 },
-    } as unknown as HunkWithContext;
 
-    const prepareFiles = vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: [fakeHunk] }],
-      skippedFiles: [],
-    });
-    const analyzeFile = vi.spyOn(sdkRunner, 'analyzeFile').mockResolvedValue({
+    const review = mockFileReview({
       filename: 'a.ts',
       findings: [finalFinding],
       usage: { inputTokens: 1, outputTokens: 1, costUSD: 0.001 },
       failedHunks: 0,
       failedExtractions: 0,
       hunkFailures: [],
-    } satisfies FileAnalysisResult);
+    } satisfies FileResult);
     const postProcessFindings = vi.spyOn(sdkRunner, 'postProcessFindings').mockResolvedValue({
       findings: [finalFinding],
       auxiliaryUsage: [],
@@ -872,8 +887,7 @@ describe('runSkillTasks', () => {
 
     expect(controller.signal.aborted).toBe(true);
 
-    prepareFiles.mockRestore();
-    analyzeFile.mockRestore();
+    review.mockRestore();
     postProcessFindings.mockRestore();
   });
 });
@@ -939,19 +953,12 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
   });
 
   it('synthesizes a report with error.code=auth_failed when every hunk fails with auth errors', async () => {
-    const fakeHunk = {
-      hunk: { newStart: 1, newCount: 10 },
-    } as unknown as HunkWithContext;
     const hunkFailures: HunkFailure[] = [
       { type: 'analysis', filename: 'a.ts', lineRange: '1-10', code: 'auth_failed', message: 'bad key' },
     ];
 
-    vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: [fakeHunk] }],
-      skippedFiles: [],
-    });
 
-    const failedFileResult: FileAnalysisResult = {
+    const failedFileResult: FileResult = {
       filename: 'a.ts',
       findings: [],
       usage: { inputTokens: 0, outputTokens: 0, costUSD: 0 },
@@ -959,7 +966,7 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
       failedExtractions: 0,
       hunkFailures,
     };
-    vi.spyOn(sdkRunner, 'analyzeFile').mockResolvedValue(failedFileResult);
+    mockFileReview(failedFileResult);
 
     const options: SkillTaskOptions = {
       name: 'all-fail-skill',
@@ -995,10 +1002,6 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
   });
 
   it('preserves auth_failed when all analysis failures are auth alongside extraction failures', async () => {
-    const fakeHunks = [
-      { hunk: { newStart: 1, newCount: 10 } },
-      { hunk: { newStart: 20, newCount: 5 } },
-    ] as unknown as HunkWithContext[];
     const hunkFailures: HunkFailure[] = [
       { type: 'analysis', filename: 'a.ts', lineRange: '1-10', code: 'auth_failed', message: 'bad key' },
       {
@@ -1010,11 +1013,7 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
       },
     ];
 
-    vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: fakeHunks }],
-      skippedFiles: [],
-    });
-    vi.spyOn(sdkRunner, 'analyzeFile').mockResolvedValue({
+    mockFileReview({
       filename: 'a.ts',
       findings: [],
       usage: { inputTokens: 0, outputTokens: 0, costUSD: 0 },
@@ -1044,9 +1043,6 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
   });
 
   it('synthesizes provider_unavailable when every hunk fails with provider errors', async () => {
-    const fakeHunk = {
-      hunk: { newStart: 1, newCount: 10 },
-    } as unknown as HunkWithContext;
     const hunkFailures: HunkFailure[] = [
       {
         type: 'analysis',
@@ -1057,10 +1053,6 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
       },
     ];
 
-    vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: [fakeHunk] }],
-      skippedFiles: [],
-    });
     const options: SkillTaskOptions = {
       name: 'provider-fail-skill',
       triggerName: 'provider-fail-trigger',
@@ -1083,7 +1075,7 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
       message: '400',
     };
     const circuitBreaker = new ProviderFailureCircuitBreaker({ maxConsecutiveProviderFailures: 1 });
-    vi.spyOn(sdkRunner, 'analyzeFile').mockImplementation(async (_skill, _file, _repoPath, runnerOptions) => {
+    mockFileReview((runnerOptions) => {
       circuitBreaker.recordFailure('provider_unavailable', '400', providerContext, runnerOptions);
       return {
         filename: 'a.ts',
@@ -1108,9 +1100,6 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
   });
 
   it('does not copy provider context from another direct skill sharing the circuit breaker', async () => {
-    const fakeHunk = {
-      hunk: { newStart: 1, newCount: 10 },
-    } as unknown as HunkWithContext;
     const hunkFailures: HunkFailure[] = [
       {
         type: 'analysis',
@@ -1121,11 +1110,7 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
       },
     ];
 
-    vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: [fakeHunk] }],
-      skippedFiles: [],
-    });
-    vi.spyOn(sdkRunner, 'analyzeFile').mockResolvedValue({
+    mockFileReview({
       filename: 'a.ts',
       findings: [],
       usage: { inputTokens: 0, outputTokens: 0, costUSD: 0 },
@@ -1166,9 +1151,6 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
   });
 
   it('preserves invalid_model_selector when every hunk fails from Pi model validation', async () => {
-    const fakeHunk = {
-      hunk: { newStart: 1, newCount: 10 },
-    } as unknown as HunkWithContext;
     const hunkFailures: HunkFailure[] = [
       {
         type: 'analysis',
@@ -1179,11 +1161,7 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
       },
     ];
 
-    vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: [fakeHunk] }],
-      skippedFiles: [],
-    });
-    vi.spyOn(sdkRunner, 'analyzeFile').mockResolvedValue({
+    mockFileReview({
       filename: 'a.ts',
       findings: [],
       usage: { inputTokens: 0, outputTokens: 0, costUSD: 0 },
@@ -1212,19 +1190,12 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
   });
 
   it('ignores unrelated circuit state when this skill completed without failures', async () => {
-    const fakeHunk = {
-      hunk: { newStart: 1, newCount: 10 },
-    } as unknown as HunkWithContext;
     const circuitBreaker = new ProviderFailureCircuitBreaker({
       maxConsecutiveProviderFailures: 1,
     });
     circuitBreaker.recordFailure('provider_unavailable', 'temporary outage');
 
-    vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: [fakeHunk] }],
-      skippedFiles: [],
-    });
-    vi.spyOn(sdkRunner, 'analyzeFile').mockResolvedValue({
+    mockFileReview({
       filename: 'a.ts',
       findings: [],
       usage: { inputTokens: 1, outputTokens: 1, costUSD: 0.001 },
@@ -1264,10 +1235,6 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
     // If every hunk fails extraction (SDK call succeeds, parsing fails)
     // then failedHunks is 0 — naive `failedHunks === totalHunks` checks
     // would silently produce a "0 findings" run. Detection must sum both.
-    const fakeHunks = [
-      { hunk: { newStart: 1, newCount: 10 } },
-      { hunk: { newStart: 20, newCount: 5 } },
-    ] as unknown as HunkWithContext[];
     const hunkFailures: HunkFailure[] = [
       {
         type: 'extraction',
@@ -1285,12 +1252,8 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
       },
     ];
 
-    vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: fakeHunks }],
-      skippedFiles: [],
-    });
 
-    const failedFileResult: FileAnalysisResult = {
+    const failedFileResult: FileResult = {
       filename: 'a.ts',
       findings: [],
       usage: { inputTokens: 0, outputTokens: 0, costUSD: 0 },
@@ -1298,7 +1261,7 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
       failedExtractions: 2,
       hunkFailures,
     };
-    vi.spyOn(sdkRunner, 'analyzeFile').mockResolvedValue(failedFileResult);
+    mockFileReview(failedFileResult);
 
     const options: SkillTaskOptions = {
       name: 'extraction-fail-skill',
@@ -1323,20 +1286,13 @@ describe('runSkillTask all-hunks-fail synthesis', () => {
   });
 
   it('does not convert user interruption into all_hunks_failed', async () => {
-    const fakeHunk = {
-      hunk: { newStart: 1, newCount: 10 },
-    } as unknown as HunkWithContext;
     const hunkFailures: HunkFailure[] = [
       { type: 'analysis', filename: 'a.ts', lineRange: '1-10', code: 'aborted', message: 'Analysis aborted' },
     ];
     const controller = new AbortController();
 
-    vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: [fakeHunk] }],
-      skippedFiles: [],
-    });
 
-    vi.spyOn(sdkRunner, 'analyzeFile').mockImplementation(async () => {
+    mockFileReview(() => {
       controller.abort();
       return {
         filename: 'a.ts',
@@ -1390,7 +1346,6 @@ describe('runSkillTask skipped path', () => {
   });
 
   it('emits onSkillComplete alongside onSkillSkipped so incremental JSONL captures skipped skills', async () => {
-    vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({ files: [], skippedFiles: [] });
 
     const options: SkillTaskOptions = {
       name: 'no-files-skill',
@@ -1440,28 +1395,17 @@ describe('runSkillTask model lanes', () => {
     vi.restoreAllMocks();
   });
 
-  it('passes model lanes to shared finding post-processing', async () => {
-    const fakeHunk = {
-      hunk: { newStart: 1, newCount: 10 },
-    } as unknown as HunkWithContext;
+  it('passes model lanes to the skill review', async () => {
     const finding = makeFinding();
 
-    vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: [fakeHunk] }],
-      skippedFiles: [],
-    });
-    vi.spyOn(sdkRunner, 'analyzeFile').mockResolvedValue({
+    const review = mockFileReview({
       filename: 'a.ts',
       findings: [finding],
       usage: { inputTokens: 1, outputTokens: 1, costUSD: 0.001 },
       failedHunks: 0,
       failedExtractions: 0,
       hunkFailures: [],
-    } satisfies FileAnalysisResult);
-    const postProcessSpy = vi.spyOn(sdkRunner, 'postProcessFindings').mockResolvedValue({
-      findings: [finding],
-      auxiliaryUsage: [],
-    });
+    } satisfies FileResult);
 
     const result = await runSkillTask({
       name: 'lane-skill',
@@ -1482,8 +1426,9 @@ describe('runSkillTask model lanes', () => {
     }, noopCallbacks());
 
     expect(result.report?.error).toBeUndefined();
-    expect(postProcessSpy).toHaveBeenCalledWith(
-      expect.any(Array),
+    expect(review).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
       expect.objectContaining({
         runtime: 'pi',
         auxiliaryModel: 'claude-haiku-4-5',
@@ -1495,16 +1440,9 @@ describe('runSkillTask model lanes', () => {
   });
 
   it('reports the model that actually answered when no model override is configured', async () => {
-    const fakeHunk = {
-      hunk: { newStart: 1, newCount: 10 },
-    } as unknown as HunkWithContext;
     const finding = makeFinding();
 
-    vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: [fakeHunk] }],
-      skippedFiles: [],
-    });
-    vi.spyOn(sdkRunner, 'analyzeFile').mockResolvedValue({
+    mockFileReview({
       filename: 'a.ts',
       findings: [finding],
       usage: { inputTokens: 1, outputTokens: 1, costUSD: 0.001 },
@@ -1512,7 +1450,7 @@ describe('runSkillTask model lanes', () => {
       failedExtractions: 0,
       hunkFailures: [],
       responseModels: ['claude-sonnet-4-5-20260929'],
-    } satisfies FileAnalysisResult);
+    } satisfies FileResult);
     vi.spyOn(sdkRunner, 'postProcessFindings').mockResolvedValue({
       findings: [finding],
       auxiliaryUsage: [],
@@ -1536,45 +1474,6 @@ describe('runSkillTask model lanes', () => {
     expect(result.report?.model).toBe('claude-sonnet-4-5-20260929');
   });
 
-  it('reports the observed model on the error path when post-processing throws after hunks succeed', async () => {
-    const fakeHunk = {
-      hunk: { newStart: 1, newCount: 10 },
-    } as unknown as HunkWithContext;
-    const finding = makeFinding();
-
-    vi.spyOn(sdkRunner, 'prepareSkillFiles').mockReturnValue({
-      files: [{ filename: 'a.ts', hunks: [fakeHunk] }],
-      skippedFiles: [],
-    });
-    vi.spyOn(sdkRunner, 'analyzeFile').mockResolvedValue({
-      filename: 'a.ts',
-      findings: [finding],
-      usage: { inputTokens: 1, outputTokens: 1, costUSD: 0.001 },
-      failedHunks: 0,
-      failedExtractions: 0,
-      hunkFailures: [],
-      responseModels: ['claude-sonnet-4-5-20260929'],
-    } satisfies FileAnalysisResult);
-    vi.spyOn(sdkRunner, 'postProcessFindings').mockRejectedValue(new Error('verification blew up'));
-
-    const result = await runSkillTask({
-      name: 'lane-skill',
-      resolveSkill: async () =>
-        ({ name: 'lane-skill', definition: '', files: [] } as unknown as SkillDefinition),
-      context: {
-        eventType: 'pull_request',
-        repository: { owner: 'o', name: 'n', fullName: 'o/n', defaultBranch: 'main' },
-        repoPath: '/tmp',
-        pullRequest: { number: 1, title: 't', body: '', headSha: 'abc', baseSha: 'def', files: [] },
-      } as unknown as SkillTaskOptions['context'],
-      runnerOptions: {
-        runtime: 'pi',
-      },
-    }, noopCallbacks());
-
-    expect(result.report?.error).toBeDefined();
-    expect(result.report?.model).toBe('claude-sonnet-4-5-20260929');
-  });
 });
 
 describe('runSkillTask error capture', () => {
@@ -1652,5 +1551,56 @@ describe('runSkillTask error capture', () => {
 
     expect(result.failOn).toBe('high');
     expect(result.minConfidence).toBe('medium');
+  });
+});
+
+describe('runSkillTask with a plugin reviewer', () => {
+  const context = {
+    eventType: 'pull_request',
+    repository: { owner: 'o', name: 'n', fullName: 'o/n', defaultBranch: 'main' },
+    repoPath: '/tmp',
+    pullRequest: {
+      number: 1, title: 't', body: '', headSha: 'abc', baseSha: 'def', baseBranch: 'main', headBranch: 'f',
+      files: [{ filename: 'a.ts', status: 'modified', additions: 1, deletions: 0, patch: '@@ -1,1 +1,2 @@\n const a = 1;\n+const b = 2;\n' }],
+    },
+  } as unknown as SkillTaskOptions['context'];
+
+  function reviewerTask(review: () => Promise<{ findings: Finding[] }>): SkillTaskOptions {
+    const plugin = defineWardenPlugin({ name: 'probe', review });
+    return {
+      name: 'probe',
+      resolveSkill: () => Promise.reject(new Error('plugin tasks do not resolve a skill')),
+      context,
+      reviewer: { load: async () => ({ plugin }), settings: {}, filters: {} },
+    };
+  }
+
+  it('runs the plugin and reports under its name', async () => {
+    const onSkillStart = vi.fn();
+    const onSkillComplete = vi.fn();
+
+    const result = await runSkillTask(reviewerTask(async () => ({ findings: [] })), {
+      onSkillStart, onSkillComplete,
+      onSkillUpdate: () => undefined, onFileUpdate: () => undefined, onSkillSkipped: () => undefined, onSkillError: () => undefined,
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.report?.skill).toBe('probe');
+    expect(onSkillStart).toHaveBeenCalledWith(expect.objectContaining({ name: 'probe', status: 'running' }));
+    expect(onSkillComplete).toHaveBeenCalledWith('probe', result.report);
+  });
+
+  it('turns a plugin error into a failed report', async () => {
+    const onSkillError = vi.fn();
+
+    const result = await runSkillTask(reviewerTask(() => Promise.reject(new Error('reviewer broke'))), {
+      onSkillError,
+      onSkillStart: () => undefined, onSkillComplete: () => undefined,
+      onSkillUpdate: () => undefined, onFileUpdate: () => undefined, onSkillSkipped: () => undefined,
+    });
+
+    expect(result.error).toBeInstanceOf(Error);
+    expect(result.report?.error?.message).toContain('reviewer broke');
+    expect(onSkillError).toHaveBeenCalledWith('probe', expect.stringContaining('reviewer broke'));
   });
 });

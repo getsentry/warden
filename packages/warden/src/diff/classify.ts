@@ -1,5 +1,5 @@
 /**
- * File classification for chunking - determines how files should be processed
+ * File classification for slicing - determines how files should be processed
  */
 
 import { matchGlob } from '../triggers/matcher.js';
@@ -12,7 +12,7 @@ export type FileMode = 'per-hunk' | 'whole-file' | 'skip';
  * Classify a file to determine how it should be processed.
  *
  * @param filename - The file path to classify
- * @param userPatterns - Optional user-defined chunking patterns
+ * @param userPatterns - Optional user-defined slicing patterns
  * @returns The processing mode: 'per-hunk', 'whole-file', or 'skip'
  */
 export function classifyFile(

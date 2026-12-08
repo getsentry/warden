@@ -28,6 +28,8 @@ export const WardenEvalOutputSchema = z.object({
   runtime: z.string().optional(),
   model: z.string().optional(),
   findings: z.array(FindingSchema),
+  /** Agent turns on the hunk that produced each finding, in finding order. Null when no traced hunk covers it. */
+  findingTurns: z.array(z.number().int().nonnegative().nullable()).optional(),
   failedHunks: z.number().int().nonnegative().optional(),
   failedExtractions: z.number().int().nonnegative().optional(),
   hunkFailures: z.array(HunkFailureSchema).optional(),
@@ -46,6 +48,30 @@ function usageMetadata(usage: UsageStats | undefined): JsonValue | undefined {
   });
 }
 
+function lineRangeContains(lineRange: string, line: number): boolean {
+  const [start, end] = lineRange.split('-').map(Number);
+  return start !== undefined && line >= start && line <= (end ?? start);
+}
+
+/**
+ * Match each finding to the traced hunk that covers its file and start line,
+ * and return that hunk's agent turns.
+ */
+function findingTurns(findings: Finding[], traces: HunkTrace[] | undefined): (number | null)[] {
+  return findings.map((finding) => {
+    const location = finding.location;
+    if (!location) return null;
+    const turns = (traces ?? []).flatMap((trace) =>
+      trace.numTurns !== undefined
+        && trace.filename === location.path
+        && lineRangeContains(trace.lineRange, location.startLine)
+        ? [trace.numTurns]
+        : []
+    );
+    return turns.length > 0 ? Math.max(...turns) : null;
+  });
+}
+
 function reportToOutput(name: string, report: SkillReport): WardenEvalOutput {
   return {
     name,
@@ -54,6 +80,7 @@ function reportToOutput(name: string, report: SkillReport): WardenEvalOutput {
     runtime: report.runtime,
     model: report.model,
     findings: report.findings,
+    findingTurns: findingTurns(report.findings, report.traces),
     failedHunks: report.failedHunks,
     failedExtractions: report.failedExtractions,
     hunkFailures: report.hunkFailures,
@@ -301,6 +328,12 @@ export function createWardenEvalJudge(options: JudgeOptions) {
           ? (findings.length - unmatched.length) / findings.length
           : null,
         unmatchedFindingTitles: unmatched?.map((finding) => finding.title) ?? null,
+        // Turns on the hunk behind the finding that met each should_find, in order.
+        matchedFindingTurns: judgeResult.response.expectations.map((verdict) =>
+          verdict.matchedFindingIndex === null
+            ? null
+            : output.data.findingTurns?.[verdict.matchedFindingIndex] ?? null
+        ),
         output: judgeResult.response,
         usage: usageMetadata(judgeResult.usage),
       },

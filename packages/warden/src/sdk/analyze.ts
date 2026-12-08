@@ -3,35 +3,25 @@ import type { SkillDefinition } from '../config/schema.js';
 import { isExtractionErrorCode } from '../types/index.js';
 import type { ErrorCode, Finding, RetryConfig } from '../types/index.js';
 import { getHunkLineRange, type HunkWithContext } from '../diff/index.js';
-import { Sentry, emitExtractionMetrics, emitRetryMetric, emitSkillMetrics, ensureLocalTracing } from '../sentry.js';
-import { ProviderResultError, SkillRunnerError, WardenAuthenticationError, isRetryableError, isAuthenticationError, isAuthenticationErrorMessage, isSubprocessError, classifyError, mapExtractionErrorCode, sanitizeErrorMessage, type ProviderErrorContext } from './errors.js';
+import { Sentry, emitExtractionMetrics, emitRetryMetric, ensureLocalTracing } from '../sentry.js';
+import { ProviderResultError, SkillRunnerError, WardenAuthenticationError, isRetryableError, isAuthenticationError, isAuthenticationErrorMessage, isSubprocessError, classifyError, sanitizeErrorMessage, type ProviderErrorContext } from './errors.js';
 import { genAiProviderName } from './otel.js';
 import type { CircuitBreakerReason } from './circuit-breaker.js';
 import { DEFAULT_RETRY_CONFIG, calculateRetryDelay, sleep } from './retry.js';
-import { aggregateUsage, emptyUsage, estimateTokens, aggregateAuxiliaryUsage, aggregateAuxiliaryUsageAttribution, resolveResponseModel } from './usage.js';
+import { aggregateUsage, estimateTokens } from './usage.js';
 import { buildHunkSystemPrompt, buildHunkUserPrompt, type PRPromptContext } from './prompt.js';
 import { extractFindingsJson, extractFindingsWithLLM, validateFindings } from './extract.js';
 import type { ExtractFindingsResult } from './extract.js';
-import { postProcessFindings } from './post-process.js';
-import { buildFileReports } from './report-files.js';
 import { getRuntime, getRuntimeProviderOptions } from './runtimes/index.js';
 import type { SkillRunResult } from './runtimes/index.js';
 import {
   LARGE_PROMPT_THRESHOLD_CHARS,
-  DEFAULT_ANALYSIS_CONCURRENCY,
-  type AuxiliaryUsageEntry,
   type HunkAnalysisResult,
   type HunkAnalysisCallbacks,
   type SkillRunnerOptions,
-  type PreparedFile,
-  type FileAnalysisCallbacks,
-  type FileAnalysisResult,
-  type ChunkAnalysisResult,
 } from './types.js';
-import { emptyRunSummary, prepareSkillFiles } from './prepare.js';
-import type { EventContext, SkillReport, UsageStats, HunkFailure, HunkTrace, VerifierRejections } from '../types/index.js';
+import type { UsageStats, HunkFailure, HunkTrace } from '../types/index.js';
 import type { SourceSnippet, SourceSnippetLine } from '../types/index.js';
-import { AsyncWorkQueue } from '../utils/index.js';
 import { getSpanContext, startTraceRecorder, withTraceRecorder, type TraceRecorder } from '../sentry-trace.js';
 
 /** Result from parsing hunk output */
@@ -318,7 +308,8 @@ function attachSourceSnippets(findings: Finding[], hunkCtx: HunkWithContext): Fi
 /**
  * Analyze a single hunk with retry logic for transient failures.
  */
-async function analyzeHunk(
+/** Review one hunk with a skill's agent: prompt, retries, findings extraction, and trace. */
+export async function analyzeHunk(
   skill: SkillDefinition,
   hunkCtx: HunkWithContext,
   repoPath: string,
@@ -476,6 +467,12 @@ async function analyzeHunk(
             span.setAttribute('warden.sdk.num_turns', resultMessage.numTurns);
           }
 
+          // Shows how often a run limit, not the agent, ended a review.
+          const wrapUp = resultMessage.status === 'turn_limit' ? 'exhausted' : resultMessage.wrapUp?.stage;
+          if (wrapUp) {
+            span.setAttribute('warden.hunk.wrap_up', wrapUp);
+          }
+
           // Check if the SDK returned an error result (e.g., max turns, budget exceeded)
           const isError = resultMessage.status !== 'success';
 
@@ -560,6 +557,42 @@ async function analyzeHunk(
             traceRecorder,
             () => parseHunkOutput(resultMessage, hunkCtx.filename, skill.name, options),
           );
+
+          // The extra turn after the limit exists to salvage findings. When it
+          // returns nothing usable, fail like a run cut off at the limit.
+          if (resultMessage.wrapUp?.stage === 'final_turn' && parseResult.extractionFailed) {
+            span.setAttribute('warden.hunk.wrap_up', 'exhausted');
+            const failureMessage = 'Runtime execution failed: the final turn after the turn limit returned no usable findings';
+            notifyHunkFailed(callbacks, callbacks?.lineRange ?? lineRange, failureMessage);
+            return {
+              findings: [],
+              usage: aggregateUsage(accumulatedUsage),
+              failed: true,
+              extractionFailed: false,
+              failureCode: 'max_turns',
+              failureMessage,
+              attempts: attempt + 1,
+              auxiliaryUsage: parseResult.extractionUsage
+                ? [{
+                    agent: 'extraction',
+                    usage: parseResult.extractionUsage,
+                    model: options.auxiliaryModel,
+                    runtime: runtimeName,
+                  }]
+                : undefined,
+              responseModel: resultMessage.responseModel,
+              trace: buildHunkTrace({
+                enabled: options.captureTraces,
+                span,
+                filename: hunkCtx.filename,
+                lineRange,
+                runtime: runtimeName,
+                status: 'turn_limit',
+                result: resultMessage,
+                traceRecorder,
+              }),
+            };
+          }
 
           // Filter findings outside hunk line range (defense-in-depth)
           const hunkRange = getHunkLineRange(hunkCtx.hunk);
@@ -813,7 +846,8 @@ async function analyzeHunk(
 /**
  * Format a hunk's line range as a display string (e.g. "10-20" or "10").
  */
-function formatHunkLineRange(hunk: HunkWithContext): string {
+/** The new-side line range of a hunk, such as `10-14`. */
+export function formatHunkLineRange(hunk: HunkWithContext): string {
   const start = hunk.hunk.newStart;
   const end = start + hunk.hunk.newCount - 1;
   return start === end ? `${start}` : `${start}-${end}`;
@@ -822,7 +856,7 @@ function formatHunkLineRange(hunk: HunkWithContext): string {
 /**
  * Attach elapsed time to findings if skill start time is available.
  */
-function attachElapsedTime(findings: Finding[], skillStartTime: number | undefined): void {
+export function attachElapsedTime(findings: Finding[], skillStartTime: number | undefined): void {
   if (skillStartTime === undefined) return;
   const elapsedMs = Date.now() - skillStartTime;
   for (const finding of findings) {
@@ -831,168 +865,67 @@ function attachElapsedTime(findings: Finding[], skillStartTime: number | undefin
 }
 
 /**
- * Analyze a single prepared file's hunks.
+ * The error for a run where the agent could not review anything: every chunk
+ * failed and no finding came back, or the stop switch tripped. Undefined when
+ * the run is fine. Callers that throw keep their exception-based contract;
+ * the CLI turns the same facts into a failure record instead.
  */
-export async function analyzeFile(
-  skill: SkillDefinition,
-  file: PreparedFile,
-  repoPath: string,
-  options: SkillRunnerOptions = {},
-  callbacks?: FileAnalysisCallbacks,
-  prContext?: PRPromptContext,
-  analysisQueue?: AsyncWorkQueue,
-): Promise<FileAnalysisResult> {
-  return Sentry.startSpan(
-    {
-      op: 'skill.analyze_file',
-      name: `analyze file ${file.filename}`,
-      attributes: {
-        'gen_ai.agent.name': skill.name,
-        'code.file.path': file.filename,
-        'warden.hunk.count': file.hunks.length,
-      },
-    },
-    async (span) => {
-      const abortController = options.abortController ?? new AbortController();
-      const hunkOptions: SkillRunnerOptions = options.abortController
-        ? options
-        : { ...options, abortController };
-      const fileFindings: Finding[] = [];
-      const fileUsage: UsageStats[] = [];
-      const fileAuxiliaryUsage: AuxiliaryUsageEntry[] = [];
-      const hunkFailures: HunkFailure[] = [];
-      const hunkTraces: HunkTrace[] = [];
-      const fileResponseModels: string[] = [];
-      let failedHunks = 0;
-      let failedExtractions = 0;
+export function allChunksFailedError(args: {
+  chunks: number;
+  failures: number;
+  findings: number;
+  hunkFailures: HunkFailure[];
+  traces: HunkTrace[];
+  options: SkillRunnerOptions;
+  /** The options object the chunks ran with, when it differs from `options`. */
+  scope?: object;
+}): SkillRunnerError | undefined {
+  const { chunks, failures, findings, hunkFailures, options } = args;
+  const circuitReason = options.circuitBreaker?.reason;
+  if (circuitReason && failures > 0 && findings === 0) {
+    return new SkillRunnerError(circuitReason.message, {
+      code: circuitReason.code,
+      providerContext: options.circuitBreaker?.providerContextFor(args.scope ?? options),
+    });
+  }
+  if (failures === 0 || failures !== chunks || findings > 0) return undefined;
 
-      const concurrency = options.parallel === false
-        ? 1
-        : options.concurrency ?? DEFAULT_ANALYSIS_CONCURRENCY;
-      const queue = analysisQueue ?? new AsyncWorkQueue(concurrency);
-      const batchDelayMs = options.parallel === false ? 0 : options.batchDelayMs;
-      const completedHunks = await Promise.all(file.hunks.map((hunk, hunkIndex) =>
-        queue.run(async () => {
-          if (abortController?.signal.aborted) return undefined;
+  const plural = chunks === 1 ? '' : 's';
+  const extractionFailures = hunkFailures.filter((failure) => failure.type === 'extraction');
+  if (
+    extractionFailures.length === hunkFailures.length
+    && extractionFailures.every((failure) => isExtractionErrorCode(failure.code))
+  ) {
+    const extractionCodes = [...new Set(extractionFailures.map((failure) => failure.code))];
+    const primaryCode = extractionCodes[0];
+    if (primaryCode) {
+      return new SkillRunnerError(
+        `Findings extraction failed for all ${chunks} chunk${plural} (${extractionCodes.join(', ')}).`,
+        { code: primaryCode, hunkFailures },
+      );
+    }
+  }
 
-          const lineRange = formatHunkLineRange(hunk);
-          callbacks?.onHunkStart?.(hunkIndex + 1, file.hunks.length, lineRange);
-
-          const hunkCallbacks: HunkAnalysisCallbacks | undefined = callbacks
-            ? {
-                lineRange,
-                onLargePrompt: callbacks.onLargePrompt,
-                onPromptSize: callbacks.onPromptSize,
-                onRetry: callbacks.onRetry,
-                onExtractionFailure: callbacks.onExtractionFailure,
-                onExtractionResult: callbacks.onExtractionResult,
-                onHunkFailed: callbacks.onHunkFailed,
-              }
-            : undefined;
-
-          const hunkStartTime = Date.now();
-          const result = await analyzeHunk(
-            skill,
-            hunk,
-            repoPath,
-            hunkOptions,
-            hunkCallbacks,
-            prContext,
-            span,
-          ).catch((error: unknown) => {
-            abortController.abort();
-            throw error;
-          });
-          const hunkDurationMs = Date.now() - hunkStartTime;
-
-          attachElapsedTime(result.findings, callbacks?.skillStartTime);
-          callbacks?.onHunkComplete?.(hunkIndex + 1, result.findings, result.usage);
-          const chunkResult: ChunkAnalysisResult = {
-            filename: file.filename,
-            model: options.model,
-            index: hunkIndex + 1,
-            total: file.hunks.length,
-            lineRange,
-            findings: result.findings,
-            usage: result.usage,
-            durationMs: hunkDurationMs,
-            failed: result.failed && result.failureCode !== 'aborted',
-            extractionFailed: result.extractionFailed,
-            failureCode: result.failureCode,
-            failureMessage: result.failureMessage,
-            extractionError: result.extractionError,
-            extractionPreview: result.extractionPreview,
-            auxiliaryUsage: result.auxiliaryUsage,
-            trace: result.trace,
-          };
-          callbacks?.onChunkComplete?.(chunkResult);
-
-          return { lineRange, result };
-        }, { delayMs: batchDelayMs, signal: abortController?.signal }),
-      ));
-
-      // Promise.all preserves hunk order even when analyses finish out of order.
-      for (const completed of completedHunks) {
-        if (!completed) continue;
-        const { lineRange, result } = completed;
-
-        // `failed` and `extractionFailed` are conceptually mutually exclusive:
-        // if analysis failed (no output produced), there's nothing to extract.
-        // Use else-if so a future change that violates this invariant doesn't
-        // silently double-count (one hunk → two hunkFailures entries +
-        // failedHunks AND failedExtractions both incremented).
-        if (result.failed && result.failureCode !== 'aborted') {
-          failedHunks++;
-          hunkFailures.push({
-            type: 'analysis',
-            filename: file.filename,
-            lineRange,
-            code: result.failureCode ?? 'unknown',
-            message: result.failureMessage ?? 'unknown error',
-            ...(result.attempts !== undefined ? { attempts: result.attempts } : {}),
-          });
-        } else if (result.extractionFailed) {
-          failedExtractions++;
-          hunkFailures.push({
-            type: 'extraction',
-            filename: file.filename,
-            lineRange,
-            code: mapExtractionErrorCode(result.extractionError),
-            message: result.extractionError ?? 'unknown extraction error',
-            ...(result.extractionPreview !== undefined ? { preview: result.extractionPreview } : {}),
-          });
-        }
-
-        if (result.trace) {
-          hunkTraces.push(result.trace);
-        }
-        if (result.responseModel) {
-          fileResponseModels.push(result.responseModel);
-        }
-
-        fileFindings.push(...result.findings);
-        fileUsage.push(result.usage);
-        if (result.auxiliaryUsage) {
-          fileAuxiliaryUsage.push(...result.auxiliaryUsage);
-        }
-      }
-
-      span.setAttribute('warden.finding.count', fileFindings.length);
-      span.setAttribute('warden.hunk.failed_count', failedHunks);
-      span.setAttribute('warden.extraction.failed_count', failedExtractions);
-
-      return {
-        filename: file.filename,
-        findings: fileFindings,
-        usage: aggregateUsage(fileUsage),
-        failedHunks,
-        failedExtractions,
-        hunkFailures,
-        auxiliaryUsage: fileAuxiliaryUsage.length > 0 ? fileAuxiliaryUsage : undefined,
-        traces: hunkTraces.length > 0 ? hunkTraces : undefined,
-        responseModels: fileResponseModels.length > 0 ? fileResponseModels : undefined,
-      };
-    },
+  const analysisFailures = hunkFailures.filter((failure) => failure.type === 'analysis');
+  const traces = args.traces.length > 0 ? args.traces : undefined;
+  if (analysisFailures.length > 0 && analysisFailures.every((failure) => failure.code === 'invalid_model_selector')) {
+    return new SkillRunnerError(
+      analysisFailures[0]?.message ?? 'Invalid Pi model selector.',
+      { code: 'invalid_model_selector' },
+    );
+  }
+  if (analysisFailures.length > 0 && analysisFailures.every((failure) => failure.code === 'provider_unavailable')) {
+    return new SkillRunnerError(
+      `Provider unavailable: all ${chunks} chunk${plural} failed to analyze. Warden stopped early.`,
+      { code: 'provider_unavailable', traces },
+    );
+  }
+  const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
+  return new SkillRunnerError(
+    `All ${chunks} chunk${plural} failed to analyze` +
+    `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
+    `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`,
+    { code: 'all_hunks_failed', traces },
   );
 }
 
@@ -1015,366 +948,4 @@ export function generateSummary(skillName: string, findings: Finding[]): string 
   if (counts['low']) parts.push(`${counts['low']} low`);
 
   return `${skillName}: Found ${findings.length} issue${findings.length === 1 ? '' : 's'} (${parts.join(', ')})`;
-}
-
-/**
- * Run a skill on a PR, analyzing each hunk separately.
- */
-export async function runSkill(
-  skill: SkillDefinition,
-  context: EventContext,
-  options: SkillRunnerOptions = {}
-): Promise<SkillReport> {
-  // Start tracing before the run span: spans started without a client are never recorded.
-  if (options.captureTraces) {
-    ensureLocalTracing();
-  }
-  // This clone's identity scopes circuit-breaker provider diagnostics to this skill run.
-  const scopedOptions: SkillRunnerOptions = {
-    ...options,
-    abortController: options.abortController ?? new AbortController(),
-  };
-  return Sentry.startSpan(
-    {
-      op: 'skill.run',
-      name: `run ${skill.name}`,
-      attributes: {
-        'gen_ai.agent.name': skill.name,
-        ...(options.triggerName ? { 'warden.trigger.name': options.triggerName } : {}),
-        'warden.file.count': context.pullRequest?.files.length ?? 0,
-      },
-    },
-    async (span) => {
-      try {
-        const report = await runSkillAnalysis(skill, context, scopedOptions);
-        span.setAttribute('warden.finding.count', report.findings.length);
-        emitSkillMetrics(report);
-        return report;
-      } catch (error) {
-        span.setAttribute('warden.finding.count', 0);
-        throw error;
-      }
-    },
-  );
-}
-
-async function runSkillAnalysis(
-  skill: SkillDefinition,
-  context: EventContext,
-  options: SkillRunnerOptions = {}
-): Promise<SkillReport> {
-  const { parallel = true, callbacks, abortController } = options;
-  const startTime = Date.now();
-
-  if (!context.pullRequest) {
-    throw new SkillRunnerError('Pull request context required for skill execution');
-  }
-
-  const { files: fileHunks, skippedFiles, hunkGate } = prepareSkillFiles(skill, context, {
-    contextLines: options.contextLines,
-    ignore: options.ignore,
-    scan: options.scan,
-    chunking: options.chunking,
-    skipHunks: options.skipHunks,
-  });
-
-  if (fileHunks.length === 0) {
-    const report: SkillReport = {
-      skill: skill.name,
-      summary: emptyRunSummary(hunkGate),
-      findings: [],
-      usage: emptyUsage(),
-      durationMs: Date.now() - startTime,
-      model: options.model,
-      runtime: options.runtime ?? 'pi',
-    };
-    if (skippedFiles.length > 0) {
-      report.skippedFiles = skippedFiles;
-    }
-    if (hunkGate) {
-      report.hunkGate = hunkGate;
-    }
-    return report;
-  }
-
-  const totalFiles = fileHunks.length;
-  const totalHunks = fileHunks.reduce((sum, file) => sum + file.hunks.length, 0);
-  const allFindings: Finding[] = [];
-
-  // Track all usage stats for aggregation
-  const allUsage: UsageStats[] = [];
-  const allAuxiliaryUsage: AuxiliaryUsageEntry[] = [];
-  const allTraces: HunkTrace[] = [];
-  const allResponseModels: string[] = [];
-
-  // Track failed hunks across all files
-  let totalFailedHunks = 0;
-  let totalFailedExtractions = 0;
-
-  // Build PR context for inclusion in prompts (helps LLM understand the full scope of changes)
-  // For non-PR contexts (CLI file/diff mode), skip the "Other Files" list to avoid
-  // bloating every hunk prompt with thousands of filenames.
-  const isPullRequest = context.pullRequest.number !== 0;
-  const prContext: PRPromptContext = {
-    repository: context.repository.fullName,
-    changedFiles: isPullRequest ? context.pullRequest.files.map((f) => f.filename) : [],
-    title: context.pullRequest.title,
-    body: context.pullRequest.body,
-    maxContextFiles: options.maxContextFiles,
-  };
-
-  /** Wrap analyzeFile with progress callbacks. */
-  async function processFile(
-    fileHunkEntry: PreparedFile,
-    fileIndex: number
-  ): Promise<{ filename: string; result: FileAnalysisResult; durationMs: number }> {
-    const { filename } = fileHunkEntry;
-    let fileStartTime: number | undefined;
-
-    const fileCallbacks: FileAnalysisCallbacks = {
-      skillStartTime: callbacks?.skillStartTime,
-      onHunkStart: (hunkNum, totalHunks, lineRange) => {
-        if (fileStartTime === undefined) {
-          fileStartTime = Date.now();
-          callbacks?.onFileStart?.(filename, fileIndex, totalFiles);
-        }
-        callbacks?.onHunkStart?.(filename, hunkNum, totalHunks, lineRange);
-      },
-      onHunkComplete: (hunkNum, findings, usage) => {
-        callbacks?.onHunkComplete?.(filename, hunkNum, findings, usage);
-      },
-      onLargePrompt: callbacks?.onLargePrompt
-        ? (lineRange, chars, estTokens) => {
-            callbacks.onLargePrompt?.(filename, lineRange, chars, estTokens);
-          }
-        : undefined,
-      onPromptSize: callbacks?.onPromptSize
-        ? (lineRange, systemChars, userChars, totalCharsVal, estTokens) => {
-            callbacks.onPromptSize?.(filename, lineRange, systemChars, userChars, totalCharsVal, estTokens);
-          }
-        : undefined,
-      onRetry: callbacks?.onRetry
-        ? (lineRange, attemptNum, maxRetries, error, delayMs) => {
-            callbacks.onRetry?.(filename, lineRange, attemptNum, maxRetries, error, delayMs);
-          }
-        : undefined,
-      onExtractionFailure: callbacks?.onExtractionFailure
-        ? (lineRange, error, preview) => {
-            callbacks.onExtractionFailure?.(filename, lineRange, error, preview);
-          }
-        : undefined,
-      onExtractionResult: callbacks?.onExtractionResult
-        ? (lineRange, findingsCount, method) => {
-            callbacks.onExtractionResult?.(filename, lineRange, findingsCount, method);
-          }
-        : undefined,
-      onHunkFailed: callbacks?.onHunkFailed
-        ? (lineRange, error) => {
-            callbacks.onHunkFailed?.(filename, lineRange, error);
-          }
-        : undefined,
-    };
-
-    const result = await analyzeFile(
-      skill,
-      fileHunkEntry,
-      context.repoPath,
-      options,
-      fileCallbacks,
-      prContext,
-      analysisQueue,
-    );
-
-    if (fileStartTime !== undefined) {
-      callbacks?.onFileComplete?.(filename, fileIndex, totalFiles);
-    }
-
-    return {
-      filename,
-      result,
-      durationMs: fileStartTime === undefined ? 0 : Date.now() - fileStartTime,
-    };
-  }
-
-  const concurrency = parallel
-    ? options.concurrency ?? DEFAULT_ANALYSIS_CONCURRENCY
-    : 1;
-  const analysisQueue = new AsyncWorkQueue(concurrency);
-
-  // Collect results in input order (Promise.all preserves order)
-  const fileResults: { filename: string; result: FileAnalysisResult; durationMs: number }[] = [];
-
-  // Process files - parallel or sequential based on options
-  if (parallel) {
-    fileResults.push(...await Promise.all(
-      fileHunks.map((fileHunkEntry, index) => processFile(fileHunkEntry, index)),
-    ));
-  } else {
-    // Process files sequentially
-    for (const [fileIndex, fileHunkEntry] of fileHunks.entries()) {
-      // Check for abort before starting new file
-      if (abortController?.signal.aborted) break;
-
-      fileResults.push(await processFile(fileHunkEntry, fileIndex));
-    }
-  }
-
-  // Accumulate results from ordered fileResults
-  const allHunkFailures: HunkFailure[] = [];
-  for (const fr of fileResults) {
-    allFindings.push(...fr.result.findings);
-    allUsage.push(fr.result.usage);
-    totalFailedHunks += fr.result.failedHunks;
-    totalFailedExtractions += fr.result.failedExtractions;
-    if (fr.result.hunkFailures.length > 0) {
-      allHunkFailures.push(...fr.result.hunkFailures);
-    }
-    if (fr.result.auxiliaryUsage) {
-      allAuxiliaryUsage.push(...fr.result.auxiliaryUsage);
-    }
-    if (fr.result.traces) {
-      allTraces.push(...fr.result.traces);
-    }
-    if (fr.result.responseModels) {
-      allResponseModels.push(...fr.result.responseModels);
-    }
-  }
-
-  // All hunks failed — typically a systemic problem (auth, subprocess, etc).
-  // Throw so direct SDK consumers (evals, scheduled workflows) keep their
-  // prior exception-based contract. The CLI path (tasks.ts) has its own
-  // all-hunks-fail detection that emits a structured JSONL record instead.
-  // Count both analysis and extraction failures: each hunk contributes to
-  // at most one (analyzeFile makes them mutually exclusive), and an
-  // extraction-only failure scenario would otherwise slip through silently.
-  const totalAttemptFailures = totalFailedHunks + totalFailedExtractions;
-  const circuitReason = options.circuitBreaker?.reason;
-  if (circuitReason && totalAttemptFailures > 0 && allFindings.length === 0) {
-    throw new SkillRunnerError(circuitReason.message, {
-      code: circuitReason.code,
-      providerContext: options.circuitBreaker?.providerContextFor(options),
-    });
-  }
-  if (totalAttemptFailures > 0 && totalAttemptFailures === totalHunks && allFindings.length === 0) {
-    const extractionFailures = allHunkFailures.filter((failure) => failure.type === 'extraction');
-    if (
-      extractionFailures.length === allHunkFailures.length
-      && extractionFailures.every((failure) => isExtractionErrorCode(failure.code))
-    ) {
-      const extractionCodes = [...new Set(extractionFailures.map((failure) => failure.code))];
-      const primaryCode = extractionCodes[0];
-      if (primaryCode) {
-        throw new SkillRunnerError(
-          `Findings extraction failed for all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} (${extractionCodes.join(', ')}).`,
-          { code: primaryCode, hunkFailures: allHunkFailures },
-        );
-      }
-    }
-
-    const analysisFailures = allHunkFailures.filter((failure) => failure.type === 'analysis');
-    const traces = allTraces.length > 0 ? allTraces : undefined;
-    if (
-      analysisFailures.length > 0
-      && analysisFailures.every((failure) => failure.code === 'invalid_model_selector')
-    ) {
-      throw new SkillRunnerError(
-        analysisFailures[0]?.message ?? 'Invalid Pi model selector.',
-        { code: 'invalid_model_selector' },
-      );
-    }
-    if (
-      analysisFailures.length > 0
-      && analysisFailures.every((failure) => failure.code === 'provider_unavailable')
-    ) {
-      throw new SkillRunnerError(
-        `Provider unavailable: all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze. Warden stopped early.`,
-        { code: 'provider_unavailable', traces },
-      );
-    }
-    const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
-    throw new SkillRunnerError(
-      `All ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze` +
-      `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
-      `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`,
-      { code: 'all_hunks_failed', traces },
-    );
-  }
-
-  let finalFindings = allFindings;
-  let verifierRejections: VerifierRejections | undefined;
-  if (options.postProcessFindings !== false) {
-    const processed = await postProcessFindings(allFindings, {
-      skill,
-      repoPath: context.repoPath,
-      apiKey: options.apiKey,
-      runtime: options.runtime,
-      auxiliaryModel: options.auxiliaryModel,
-      auxiliaryEffort: options.auxiliaryEffort,
-      synthesisModel: options.synthesisModel,
-      auxiliaryMaxRetries: options.auxiliaryMaxRetries,
-      verifyFindings: options.verifyFindings,
-      maxTurns: options.maxTurns,
-      abortController: options.abortController,
-      pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
-      prContext,
-      onFindingProcessing: options.callbacks?.onFindingProcessing,
-    });
-    finalFindings = processed.findings;
-    allAuxiliaryUsage.push(...processed.auxiliaryUsage);
-    verifierRejections = processed.verifierRejections;
-  }
-
-  // Generate summary
-  const summary = generateSummary(skill.name, finalFindings);
-
-  // Aggregate usage across all hunks
-  const totalUsage = aggregateUsage(allUsage);
-
-  const report: SkillReport = {
-    skill: skill.name,
-    summary,
-    findings: finalFindings,
-    usage: totalUsage,
-    durationMs: Date.now() - startTime,
-    model: resolveResponseModel(allResponseModels, options.model),
-    files: buildFileReports(
-      fileResults.map((fr) => ({
-        filename: fr.filename,
-        durationMs: fr.durationMs,
-        usage: fr.result.usage,
-      })),
-      finalFindings,
-    ),
-  };
-  report.runtime = options.runtime ?? 'pi';
-  if (skippedFiles.length > 0) {
-    report.skippedFiles = skippedFiles;
-  }
-  if (hunkGate) {
-    report.hunkGate = hunkGate;
-  }
-  if (totalFailedHunks > 0) {
-    report.failedHunks = totalFailedHunks;
-  }
-  if (totalFailedExtractions > 0) {
-    report.failedExtractions = totalFailedExtractions;
-  }
-  if (allHunkFailures.length > 0) {
-    report.hunkFailures = allHunkFailures;
-  }
-  if (options.captureTraces && allTraces.length > 0) {
-    report.traces = allTraces;
-  }
-  const auxUsage = aggregateAuxiliaryUsage(allAuxiliaryUsage);
-  if (auxUsage) {
-    report.auxiliaryUsage = auxUsage;
-  }
-  const auxAttribution = aggregateAuxiliaryUsageAttribution(allAuxiliaryUsage);
-  if (auxAttribution) {
-    report.auxiliaryUsageAttribution = auxAttribution;
-  }
-  if (verifierRejections) {
-    report.verifierRejections = verifierRejections;
-  }
-  return report;
 }

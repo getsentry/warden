@@ -15,6 +15,9 @@ import type { LayeredSkillRootsByName, ResolvedTrigger } from '../../config/load
 import type { ScheduleConfig } from '../../config/schema.js';
 import { buildScheduleEventContext } from '../../event/schedule-context.js';
 import { runSkill } from '../../sdk/runner.js';
+import { runReviewer } from '../../sdk/reviewer/run.js';
+import type { SkillRunnerOptions } from '../../sdk/types.js';
+import { loadConfiguredPlugins, pluginReviewerTask } from '../../plugins/loader.js';
 import { assertValidPiModelSelectors } from '../../sdk/runtimes/model-selectors.js';
 import { configureWardenOffline, isWardenOffline } from '../../sdk/offline.js';
 import { createOrUpdateIssue } from '../../output/github-issues.js';
@@ -52,6 +55,37 @@ interface SkippedScheduleTrigger {
   triggerId?: string;
   triggerName?: string;
   reason: 'no_changes' | 'pending' | 'error';
+}
+
+/**
+ * Review one schedule trigger: a plugin through its reviewer, a skill through
+ * the built-in skill reviewer. Both get the same whole-file view of the paths
+ * in scope.
+ */
+async function runScheduleTrigger(
+  resolved: ResolvedTrigger,
+  context: EventContext,
+  runnerOptions: SkillRunnerOptions,
+  repoPath: string,
+): Promise<SkillReport> {
+  if (resolved.plugin) {
+    const reviewer = pluginReviewerTask({ ...resolved, plugin: resolved.plugin }, { repoPath });
+    const { plugin, version } = await reviewer.load();
+    return runReviewer(plugin, context, {
+      ...runnerOptions,
+      pluginOptions: reviewer.pluginOptions,
+      pluginVersion: version,
+      settings: reviewer.settings,
+      filters: reviewer.filters,
+      onLog: (line) => logger.info(logger.fmt`${resolved.skill}: ${line}`),
+    });
+  }
+  const skillRoot = resolved.useBuiltinSkill ? undefined : (resolved.skillRoot ?? repoPath);
+  const skill = await resolveSkillAsync(resolved.skill, skillRoot, {
+    remote: resolved.remote,
+    offline: isWardenOffline(),
+  });
+  return runSkill(skill, context, runnerOptions);
 }
 
 // -----------------------------------------------------------------------------
@@ -200,6 +234,9 @@ async function runScheduleWorkflowInner(
   }
   logGroupEnd();
 
+  // Install and check every plugin now, so a bad plugin or option fails the run before any review.
+  await loadConfiguredPlugins(scheduleTriggers, { repoPath });
+
   const scheduleContext: EventContext = {
     eventType: 'schedule',
     action: 'scheduled',
@@ -290,14 +327,8 @@ async function runScheduleWorkflowInner(
       }
 
       console.log(`Found ${context.pullRequest.files.length} files matching patterns`);
-      // Run skill
-      const skillRoot = resolved.useBuiltinSkill ? undefined : (resolved.skillRoot ?? repoPath);
-      const skill = await resolveSkillAsync(resolved.skill, skillRoot, {
-        remote: resolved.remote,
-        offline: isWardenOffline(),
-      });
       const runtimeEnv = await prepareRuntimeEnvironment([resolved], inputs);
-      const report = await runSkill(skill, context, {
+      const runnerOptions: SkillRunnerOptions = {
         apiKey: inputs.anthropicApiKey,
         model: resolved.model,
         runtime: resolved.runtime,
@@ -311,7 +342,7 @@ async function runScheduleWorkflowInner(
         maxContextFiles: resolved.maxContextFiles,
         ignore: resolved.ignore,
         scan: resolved.scan,
-        chunking: resolved.chunking,
+        slicing: resolved.slicing,
         auxiliaryMaxRetries: resolved.auxiliaryMaxRetries,
         verifyFindings: resolved.verifyFindings,
         triggerName: resolved.name,
@@ -320,7 +351,8 @@ async function runScheduleWorkflowInner(
         callbacks: {
           onFindingProcessing: (event) => findingProcessingEvents.push(event),
         },
-      });
+      };
+      const report = await runScheduleTrigger(resolved, context, runnerOptions, repoPath);
       console.log(`Found ${report.findings.length} findings`);
 
       allReports.push(report);

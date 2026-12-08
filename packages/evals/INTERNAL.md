@@ -32,6 +32,13 @@ upload also sends `WardenEvalJudge.precision`, the share of a case's findings
 that match an expected bug, as its own score so runs compare on it. Pass or
 fail still comes only from the judge score.
 
+Each finding also carries the agent turns of the hunk that produced it, as
+`findingTurns` in the case output, matched by file and line to the case's hunk
+traces. The judge copies the turns of the finding that met each `should_find`
+into `matchedFindingTurns`, and the upload sends the largest as the
+`matched_finding_turns` attribute, so Sentry Evals can compare turns across
+`tier` values such as `must_have` and `nice_to_have`.
+
 With `WARDEN_SENTRY_DSN` set, as in CI, each case also sends its spans to Sentry
 in the `evals` environment, as one trace and one conversation across all its
 hunks. The upload sends that conversation ID, so each case on Sentry Evals links
