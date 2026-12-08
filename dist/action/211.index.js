@@ -14024,8 +14024,8 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
         const { abortController, retry } = options;
         const runtimeName = options.runtime ?? 'pi';
         const traceRecorder = options.captureTraces ? (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_9__/* .startTraceRecorder */ .qr)(span) : undefined;
-        const systemPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkSystemPrompt */ .qE)(skill, options.historicalEvidence);
-        const userPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkUserPrompt */ ._R)(skill, hunkCtx, prContext);
+        const systemPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkSystemPrompt */ .qE)(skill);
+        const userPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkUserPrompt */ ._R)(skill, hunkCtx, prContext, options.historicalEvidence);
         // Report prompt size information
         const systemChars = systemPrompt.length;
         const userChars = userPrompt.length;
@@ -16026,11 +16026,15 @@ function formatIndexedFindingsForPrompt(findings, options = {}) {
 /**
  * Builds the system prompt for hunk-based analysis.
  *
+ * The result depends only on the skill, so every hunk and every run of a skill
+ * sends the same system prompt and shares its provider prompt cache. Put
+ * per-run or per-hunk content in the user prompt instead.
+ *
  * Future enhancement: Could have the agent output a structured `contextAssessment`
  * (applicationType, trustBoundaries, filesChecked) to cache across hunks, allow
  * user overrides, or build analytics. Not implemented since we don't consume it yet.
  */
-function buildHunkSystemPrompt(skill, historicalEvidence) {
+function buildHunkSystemPrompt(skill) {
     const sections = [
         `<role>
 You are a code analysis agent for Warden. You evaluate code changes against specific skill criteria and report findings ONLY when the code violates or conflicts with those criteria. You do not perform general code review or report issues outside the skill's scope.
@@ -16085,8 +16089,6 @@ Requirements:
 - Focus your analysis on the code changes in the hunk. Surrounding context and tool results are for understanding only -- all findings must reference lines within the hunk range.
 `),
     ];
-    if (historicalEvidence)
-        sections.push(historicalEvidence);
     const resources = buildSkillResourcesSection(skill);
     if (resources)
         sections.push(resources);
@@ -16109,11 +16111,12 @@ You can read files from ${dirList} subdirectories using the Read tool with the f
 /**
  * Builds the user prompt for a single hunk.
  */
-function buildHunkUserPrompt(skill, hunkCtx, prContext) {
+function buildHunkUserPrompt(skill, hunkCtx, prContext, historicalEvidence) {
     return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .joinPromptSections */ .hZ)([
         `<task>
 Analyze this code change according to the "${skill.name}" skill criteria.
 </task>`,
+        historicalEvidence,
         (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .buildPullRequestContextSection */ .Dg)(prContext),
         (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .buildChangedFilesSection */ .Pq)(prContext, hunkCtx.filename),
         (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_2__/* .formatHunkForAnalysis */ .xP)(hunkCtx),

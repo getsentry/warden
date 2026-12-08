@@ -16,11 +16,15 @@ export type PRPromptContext = PromptPRContext;
 /**
  * Builds the system prompt for hunk-based analysis.
  *
+ * The result depends only on the skill, so every hunk and every run of a skill
+ * sends the same system prompt and shares its provider prompt cache. Put
+ * per-run or per-hunk content in the user prompt instead.
+ *
  * Future enhancement: Could have the agent output a structured `contextAssessment`
  * (applicationType, trustBoundaries, filesChecked) to cache across hunks, allow
  * user overrides, or build analytics. Not implemented since we don't consume it yet.
  */
-export function buildHunkSystemPrompt(skill: SkillDefinition, historicalEvidence?: string): string {
+export function buildHunkSystemPrompt(skill: SkillDefinition): string {
   const sections = [
     `<role>
 You are a code analysis agent for Warden. You evaluate code changes against specific skill criteria and report findings ONLY when the code violates or conflicts with those criteria. You do not perform general code review or report issues outside the skill's scope.
@@ -79,8 +83,6 @@ Requirements:
 `),
   ];
 
-  if (historicalEvidence) sections.push(historicalEvidence);
-
   const resources = buildSkillResourcesSection(skill);
   if (resources) sections.push(resources);
 
@@ -106,12 +108,14 @@ You can read files from ${dirList} subdirectories using the Read tool with the f
 export function buildHunkUserPrompt(
   skill: SkillDefinition,
   hunkCtx: HunkWithContext,
-  prContext?: PRPromptContext
+  prContext?: PRPromptContext,
+  historicalEvidence?: string
 ): string {
   return joinPromptSections([
     `<task>
 Analyze this code change according to the "${skill.name}" skill criteria.
 </task>`,
+    historicalEvidence,
     buildPullRequestContextSection(prContext),
     buildChangedFilesSection(prContext, hunkCtx.filename),
     formatHunkForAnalysis(hunkCtx),

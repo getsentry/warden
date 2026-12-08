@@ -1064,6 +1064,38 @@ describe('runSkill', () => {
     expect([...controllers][0]!.signal.aborted).toBe(true);
   });
 
+  it('sends the same system prompt for every hunk and run of a skill', async () => {
+    const runSkillMock = vi.fn(async (_request: SkillRunRequest) => ({
+      result: { status: 'success', text: '{"findings":[]}', errors: [], usage: makeUsage() },
+    }));
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill: runSkillMock,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    const skill = {
+      name: 'code-review',
+      description: 'Code review.',
+      prompt: 'Return findings as JSON.',
+    };
+
+    for (const historicalEvidence of ['<memory>First PR.</memory>', '<memory>Second PR.</memory>']) {
+      await runSkill(skill, makeContextWithThreeHunks(), {
+        runtime: 'pi',
+        verifyFindings: false,
+        historicalEvidence,
+      });
+    }
+
+    const requests = runSkillMock.mock.calls.map(([request]) => request);
+    expect(requests).toHaveLength(6);
+    expect(new Set(requests.map((request) => request.systemPrompt)).size).toBe(1);
+    expect(requests[0]!.systemPrompt).not.toContain('<memory>');
+    expect(requests[0]!.userPrompt).toContain('<memory>First PR.</memory>');
+    expect(requests[5]!.userPrompt).toContain('<memory>Second PR.</memory>');
+  });
+
   it('reports all-extraction failures without authentication guidance', async () => {
     vi.mocked(getRuntime).mockReturnValue({
       name: 'pi',
