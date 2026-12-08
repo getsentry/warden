@@ -1334,29 +1334,65 @@ describe('loadLayeredWardenConfig', () => {
 describe('renamed slicing config', () => {
   function load(toml: string) {
     const tempDir = mkdtempSync(join(tmpdir(), 'warden-config-'));
+    const warnings: string[] = [];
     try {
       writeFileSync(join(tempDir, 'warden.toml'), toml);
-      return loadWardenConfig(tempDir);
+      const config = loadWardenConfig(tempDir, { onWarning: (message) => warnings.push(message) });
+      return { config, warnings };
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
   }
 
-  it('says [defaults.chunking] and maxChunkSize were renamed', () => {
-    const toml = 'version = 1\n[defaults.chunking.coalesce]\nmaxChunkSize = 4000\n';
-    expect(() => load(toml)).toThrow(ConfigLoadError);
-    expect(() => load(toml)).toThrow('[defaults.chunking] was renamed to [defaults.slicing]');
-    expect(() => load(toml)).toThrow('coalesce.maxChunkSize was renamed to coalesce.maxSliceSize');
-  });
-
-  it('says maxChunkSize was renamed under [defaults.slicing]', () => {
-    const toml = 'version = 1\n[defaults.slicing.coalesce]\nmaxChunkSize = 4000\n';
-    expect(() => load(toml)).toThrow('coalesce.maxChunkSize was renamed to coalesce.maxSliceSize');
-  });
-
-  it('loads the new keys', () => {
-    const config = load('version = 1\n[defaults.slicing.coalesce]\nmaxSliceSize = 4000\n');
+  it('loads [defaults.chunking] and maxChunkSize under the new names and warns', () => {
+    const { config, warnings } = load(
+      'version = 1\n' +
+      '[[defaults.chunking.filePatterns]]\npattern = "**/*.java"\nmode = "whole-file"\n' +
+      '[defaults.chunking.coalesce]\nmaxChunkSize = 4000\n'
+    );
+    expect(config.defaults?.slicing?.filePatterns).toEqual([{ pattern: '**/*.java', mode: 'whole-file' }]);
     expect(config.defaults?.slicing?.coalesce?.maxSliceSize).toBe(4000);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain('[defaults.chunking] is deprecated');
+    expect(warnings[0]).toContain('Rename it to [defaults.slicing]');
+    expect(warnings[1]).toContain('coalesce.maxChunkSize is deprecated');
+    expect(warnings[1]).toContain('Rename it to coalesce.maxSliceSize');
+  });
+
+  it('loads maxChunkSize under [defaults.slicing] and warns', () => {
+    const { config, warnings } = load('version = 1\n[defaults.slicing.coalesce]\nmaxChunkSize = 4000\n');
+    expect(config.defaults?.slicing?.coalesce?.maxSliceSize).toBe(4000);
+    expect(warnings).toEqual([expect.stringContaining('coalesce.maxChunkSize is deprecated')]);
+  });
+
+  it('fails when both the old and new names are set', () => {
+    const toml = 'version = 1\n[defaults.chunking.coalesce]\nenabled = true\n[defaults.slicing.coalesce]\nenabled = false\n';
+    expect(() => load(toml)).toThrow(ConfigLoadError);
+    expect(() => load(toml)).toThrow('Both [defaults.chunking] and [defaults.slicing] are set');
+  });
+
+  it('warns through the layered loader for base and repo configs', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'warden-config-'));
+    const warnings: string[] = [];
+    try {
+      mkdirSync(join(tempDir, '.warden-org'));
+      writeFileSync(join(tempDir, '.warden-org', 'warden.toml'), 'version = 1\n');
+      writeFileSync(join(tempDir, 'warden.toml'), 'version = 1\n[defaults.chunking.coalesce]\nmaxGapLines = 50\n');
+      const layered = loadLayeredWardenConfig(tempDir, {
+        baseConfigPath: '.warden-org/warden.toml',
+        onWarning: (message) => warnings.push(message),
+      });
+      expect(layered.config.defaults?.slicing?.coalesce?.maxGapLines).toBe(50);
+      expect(warnings).toEqual([expect.stringContaining('[defaults.chunking] is deprecated')]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('loads the new keys without warnings', () => {
+    const { config, warnings } = load('version = 1\n[defaults.slicing.coalesce]\nmaxSliceSize = 4000\n');
+    expect(config.defaults?.slicing?.coalesce?.maxSliceSize).toBe(4000);
+    expect(warnings).toEqual([]);
   });
 });
 
