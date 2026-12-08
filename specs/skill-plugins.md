@@ -438,6 +438,10 @@ A reviewer is judged on what it finds, then on what it costs.
   Review Corpus Evals workflows take a `plugins` input, and Sentry Evals
   records it in run metadata, so two dispatches of the same ref compare
   directly.
+  `orchestrated` runs the experimental
+  `@sentry/warden-plugin-security-review-orchestrated` reviewer in the
+  security evals. The Security Review Evals workflow also takes `sample`, a
+  number of evenly spaced cases to run instead of the whole corpus.
 - **Cost and time:** the same evals record cost and duration per arm. For a
   wider view, production `skill.analyze_hunk` spans show cost and findings by
   file path, so a rule can be checked against what it would have skipped.

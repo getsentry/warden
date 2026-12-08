@@ -9,10 +9,14 @@ on:
   workflow_dispatch:
     inputs:
       plugins:
-        description: on registers the security plugin, off runs the built-in skill (A/B of the same commit)
+        description: on registers the security plugin, off runs the built-in skill, orchestrated runs the experimental orchestrated plugin (A/B of the same commit)
         type: choice
-        options: ['on', 'off']
+        options: ['on', 'off', 'orchestrated']
         default: 'on'
+      sample:
+        description: Run this many cases, evenly spaced through the corpus, instead of all of them
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -21,6 +25,7 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   # Scheduled runs have no inputs and keep plugins on. Sentry Evals records the value per run.
   WARDEN_EVAL_PLUGINS: ${{ inputs.plugins || 'on' }}
+  WARDEN_EVAL_SAMPLE: ${{ inputs.sample }}
 
 jobs:
   evals:

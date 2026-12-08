@@ -1,0 +1,39 @@
+{
+  "name": "@sentry/warden-plugin-security-review-orchestrated",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Experimental Warden plugin: security review led by one agent that reads the whole change",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "package.json"
+  ],
+  "scripts": {
+    "build": "pnpm run clean:dist && tsc -p tsconfig.build.json",
+    "clean:dist": "rm -rf dist",
+    "test": "vitest run --config vitest.config.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@sentry/warden-plugin-api": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.1",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.11"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "Apache-2.0"
+}
