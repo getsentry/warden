@@ -3,11 +3,12 @@
  *
  * A skill check that completes cleanly records a fingerprint of the skill and
  * its effective config in the check run `external_id`. On a later push, Warden
- * finds the newest earlier PR commit with a matching check, rebuilds that
- * commit's PR diff, and skips current hunks whose content was already
- * reviewed there. Hunks match on file path plus hunk body, context lines
- * included, not line numbers, so code a rebase or merge from the base branch
- * only moved is not reviewed again. Only checks written by the GitHub App named in
+ * finds the newest earlier head with a matching check, rebuilds that head's PR
+ * diff, and skips current hunks whose content was already reviewed there.
+ * `check-history.ts` does the lookup, cheapest first. Hunks match on file path
+ * plus hunk body, context lines included, not line numbers, so code a rebase
+ * or merge from the base branch only moved is not reviewed again. Only checks
+ * written by the GitHub App named in
  * `incrementalApp` count, so look-alike checks from other apps cannot skip review.
  *
  * Every lookup fails open: if the baseline cannot be found or read, the skill
@@ -21,7 +22,6 @@
  */
 
 import { createHash } from 'node:crypto';
-import type { Octokit } from '@octokit/rest';
 import type { ResolvedTrigger } from '../config/loader.js';
 import type { SkillDefinition } from '../config/schema.js';
 import { parsePatch } from '../diff/index.js';
@@ -29,12 +29,13 @@ import type { ExistingComment } from '../output/dedup.js';
 import type { FindingObservation, SkippedReason } from '../reporting/outcomes.js';
 import type { CarriedHunkRange, FileChange, PullRequestContext, SkillReport } from '../types/index.js';
 import type { SkipHunks } from '../sdk/types.js';
-import { fetchPushChanges } from '../event/context.js';
 import { hashFileTree, SKILL_RESOURCE_DIRECTORIES } from '../skills/resources.js';
 import { logger } from '../sentry.js';
 
-const EXTERNAL_ID_PREFIX = 'warden-incremental:v1:';
-const SCOPE_ID_PREFIX = 'warden-scope:v1:';
+/** Prefix of the check `external_id` that marks a run as an incremental baseline. */
+export const EXTERNAL_ID_PREFIX = 'warden-incremental:v1:';
+/** Prefix of the check `external_id` that marks a run's gate as covering its push. */
+export const SCOPE_ID_PREFIX = 'warden-scope:v1:';
 
 /**
  * Bump to make every PR get one full review again. Do it when a Warden change
@@ -44,32 +45,6 @@ const SCOPE_ID_PREFIX = 'warden-scope:v1:';
  * keep earlier baselines.
  */
 const REVIEW_EPOCH = 1;
-
-/** Earlier PR commits searched for a baseline check, newest first. */
-const MAX_BASELINE_COMMITS = 10;
-
-/** Heads replaced by force pushes or rebases, searched after the PR commits. */
-const MAX_FORCE_PUSHED_HEADS = 5;
-
-const FORCE_PUSHED_HEADS_QUERY = `
-  query($owner: String!, $repo: String!, $number: Int!, $last: Int!) {
-    repository(owner: $owner, name: $repo) {
-      pullRequest(number: $number) {
-        timelineItems(last: $last, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
-          nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } } }
-        }
-      }
-    }
-  }
-`;
-
-interface ForcePushedHeadsResponse {
-  repository?: {
-    pullRequest?: {
-      timelineItems?: { nodes?: ({ beforeCommit?: { oid?: string } | null } | null)[] | null };
-    } | null;
-  } | null;
-}
 
 /** Content fingerprints of reviewed hunks, with a count for repeated identical hunks. */
 export type ReviewedHunkIndex = ReadonlyMap<string, number>;
@@ -99,9 +74,29 @@ export interface IncrementalBaseline {
 }
 
 /** A baseline, or a short code for why there is none. */
-export type IncrementalBaselineLookup =
+export type IncrementalBaselineLookup = (
   | { baseline: IncrementalBaseline; reason?: undefined }
-  | { baseline?: undefined; reason: NoBaselineReason };
+  | { baseline?: undefined; reason: NoBaselineReason }
+) & { stats?: BaselineLookupStats };
+
+/**
+ * How a baseline lookup ran. `fast` found it on the head the push replaced,
+ * `slow` walked the PR's earlier commits and force-pushed heads, and `none`
+ * means the run had no earlier head to look at.
+ */
+export type BaselineLookupPath = 'fast' | 'slow' | 'none';
+
+/** Cost of a baseline lookup, for the incremental review log line. */
+export interface BaselineLookupStats {
+  path: BaselineLookupPath;
+  /**
+   * GitHub API calls the run's check history has made so far. Lookups share
+   * one history per run, so the largest value in a run is its total.
+   */
+  githubCalls: number;
+  /** How the baseline's PR diff was rebuilt: local `git`, or the compare `api`. */
+  diffSource?: 'git' | 'api';
+}
 
 /** Why no baseline was found: no matching check, or a GitHub read failed. */
 export type NoBaselineReason = 'no_matching_check' | 'checks_unreadable' | 'diff_unreadable';
@@ -145,6 +140,9 @@ export interface IncrementalLogFields {
   carriedHunkCount?: number;
   /** Files a saved baseline left out because the run did not review them. */
   uncoveredFileCount?: number;
+  lookupPath?: BaselineLookupPath;
+  githubCalls?: number;
+  diffSource?: 'git' | 'api';
 }
 
 /**
@@ -168,6 +166,9 @@ export function logIncremental(message: string, fields: IncrementalLogFields): v
     ...(fields.uncoveredFileCount !== undefined && {
       'warden.incremental.uncovered_file_count': fields.uncoveredFileCount,
     }),
+    ...(fields.lookupPath !== undefined && { 'warden.incremental.lookup_path': fields.lookupPath }),
+    ...(fields.githubCalls !== undefined && { 'warden.incremental.github_calls': fields.githubCalls }),
+    ...(fields.diffSource !== undefined && { 'warden.incremental.diff_source': fields.diffSource }),
   });
 }
 
@@ -547,171 +548,4 @@ export function hasOpenCarriedComment(
   if (ranges.length === 0) return false;
   if (comments === undefined) return true;
   return comments.some((c) => c.isWarden && !c.isResolved && isOnCarriedHunk(c, ranges));
-}
-
-/** Baselines are keyed by check id and the app that wrote the check. */
-function baselineKey(externalId: string, app: string): string {
-  return `${app}\n${externalId}`;
-}
-
-/** A marked check on an earlier PR commit; lower `rank` is newer. */
-interface MarkedCommit {
-  sha: string;
-  rank: number;
-  /** Files the run behind the check did not review. */
-  uncovered: ReadonlySet<string>;
-}
-
-interface BaselineSourceOptions {
-  owner: string;
-  repo: string;
-  pullNumber: number;
-  headSha: string;
-  baseSha: string;
-  warn?: (message: string) => void;
-}
-
-/**
- * Create a check history source for one pull request. Commit and check
- * lookups run once per action run and are shared across skills.
- * Requires `pull-requests: read`, `checks: read`, and `contents: read`.
- */
-export function createIncrementalBaselineSource(
-  octokit: Octokit,
-  options: BaselineSourceOptions
-): PullRequestCheckHistory {
-  const warn = options.warn ?? ((message: string) => console.warn(message));
-  let baselineShas: Promise<Map<string, MarkedCommit> | undefined> | undefined;
-  const diffs = new Map<string, Promise<Pick<FileChange, 'filename' | 'patch'>[] | undefined>>();
-
-  /** Heads replaced by force pushes, newest first. Empty when the timeline cannot be read. */
-  const findForcePushedHeads = async (): Promise<string[]> => {
-    try {
-      const data = await octokit.graphql<ForcePushedHeadsResponse>(FORCE_PUSHED_HEADS_QUERY, {
-        owner: options.owner,
-        repo: options.repo,
-        number: options.pullNumber,
-        last: MAX_FORCE_PUSHED_HEADS,
-      });
-      const nodes = data.repository?.pullRequest?.timelineItems?.nodes ?? [];
-      const shas = nodes.flatMap((node) => (node?.beforeCommit?.oid ? [node.beforeCommit.oid] : []));
-      return [...new Set(shas.reverse())];
-    } catch (error) {
-      warn(`Incremental review: could not read force pushes, searching PR commits only: ${error}`);
-      return [];
-    }
-  };
-
-  /** Marked checks by key, or undefined when the checks could not be read. */
-  const findBaselineShas = async (): Promise<Map<string, MarkedCommit> | undefined> => {
-    const found = new Map<string, MarkedCommit>();
-    try {
-      const commits = await octokit.paginate(octokit.pulls.listCommits, {
-        owner: options.owner,
-        repo: options.repo,
-        pull_number: options.pullNumber,
-        per_page: 100,
-      });
-      const prCommits = commits
-        .map((commit) => commit.sha)
-        .filter((sha) => sha !== options.headSha)
-        .reverse()
-        .slice(0, MAX_BASELINE_COMMITS);
-      // A force push or rebase drops earlier heads from the PR's commits, but
-      // GitHub keeps their checks. Without them every rebase starts over.
-      const forcePushed = (await findForcePushedHeads()).filter(
-        (sha) => sha !== options.headSha && !prCommits.includes(sha)
-      );
-      const candidates = [
-        ...prCommits.map((sha) => ({ sha, forcePushed: false })),
-        ...forcePushed.map((sha) => ({ sha, forcePushed: true })),
-      ];
-
-      for (const [rank, { sha, forcePushed: dropped }] of candidates.entries()) {
-        let data;
-        try {
-          ({ data } = await octokit.checks.listForRef({
-            owner: options.owner,
-            repo: options.repo,
-            ref: sha,
-            filter: 'latest',
-            per_page: 100,
-          }));
-        } catch (error) {
-          // A dropped head can be garbage collected. Skipping it only loses a baseline.
-          if (!dropped) throw error;
-          continue;
-        }
-        for (const check of data.check_runs) {
-          const id = check.external_id;
-          const app = check.app?.slug;
-          if (!(id?.startsWith(EXTERNAL_ID_PREFIX) || id?.startsWith(SCOPE_ID_PREFIX)) || !app) continue;
-          const key = baselineKey(id, app);
-          if (found.has(key)) continue;
-          if (!check.name.startsWith('warden: ') || check.status !== 'completed') continue;
-          if (check.conclusion !== 'success' && check.conclusion !== 'neutral') continue;
-          const uncovered = readUncoveredMarker(check.output?.text);
-          if (!uncovered) continue;
-          found.set(key, { sha, rank, uncovered });
-        }
-      }
-    } catch (error) {
-      warn(`Incremental review: could not read earlier Warden checks, reviewing the full PR: ${error}`);
-      return undefined;
-    }
-    return found;
-  };
-
-  const loadDiff = async (sha: string): Promise<Pick<FileChange, 'filename' | 'patch'>[] | undefined> => {
-    try {
-      // Three-dot compare yields the PR diff as it stood at `sha`. Files are
-      // returned with the first page; per_page only limits the commit list.
-      const { data } = await octokit.repos.compareCommitsWithBasehead({
-        owner: options.owner,
-        repo: options.repo,
-        basehead: `${options.baseSha}...${sha}`,
-        per_page: 1,
-      });
-      return (data.files ?? []).map((file) => ({ filename: file.filename, patch: file.patch }));
-    } catch (error) {
-      warn(`Incremental review: could not load the diff at ${sha.slice(0, 7)}, reviewing the full PR: ${error}`);
-      return undefined;
-    }
-  };
-
-  return {
-    async baselineFor(externalId, trustedApp) {
-      baselineShas ??= findBaselineShas();
-      const found = await baselineShas;
-      if (!found) return { reason: 'checks_unreadable' };
-      const marked = found.get(baselineKey(externalId, trustedApp));
-      if (!marked) return { reason: 'no_matching_check' };
-
-      let diff = diffs.get(marked.sha);
-      if (!diff) {
-        diff = loadDiff(marked.sha);
-        diffs.set(marked.sha, diff);
-      }
-      const files = await diff;
-      if (!files) return { reason: 'diff_unreadable' };
-      return { baseline: { sha: marked.sha, reviewed: buildReviewedHunkIndex(files, marked.uncovered) } };
-    },
-
-    async lastCoveredSha(marker, trustedApp) {
-      if (!marker.startsWith(SCOPE_ID_PREFIX)) return undefined;
-      baselineShas ??= findBaselineShas();
-      const found = await baselineShas;
-      if (!found) return undefined;
-      const fingerprint = marker.slice(SCOPE_ID_PREFIX.length);
-      const matches = [SCOPE_ID_PREFIX, EXTERNAL_ID_PREFIX]
-        .map((prefix) => found.get(baselineKey(`${prefix}${fingerprint}`, trustedApp)))
-        .filter((match): match is MarkedCommit => match !== undefined);
-      matches.sort((a, b) => a.rank - b.rank);
-      return matches[0]?.sha;
-    },
-
-    changesSince(sha) {
-      return fetchPushChanges(octokit, options.owner, options.repo, sha, options.headSha);
-    },
-  };
 }

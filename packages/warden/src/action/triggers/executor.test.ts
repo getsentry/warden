@@ -233,12 +233,19 @@ describe('executeTrigger', () => {
       await executeTrigger(incrementalTrigger, {
         ...mockDeps,
         context: incrementalContext,
-        incremental: { baselineFor: async () => ({ reason: 'checks_unreadable' as const }) },
+        incremental: {
+          baselineFor: async () => ({
+            reason: 'checks_unreadable' as const,
+            stats: { path: 'slow' as const, githubCalls: 3 },
+          }),
+        },
       });
 
       expect(info).toHaveBeenCalledWith('Incremental review', expect.objectContaining({
         'warden.incremental.outcome': 'no_baseline',
         'warden.incremental.reason': 'checks_unreadable',
+        'warden.incremental.lookup_path': 'slow',
+        'warden.incremental.github_calls': 3,
       }));
       info.mockRestore();
     });

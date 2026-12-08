@@ -520,6 +520,9 @@ async function prepareIncrementalReview(
       ...fields,
       outcome: 'no_baseline',
       reason: lookup.reason,
+      lookupPath: lookup.stats?.path,
+      githubCalls: lookup.stats?.githubCalls,
+      diffSource: lookup.stats?.diffSource,
     });
     return { skipHunks: new Map(), review: { externalId, carriedRanges: [] } };
   }
@@ -533,6 +536,9 @@ async function prepareIncrementalReview(
       baselineSha: baseline.sha,
       hunkCount: plan.hunkCount,
       carriedHunkCount: plan.carriedRanges.length,
+      lookupPath: lookup.stats?.path,
+      githubCalls: lookup.stats?.githubCalls,
+      diffSource: lookup.stats?.diffSource,
     }
   );
   return {

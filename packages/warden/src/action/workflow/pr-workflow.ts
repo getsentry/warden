@@ -7,7 +7,7 @@
  * artifact that matches the current PR context.
  */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { Octokit } from '@octokit/rest';
 import type { Effort } from '../../config/schema.js';
@@ -48,12 +48,12 @@ import {
 } from '../service.js';
 import type { ActionMemoryRecall } from '../service.js';
 import type { ResolvedServiceOptions } from '../../service/index.js';
+import { createGitRunner, createIncrementalBaselineSource } from '../check-history.js';
 import { executeTrigger } from '../triggers/executor.js';
 import { loadConfiguredPlugins } from '../../plugins/loader.js';
 import {
   baselineExternalId,
   collectCarriedRanges,
-  createIncrementalBaselineSource,
   logIncremental,
   feedbackDelivered,
   hasOpenCarriedComment,
@@ -661,8 +661,27 @@ function checkHistoryFor(
     pullNumber: context.pullRequest.number,
     headSha: context.pullRequest.headSha,
     baseSha: context.pullRequest.baseSha,
+    baseBranch: context.pullRequest.baseBranch,
+    action: context.action,
+    beforeSha: context.action === 'synchronize'
+      ? context.pullRequest.push?.beforeSha ?? readEventBeforeSha()
+      : undefined,
+    // Only the checkout itself, never a parent repository git would find above it.
+    git: existsSync(join(context.repoPath, '.git')) ? createGitRunner(context.repoPath) : undefined,
     warn: warnAction,
   });
+}
+
+/** The `before` SHA of the event payload, for a push GitHub could not compare. */
+function readEventBeforeSha(): string | undefined {
+  const eventPath = process.env['GITHUB_EVENT_PATH'];
+  if (!eventPath) return undefined;
+  try {
+    const before: unknown = JSON.parse(readFileSync(eventPath, 'utf-8')).before;
+    return typeof before === 'string' && /^[0-9a-f]{40,64}$/.test(before) ? before : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function executeAllTriggers(

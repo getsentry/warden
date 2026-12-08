@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { copyFileSync, cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -431,8 +431,13 @@ describe('runPRWorkflow', () => {
       );
       octokit.checks.listForRef = vi.fn(() => Promise.resolve({ data: { check_runs: baselineChecks } }));
       octokit.repos = {
-        compareCommitsWithBasehead: vi.fn(() => Promise.resolve({ data: { files: prFiles } })),
+        compareCommitsWithBasehead: vi.fn(() => Promise.resolve({ data: { status: 'ahead', files: prFiles } })),
       };
+      // The next push replaces the first run's head.
+      const payloadDir = mkdtempSync(join(tmpdir(), 'warden-sync-'));
+      const syncPayloadPath = join(payloadDir, 'pull_request_synchronize.json');
+      const opened = JSON.parse(readFileSync(EVENT_PAYLOAD_PATH, 'utf-8'));
+      writeFileSync(syncPayloadPath, JSON.stringify({ ...opened, action: 'synchronize', before: PREVIOUS_HEAD_SHA }));
 
       const firstReport = createSkillReport();
       mockRunSkillTask.mockResolvedValueOnce({ name: 'test-trigger', report: firstReport });
@@ -459,22 +464,24 @@ describe('runPRWorkflow', () => {
         },
       ];
       mockRunSkillTask.mockResolvedValueOnce({ name: 'test-trigger', report: createSkillReport() });
+      octokit.paginate.mockClear();
       await runPRWorkflow(
         mockOctokit,
         createDefaultInputs({ mode: 'analyze' }),
         'pull_request',
-        EVENT_PAYLOAD_PATH,
+        syncPayloadPath,
         INCREMENTAL_FIXTURES_DIR
       );
+      rmSync(payloadDir, { recursive: true, force: true });
 
       const skipHunks = mockRunSkillTask.mock.calls[1]?.[0].runnerOptions?.skipHunks;
       expect([...(skipHunks?.get('src/test.ts') ?? [])]).toEqual([0]);
+      // The replaced head had the baseline, so no commit walk.
+      expect(octokit.checks.listForRef).toHaveBeenCalledTimes(1);
       expect(octokit.checks.listForRef).toHaveBeenCalledWith(
         expect.objectContaining({ ref: PREVIOUS_HEAD_SHA })
       );
-      expect(octokit.checks.listForRef).not.toHaveBeenCalledWith(
-        expect.objectContaining({ ref: PR_HEAD_SHA })
-      );
+      expect(octokit.paginate).not.toHaveBeenCalledWith(octokit.pulls.listCommits, expect.anything(), expect.anything());
     });
 
     it('analyze mode reviews the full PR when incrementalApp is not set', async () => {
