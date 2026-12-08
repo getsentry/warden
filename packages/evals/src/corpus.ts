@@ -1,5 +1,6 @@
 import { describeEval } from 'vitest-evals';
 import { createWardenEvalHarness, createWardenEvalJudge, WardenEvalOutputSchema, type WardenEvalOutput } from './harness.js';
+import type { WardenPlugin } from '@sentry/warden-plugin-api';
 import type { EvalMeta } from './index.js';
 import { formatEvalTestName } from './names.js';
 import { resolveEvalProvider } from './provider.js';
@@ -33,8 +34,8 @@ export function finishedEveryHunk(errors: unknown[], output: WardenEvalOutput): 
   return errors.length === 0 && !output.failedHunks && !output.failedExtractions;
 }
 
-/** Register one corpus suite that runs each scenario like the action does. */
-export function describeCorpusEval(name: string, scenarios: EvalMeta[]): void {
+/** Register one corpus suite that runs each scenario like the action does, with `plugin` as the reviewer when set. */
+export function describeCorpusEval(name: string, scenarios: EvalMeta[], plugin?: WardenPlugin): void {
   const provider = resolveEvalProvider();
 
   describeEval(
@@ -47,6 +48,7 @@ export function describeCorpusEval(name: string, scenarios: EvalMeta[]): void {
         auxiliaryModel: provider.auxiliaryModel,
         effort: provider.effort,
         auxiliaryEffort: provider.auxiliaryEffort,
+        plugin,
         // Run like the action: its hunk concurrency and turn limit, not eval ones.
         parallel: true,
       }),

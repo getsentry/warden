@@ -9,6 +9,7 @@ describe('resolveEvalProvider', () => {
       runtime: undefined,
       auxiliaryModel: undefined,
       judgeModel: DEFAULT_JUDGE_MODEL,
+      plugins: true,
       enabled: false,
     });
   });
@@ -41,6 +42,7 @@ describe('resolveEvalProvider', () => {
       runtime: 'pi',
       auxiliaryModel: 'openrouter/anthropic/claude-sonnet-4.6',
       judgeModel: 'openrouter/anthropic/claude-sonnet-4.6',
+      plugins: true,
       enabled: true,
     });
   });
@@ -95,6 +97,15 @@ describe('resolveEvalProvider', () => {
     expect(config.model).toBeUndefined();
     expect(config.judgeModel).toBe(DEFAULT_JUDGE_MODEL);
     expect(config.enabled).toBe(false);
+  });
+
+  it('turns plugins off for A/B runs with WARDEN_EVAL_PLUGINS=off', () => {
+    expect(resolveEvalProvider({ WARDEN_EVAL_PLUGINS: 'off' }).plugins).toBe(false);
+    expect(resolveEvalProvider({ WARDEN_EVAL_PLUGINS: ' on ' }).plugins).toBe(true);
+  });
+
+  it('rejects an unknown WARDEN_EVAL_PLUGINS value', () => {
+    expect(() => resolveEvalProvider({ WARDEN_EVAL_PLUGINS: 'false' })).toThrow('WARDEN_EVAL_PLUGINS must be on or off');
   });
 
   it('rejects a model override without a provider prefix', () => {

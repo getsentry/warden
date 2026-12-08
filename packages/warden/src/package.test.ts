@@ -92,6 +92,7 @@ describe('GitHub Action layout', () => {
       const errors = validateActionLayout({ repoRoot: tempDir });
 
       expect(errors).toContain('broken-link points to missing target missing-target');
+      expect(errors).toContain('Missing plugin skills directory: packages/warden-plugin-security-review/skills');
       expect(errors.some((error) =>
         error.includes('Tracked symlink is missing: missing-link') ||
         error === 'missing-link points to missing target target'

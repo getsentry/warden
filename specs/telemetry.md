@@ -237,6 +237,15 @@ The GitHub Action root span receives the `vcs.*`, `github.event.name`, and
 | `warden.trigger.name` | string | Creation for trigger-backed runs |
 | `warden.file.count` | number | Creation |
 | `warden.finding.count` | number | After result |
+| `warden.plugin.name` | string | Creation for plugin reviewers, and for skills a reviewer runs through `warden.runSkill` |
+| `warden.plugin.version` | string | Creation for plugin reviewers with a known package version |
+| `warden.plugin.dropped_findings` | number | After result, for plugin reviewers: findings that pointed outside the reviewed files |
+| `warden.plugin.uncovered_hunks` | number | After result, for plugin reviewers: hunks left out of `covered` |
+
+A plugin reviewer gets one `skill.run` span named after the plugin. Each
+`warden.runSkill` call adds a nested `skill.run` span for the skill, and each
+`warden.runAgent` call adds a `reviewer.run_agent` span. Skill metrics are
+emitted once, for the reviewer, so its cost is not counted twice.
 
 ### `skill.analyze_file`
 
@@ -451,7 +460,7 @@ Called from `evaluateFixesAndResolveStale` when stale comments are resolved. Emi
 | File | Role |
 |------|------|
 | `packages/warden/src/sentry.ts` | Init, integrations, global attributes, metric emission functions |
-| `packages/warden/src/sdk/analyze.ts` | `executeQuery` (gen AI span), `analyzeFile` / `analyzeHunk` (workflow spans), extraction + retry + dedup metrics |
+| `packages/warden/src/sdk/analyze.ts` | `executeQuery` (gen AI span), `analyzeHunk` (workflow spans), extraction + retry + dedup metrics |
 | `packages/warden/src/action/fix-evaluation/index.ts` | `evaluateFixAttempts` / per-comment spans, fix eval metrics |
 | `packages/warden/src/action/workflow/base.ts` | `ActionFailedError` sentinel, `setFailed()` |
 | `packages/warden/src/action/runner.ts` | Action root span, startup outcome metric, unexpected error capture |

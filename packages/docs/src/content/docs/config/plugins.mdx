@@ -1,0 +1,65 @@
+---
+title: Plugins
+description: Turn on plugin reviewers and set their options.
+editUrl: false
+---
+
+A plugin is a reviewer written in code. A skill says what to look for. A plugin owns the whole review. Each `[plugins.<name>]` section turns one on.
+
+```toml
+[plugins.security-review]
+paths = ["src/**"]
+failOn = "high"
+
+[plugins.security-review.agent]
+model = "anthropic/claude-sonnet-4-6"
+
+[[plugins.security-review.triggers]]
+type = "pull_request"
+actions = ["opened", "synchronize"]
+```
+
+## Fields
+
+<dl class="sentry-key-value-list">
+  <div>
+    <dt>
+      <code>package</code>
+      <span class="sentry-property-meta">string</span>
+    </dt>
+    <dd>npm package that ships the plugin. Defaults to <code>@sentry/warden-plugin-&lt;name&gt;</code>.</dd>
+  </div>
+  <div>
+    <dt>
+      <code>version</code>
+      <span class="sentry-property-meta">string</span>
+    </dt>
+    <dd>Exact version, such as <code>1.4.2</code>. Required for third-party plugins. Not allowed for plugins bundled with Warden, which share its version.</dd>
+  </div>
+  <div>
+    <dt>
+      <code>options</code>
+      <span class="sentry-property-meta">table</span>
+    </dt>
+    <dd>The plugin's own settings. The plugin checks them when the config loads, so a bad value fails the run before any review.</dd>
+  </div>
+</dl>
+
+Everything else means what it means on a [skill entry](/config/skills/): `paths`, `ignorePaths`, `failOn`, `reportOn`, `minConfidence`, `maxFindings`, `incremental`, `verification`, `triggers`, `agent`, and `auxiliary`. Model settings fall back from the trigger, to the plugin section, to `[defaults]`.
+
+## Bundled plugins
+
+| Section | Runs |
+|---------|------|
+| `[plugins.security-review]` | the `security-review` skill, on the same hunks as the built-in skill |
+| `[plugins.code-review]` | the `code-review` skill, on the same hunks as the built-in skill |
+
+Each bundled plugin has the name of the skill it runs, so its check run and findings keep their names. Use it in place of a `[[skills]]` entry for that skill, not next to one.
+
+## Rules
+
+- The section name is the reviewer name. It names the check run and the findings, and it cannot also be a skill name.
+- A plugin with a `schedule` trigger must set `paths`. On a schedule it reviews every file in `paths` as a whole, the same as a skill, and its findings go to the trigger's issue.
+- `agent.maxTurns` caps each agent loop the plugin runs. The plugin can ask for fewer turns, never more. Warden does not cap a plugin's total cost.
+- With a base config, only plugins the base config names run. Plugin sections in the repo `warden.toml` are ignored with a warning.
+- Third-party plugins install with `npm install --ignore-scripts`. The CLI uses the project's `node_modules` first, and the installed version must match `version`.

@@ -57,15 +57,15 @@ maxRetries = 5                        # Retries for auxiliary structured calls
 [defaults.synthesis]
 model = "anthropic/claude-opus-4-5"   # Consolidation and generated-skill build model
 
-[defaults.chunking]
-enabled = true                 # Enable hunk-based chunking
+[defaults.slicing]
+enabled = true                 # Enable hunk-based slicing
 
-[defaults.chunking.coalesce]
+[defaults.slicing.coalesce]
 enabled = true                 # Merge nearby hunks
 maxGapLines = 30               # Lines between hunks to merge
-maxChunkSize = 8000            # Max chars per chunk
+maxSliceSize = 8000            # Max chars per slice
 
-[[defaults.chunking.filePatterns]]
+[[defaults.slicing.filePatterns]]
 pattern = "*.config.*"         # Glob pattern
 mode = "whole-file"            # per-hunk | whole-file | skip
 ```

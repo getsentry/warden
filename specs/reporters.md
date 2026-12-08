@@ -529,7 +529,7 @@ New run logs are chunk-result records while the run is in progress. At finalizat
 | `usageBreakdown` | `UsageBreakdown` | no | Detailed per-record usage. `scan` mirrors primary hunk usage, `auxiliary` is keyed by aux agent/stage, and required `total.usage` is scan plus auxiliary usage |
 | `durationMs` | `number` | yes | Chunk execution time |
 | `error` | `SkillError` | no | Chunk failure details. Present when `status` is `"error"` |
-| `skippedFiles` | `SkippedFile[]` | no | Files skipped by scan policy, ignore policy, or chunking. Present only on synthetic no-chunk records |
+| `skippedFiles` | `SkippedFile[]` | no | Files skipped by scan policy, ignore policy, or slicing. Present only on synthetic no-chunk records |
 
 ### Summary Record
 

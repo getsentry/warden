@@ -20,12 +20,13 @@ import type {
 import type { RenderResult } from '../../output/types.js';
 import type { OutputMode } from '../../cli/output/tty.js';
 import { resolveSkillAsync } from '../../skills/loader.js';
+import { pluginReviewerTask, pluginSkillIdentity } from '../../plugins/loader.js';
 import { filterContextByPaths } from '../../triggers/matcher.js';
 import { runSkillTask, createDefaultCallbacks } from '../../cli/output/tasks.js';
 import type { SkillTaskOptions } from '../../cli/output/tasks.js';
 import { renderSkillReport } from '../../output/renderer.js';
 import { logGroup, logGroupEnd } from '../workflow/base.js';
-import type { AnalysisChunkingConfig } from '../../sdk/types.js';
+import type { AnalysisSlicingConfig } from '../../sdk/types.js';
 import type { FindingProcessingEvent } from '../../sdk/types.js';
 import { SkillRunnerError } from '../../sdk/errors.js';
 import type { AsyncWorkQueue } from '../../utils/index.js';
@@ -40,9 +41,9 @@ import { hasPushScopedGate } from '../../sdk/integrity-gate.js';
 import {
   gateCoveredEverything,
   gateScopeMarker,
+  incompleteReason,
   incrementalExternalId,
   planIncrementalReview,
-  reviewedEverything,
   type GateScopeSource,
   type IncrementalBaselineSource,
   type IncrementalPolicy,
@@ -51,23 +52,23 @@ import {
 /** Log-mode output for CI: no TTY, no color. */
 const CI_OUTPUT_MODE: OutputMode = { isTTY: false, supportsColor: false, columns: 120 };
 
-function toAnalysisChunkingConfig(
-  chunking: ResolvedTrigger['chunking']
-): AnalysisChunkingConfig | undefined {
-  if (!chunking) {
+function toAnalysisSlicingConfig(
+  slicing: ResolvedTrigger['slicing']
+): AnalysisSlicingConfig | undefined {
+  if (!slicing) {
     return undefined;
   }
 
-  const analysisChunking: AnalysisChunkingConfig = {};
-  if (chunking.filePatterns) {
-    analysisChunking.filePatterns = chunking.filePatterns;
+  const analysisSlicing: AnalysisSlicingConfig = {};
+  if (slicing.filePatterns) {
+    analysisSlicing.filePatterns = slicing.filePatterns;
   }
-  if (chunking.coalesce) {
-    analysisChunking.coalesce = chunking.coalesce;
+  if (slicing.coalesce) {
+    analysisSlicing.coalesce = slicing.coalesce;
   }
 
-  return analysisChunking.filePatterns || analysisChunking.coalesce
-    ? analysisChunking
+  return analysisSlicing.filePatterns || analysisSlicing.coalesce
+    ? analysisSlicing
     : undefined;
 }
 
@@ -222,10 +223,12 @@ export async function executeTrigger(
       // Resolved at most once: incremental review and gate scoping both need the
       // skill before the run, and a resolution error must surface from the run.
       let resolvedSkill: Promise<SkillDefinition> | undefined;
-      const resolveSkill = () => (resolvedSkill ??= resolveSkillAsync(trigger.skill, skillRoot, {
-        remote: trigger.remote,
-        offline: isWardenOffline(),
-      }));
+      const resolveSkill = () => (resolvedSkill ??= trigger.plugin
+        ? Promise.resolve(pluginSkillIdentity(trigger.skill))
+        : resolveSkillAsync(trigger.skill, skillRoot, {
+          remote: trigger.remote,
+          offline: isWardenOffline(),
+        }));
       const triggerContext = filterContextByPaths(context, trigger.filters);
       const policy: IncrementalPolicy = { failOn, reportOn, minConfidence, failCheck, requestChanges, maxFindings };
 
@@ -259,7 +262,7 @@ export async function executeTrigger(
             maxContextFiles: trigger.maxContextFiles,
             ignore: trigger.ignore,
             scan: trigger.scan,
-            chunking: toAnalysisChunkingConfig(trigger.chunking),
+            slicing: toAnalysisSlicingConfig(trigger.slicing),
             pathToClaudeCodeExecutable: claudePath,
             auxiliaryMaxRetries: trigger.auxiliaryMaxRetries,
             verifyFindings: trigger.verifyFindings,
@@ -268,6 +271,9 @@ export async function executeTrigger(
             historicalEvidence: deps.historicalEvidence,
             skipHunks: incremental?.skipHunks,
           },
+          ...(trigger.plugin && {
+            reviewer: pluginReviewerTask({ ...trigger, plugin: trigger.plugin }, { repoPath: context.repoPath }),
+          }),
         };
 
         const defaultCallbacks = createDefaultCallbacks([taskOptions], CI_OUTPUT_MODE, Verbosity.Normal);
@@ -304,7 +310,11 @@ export async function executeTrigger(
         // without recording them as failed, so an aborted run is never a baseline.
         const aborted = deps.abortController?.signal.aborted ?? false;
         if (incremental) {
-          report.incremental = { ...incremental.review, complete: !aborted && reviewedEverything(report) };
+          const reason = aborted ? 'the run was stopped early' : incompleteReason(report);
+          report.incremental = { ...incremental.review, complete: reason === undefined };
+          if (reason) {
+            console.error(`::notice::${trigger.name}: not recorded for the next push because ${reason}. The next push reviews these hunks again`);
+          }
         }
         if (gateScope) {
           report.gateScope = { marker: gateScope.marker, complete: !aborted && gateCoveredEverything(report) };

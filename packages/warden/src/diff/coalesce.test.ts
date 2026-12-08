@@ -62,7 +62,7 @@ describe('coalesceHunks', () => {
       const hunk1 = makeHunk(1, 5, 'a'.repeat(5000));
       const hunk2 = makeHunk(10, 5, 'b'.repeat(5000));
 
-      const result = coalesceHunks([hunk1, hunk2], { maxChunkSize: 8000 });
+      const result = coalesceHunks([hunk1, hunk2], { maxSliceSize: 8000 });
 
       expect(result).toHaveLength(2);
     });
@@ -75,14 +75,14 @@ describe('coalesceHunks', () => {
         makeHunk(30, 3, 'd'),
       ];
 
-      const result = coalesceHunks(hunks, { maxGapLines: 15, maxChunkSize: 10000 });
+      const result = coalesceHunks(hunks, { maxGapLines: 15, maxSliceSize: 10000 });
 
       expect(result).toHaveLength(1);
       expect(result[0]!.content).toContain('a');
       expect(result[0]!.content).toContain('d');
     });
 
-    it('creates multiple chunks when limits are reached', () => {
+    it('creates multiple slices when limits are reached', () => {
       const hunks = [
         makeHunk(1, 3, 'a'.repeat(3000)),
         makeHunk(10, 3, 'b'.repeat(3000)),
@@ -90,7 +90,7 @@ describe('coalesceHunks', () => {
         makeHunk(30, 3, 'd'.repeat(3000)),
       ];
 
-      const result = coalesceHunks(hunks, { maxGapLines: 15, maxChunkSize: 8000 });
+      const result = coalesceHunks(hunks, { maxGapLines: 15, maxSliceSize: 8000 });
 
       // First two can merge (6000 chars), third can't fit (9000 > 8000)
       // So result should be: [a+b], [c+d]
@@ -106,7 +106,7 @@ describe('coalesceHunks', () => {
         makeHunk(10, 3, 'second'),
       ];
 
-      const result = coalesceHunks(hunks, { maxGapLines: 15, maxChunkSize: 10000 });
+      const result = coalesceHunks(hunks, { maxGapLines: 15, maxSliceSize: 10000 });
 
       expect(result).toHaveLength(1);
       // Should be merged in order: first, second, third
@@ -216,7 +216,7 @@ describe('splitLargeHunks', () => {
 
     it('returns small hunk unchanged', () => {
       const hunk = makeHunk(1, 5, 'small content');
-      const result = splitLargeHunks([hunk], { maxChunkSize: 8000 });
+      const result = splitLargeHunks([hunk], { maxSliceSize: 8000 });
       expect(result).toHaveLength(1);
       expect(result[0]).toEqual(hunk);
     });
@@ -227,7 +227,7 @@ describe('splitLargeHunks', () => {
         makeHunk(10, 3, 'second'),
         makeHunk(20, 3, 'third'),
       ];
-      const result = splitLargeHunks(hunks, { maxChunkSize: 8000 });
+      const result = splitLargeHunks(hunks, { maxSliceSize: 8000 });
       expect(result).toHaveLength(3);
       expect(result).toEqual(hunks);
     });
@@ -242,7 +242,7 @@ describe('splitLargeHunks', () => {
       ];
       const hunks = parsePatch(`@@ -0,0 +1,17 @@\n${lines.join('\n')}`);
 
-      const result = splitLargeHunks(hunks, { maxChunkSize: 600 });
+      const result = splitLargeHunks(hunks, { maxSliceSize: 600 });
 
       expect(result).toHaveLength(2);
       expect(result[1]!.newStart).toBe(9);
@@ -251,46 +251,46 @@ describe('splitLargeHunks', () => {
       expect(result.every((hunk) => hunk.oldCount === 0)).toBe(true);
     });
 
-    it('chooses a nearby boundary instead of repeatedly making tiny chunks in a long file', () => {
+    it('chooses a nearby boundary instead of repeatedly making tiny slices in a long file', () => {
       const lines = Array.from({ length: 200 }, (_, index) =>
         index % 10 === 0 ? ' ' : ` ${'x'.repeat(49)}`);
       const hunks = parsePatch(`@@ -1,200 +1,200 @@\n${lines.join('\n')}`);
 
-      const result = splitLargeHunks(hunks, { maxChunkSize: 1000 });
+      const result = splitLargeHunks(hunks, { maxSliceSize: 1000 });
 
       expect(result[0]!.newCount).toBe(20);
       expect(result.flatMap((hunk) => hunk.lines)).toEqual(lines);
     });
 
-    it('keeps trailing blank lines with the preceding chunk', () => {
+    it('keeps trailing blank lines with the preceding slice', () => {
       const lines = [...Array.from({ length: 10 }, () => `+${'x'.repeat(84)}`), '+'];
       const hunks = parsePatch(`@@ -0,0 +1,11 @@\n${lines.join('\n')}`);
 
-      const result = splitLargeHunks(hunks, { maxChunkSize: 850 });
+      const result = splitLargeHunks(hunks, { maxSliceSize: 850 });
 
       expect(result).toHaveLength(1);
       expect(result[0]!.lines).toEqual(lines);
       expect(result[0]!.newCount).toBe(11);
     });
 
-    it('still splits a large whitespace-only tail into bounded chunks', () => {
+    it('still splits a large whitespace-only tail into bounded slices', () => {
       const lines = Array.from({ length: 200 }, () => `+${' '.repeat(49)}`);
       const hunks = parsePatch(`@@ -0,0 +1,200 @@\n${lines.join('\n')}`);
 
-      const result = splitLargeHunks(hunks, { maxChunkSize: 1000 });
+      const result = splitLargeHunks(hunks, { maxSliceSize: 1000 });
 
       expect(result.length).toBeGreaterThan(1);
       expect(result.every((hunk) => hunk.content.length < 1500)).toBe(true);
       expect(result.flatMap((hunk) => hunk.lines)).toEqual(lines);
     });
 
-    it('splits a large hunk into multiple chunks', () => {
+    it('splits a large hunk into multiple slices', () => {
       // Create a hunk with ~2000 chars of content (will exceed 500 char limit)
       const lines = Array.from({ length: 50 }, (_, i) => ` line ${i}: ${'x'.repeat(30)}`);
       const content = lines.join('\n');
       const hunk = makeHunk(1, 50, content);
 
-      const result = splitLargeHunks([hunk], { maxChunkSize: 500 });
+      const result = splitLargeHunks([hunk], { maxSliceSize: 500 });
 
       expect(result.length).toBeGreaterThan(1);
       // All resulting hunks should be smaller than or around the limit
@@ -300,17 +300,17 @@ describe('splitLargeHunks', () => {
       }
     });
 
-    it('handles lines longer than maxChunkSize without infinite loop', () => {
-      // Create lines where average length exceeds maxChunkSize
+    it('handles lines longer than maxSliceSize without infinite loop', () => {
+      // Create lines where average length exceeds maxSliceSize
       // This previously caused an infinite loop when estimatedLines = 0
       const lines = Array.from({ length: 5 }, (_, i) => ` line ${i}: ${'x'.repeat(200)}`);
       const content = lines.join('\n');
       const hunk = makeHunk(1, 5, content);
 
-      // maxChunkSize smaller than average line length
-      const result = splitLargeHunks([hunk], { maxChunkSize: 100 });
+      // maxSliceSize smaller than average line length
+      const result = splitLargeHunks([hunk], { maxSliceSize: 100 });
 
-      // Should still complete and produce results (one line per chunk in worst case)
+      // Should still complete and produce results (one line per slice in worst case)
       expect(result.length).toBeGreaterThan(0);
       expect(result.length).toBeLessThanOrEqual(lines.length);
     });
@@ -322,7 +322,7 @@ describe('splitLargeHunks', () => {
       const content = `${part1}\n \n${part2}`; // Blank line (context line) in middle
       const hunk = makeHunk(1, 21, content);
 
-      const result = splitLargeHunks([hunk], { maxChunkSize: 600 });
+      const result = splitLargeHunks([hunk], { maxSliceSize: 600 });
 
       // Should split at or near the blank line
       expect(result.length).toBeGreaterThan(1);
@@ -339,10 +339,10 @@ describe('splitLargeHunks', () => {
       const content = lines.join('\n');
       const hunk = makeHunk(1, lines.length, content);
 
-      const result = splitLargeHunks([hunk], { maxChunkSize: 500 });
+      const result = splitLargeHunks([hunk], { maxSliceSize: 500 });
 
       expect(result.length).toBeGreaterThan(1);
-      // First chunk should end at or before the blank line
+      // First slice should end at or before the blank line
       expect(result[0]!.lines.length).toBeLessThanOrEqual(9);
     });
 
@@ -356,7 +356,7 @@ describe('splitLargeHunks', () => {
       const content = lines.join('\n');
       const hunk = makeHunk(1, lines.length, content);
 
-      const result = splitLargeHunks([hunk], { maxChunkSize: 600 });
+      const result = splitLargeHunks([hunk], { maxSliceSize: 600 });
 
       expect(result.length).toBeGreaterThan(1);
     });
@@ -369,12 +369,12 @@ describe('splitLargeHunks', () => {
       const content = lines.join('\n');
       const hunk = makeHunk(1, 30, content);
 
-      const result = splitLargeHunks([hunk], { maxChunkSize: 200 });
+      const result = splitLargeHunks([hunk], { maxSliceSize: 200 });
 
       expect(result.length).toBeGreaterThan(1);
-      // First chunk should start at line 1
+      // First slice should start at line 1
       expect(result[0]!.newStart).toBe(1);
-      // Subsequent chunks should have increasing start lines
+      // Subsequent slices should have increasing start lines
       for (let i = 1; i < result.length; i++) {
         expect(result[i]!.newStart).toBeGreaterThan(result[i - 1]!.newStart);
       }
@@ -402,10 +402,10 @@ describe('splitLargeHunks', () => {
         lines,
       };
 
-      const result = splitLargeHunks([hunk], { maxChunkSize: 200 });
+      const result = splitLargeHunks([hunk], { maxSliceSize: 200 });
 
       expect(result.length).toBeGreaterThan(1);
-      // Each chunk should have valid line counts
+      // Each slice should have valid line counts
       for (const h of result) {
         expect(h.newStart).toBeGreaterThanOrEqual(1);
         expect(h.newCount).toBeGreaterThan(0);
@@ -419,7 +419,7 @@ describe('splitLargeHunks', () => {
       const content = lines.join('\n');
       const hunk = makeHunk(1, 30, content, { header: 'function example()' });
 
-      const result = splitLargeHunks([hunk], { maxChunkSize: 200 });
+      const result = splitLargeHunks([hunk], { maxSliceSize: 200 });
 
       expect(result.length).toBeGreaterThan(1);
       for (const h of result) {
@@ -429,20 +429,20 @@ describe('splitLargeHunks', () => {
   });
 
   describe('integration with coalescing', () => {
-    it('split then coalesce produces reasonable chunk count', () => {
+    it('split then coalesce produces reasonable slice count', () => {
       // Create a large hunk that should be split
       const largeLines = Array.from({ length: 100 }, (_, i) => ` line ${i + 1}: ${'x'.repeat(50)}`);
       const largeContent = largeLines.join('\n');
       const largeHunk = makeHunk(1, 100, largeContent);
 
-      // Split into smaller chunks
-      const splitResult = splitLargeHunks([largeHunk], { maxChunkSize: 1000 });
+      // Split into smaller slices
+      const splitResult = splitLargeHunks([largeHunk], { maxSliceSize: 1000 });
 
-      // The split chunks are adjacent, so coalescing might re-merge some
+      // The split slices are adjacent, so coalescing might re-merge some
       // but should still respect size limits
-      const coalescedResult = coalesceHunks(splitResult, { maxGapLines: 50, maxChunkSize: 2000 });
+      const coalescedResult = coalesceHunks(splitResult, { maxGapLines: 50, maxSliceSize: 2000 });
 
-      // Should have fewer chunks than split produced, but more than 1
+      // Should have fewer slices than split produced, but more than 1
       expect(coalescedResult.length).toBeLessThanOrEqual(splitResult.length);
       expect(coalescedResult.length).toBeGreaterThanOrEqual(1);
     });
@@ -453,7 +453,7 @@ describe('splitLargeHunks', () => {
         makeHunk(50, 3, 'small 2'),
       ];
 
-      const splitResult = splitLargeHunks(hunks, { maxChunkSize: 8000 });
+      const splitResult = splitLargeHunks(hunks, { maxSliceSize: 8000 });
       expect(splitResult).toHaveLength(2);
 
       const coalescedResult = coalesceHunks(splitResult, { maxGapLines: 10 });

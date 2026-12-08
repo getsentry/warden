@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { describeCorpusEval, shardScenarios } from './corpus.js';
 import { discoverEvalScenarios, resolveEvalScenarioMeta, type EvalScenarioSetOptions } from './index.js';
+import { skillArm } from './plugins.js';
+import { resolveEvalProvider } from './provider.js';
 import { EvalScenarioMetadataSchema } from './types.js';
 
 // security-review over every known security bug: the benchmark corpus plus
@@ -10,7 +12,7 @@ import { EvalScenarioMetadataSchema } from './types.js';
 // a clean report. Runs from `pnpm evals:security` and the Security Review
 // Evals workflow.
 
-const SKILL = '../warden/src/builtin-skills/security-review/SKILL.md';
+const ARM = skillArm('security-review', resolveEvalProvider().plugins);
 
 const CORPUS_PATH = join(import.meta.dirname, '..', '..', 'docs', 'src', 'data', 'benchmarking', 'sentry-vulnerability-corpus.json');
 
@@ -42,5 +44,6 @@ function loadScenarios(options: EvalScenarioSetOptions) {
 
 describeCorpusEval(
   'security-corpus',
-  shardScenarios(loadScenarios({ category: 'security-corpus', skill: SKILL, runtime: 'pi', model: 'anthropic/claude-sonnet-4-6' })),
+  shardScenarios(loadScenarios({ category: 'security-corpus', skill: ARM.skill, runtime: 'pi', model: 'anthropic/claude-sonnet-4-6' })),
+  ARM.plugin,
 );

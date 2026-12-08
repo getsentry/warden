@@ -95,7 +95,8 @@ export type AuxiliaryTask =
   | 'extraction'
   | 'deduplication'
   | 'fix_evaluation'
-  | 'eval_judge';
+  | 'eval_judge'
+  | 'reviewer_ask';
 
 export type SynthesisTask =
   | 'consolidation'

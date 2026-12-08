@@ -56,6 +56,8 @@ import {
   type JsonlRunMetadata,
   type SkillTaskOptions,
 } from './output/index.js';
+import type { ReviewerTask } from './output/tasks.js';
+import { pluginReviewerTask, pluginSkillIdentity } from '../plugins/loader.js';
 import { cleanupArtifacts } from './log-cleanup.js';
 import { UserAbortError } from './input.js';
 import { runInit } from './commands/init.js';
@@ -622,6 +624,8 @@ function finalizeRunLog(
 interface SkillToRun {
   skill: string;
   remote?: string;
+  /** Set when `skill` names a `[plugins.<name>]` section. */
+  reviewer?: ReviewerTask;
   filters: { paths?: string[]; ignorePaths?: string[] };
   model?: string;
   maxTurns?: number;
@@ -644,6 +648,8 @@ export interface RunSkillSpec {
   minConfidence?: ConfidenceThreshold;
   context: Awaited<ReturnType<typeof buildLocalEventContext>>;
   runnerOptions: SkillRunnerOptions;
+  /** Set for a plugin reviewer, which runs in place of a skill. */
+  reviewer?: ReviewerTask;
 }
 
 interface ProcessedResults {
@@ -857,6 +863,21 @@ async function createDirectSkillTask(args: {
   renderHeader?: boolean;
 }): Promise<SkillTaskOptions> {
   const { spec, repoPath, options, reporter, renderHeader } = args;
+  if (spec.reviewer) {
+    // Load now so a bad plugin or option fails before any review starts.
+    await spec.reviewer.load();
+    return {
+      name: spec.name,
+      displayName: spec.displayName,
+      triggerName: spec.triggerName,
+      failOn: spec.failOn,
+      minConfidence: spec.minConfidence,
+      resolveSkill: async () => pluginSkillIdentity(spec.skill),
+      context: spec.context,
+      runnerOptions: spec.runnerOptions,
+      reviewer: spec.reviewer,
+    };
+  }
   let skill: SkillDefinition;
   try {
     skill = await resolveSkillAsync(spec.skill, repoPath, {
@@ -1293,6 +1314,9 @@ export async function runSkills(
     skillsToRun = [{
       skill: options.skill,
       remote: match?.remote,
+      ...(match?.plugin && {
+        reviewer: pluginReviewerTask({ ...match, plugin: match.plugin }, { repoPath: repoPath ?? cwd, useProjectModules: true }),
+      }),
       filters: match?.filters ?? fallbackFilters,
       model: match?.model ?? defaultModel,
       maxTurns: match?.maxTurns ?? config?.defaults?.agent?.maxTurns ?? config?.defaults?.maxTurns,
@@ -1322,6 +1346,9 @@ export async function runSkills(
       .map((t) => ({
         skill: t.skill,
         remote: t.remote,
+        ...(t.plugin && {
+          reviewer: pluginReviewerTask({ ...t, plugin: t.plugin }, { repoPath: repoPath ?? cwd, useProjectModules: true }),
+        }),
         filters: t.filters,
         model: t.model,
         maxTurns: t.maxTurns,
@@ -1397,10 +1424,10 @@ export async function runSkills(
     maxTurns: config?.defaults?.agent?.maxTurns ?? config?.defaults?.maxTurns,
     effort: defaultEffort,
     batchDelayMs: config?.defaults?.batchDelayMs,
-    maxContextFiles: config?.defaults?.chunking?.maxContextFiles,
+    maxContextFiles: config?.defaults?.slicing?.maxContextFiles,
     ignore: config?.defaults?.ignore,
     scan: config?.defaults?.scan,
-    chunking: config?.defaults?.chunking,
+    slicing: config?.defaults?.slicing,
     auxiliaryMaxRetries:
       config?.defaults?.auxiliary?.maxRetries ??
       config?.defaults?.auxiliaryMaxRetries,
@@ -1408,10 +1435,11 @@ export async function runSkills(
     captureTraces: options.traces,
     historicalEvidence: renderHistoricalMemory(recalledMemories),
   };
-  const specs: RunSkillSpec[] = skillsToRun.map(({ skill, remote, filters, ...skillOptions }) => ({
+  const specs: RunSkillSpec[] = skillsToRun.map(({ skill, remote, filters, reviewer, ...skillOptions }) => ({
     name: skill,
     skill,
     remote,
+    ...(reviewer && { reviewer }),
     failOn: options.failOn,
     context: filterContextByPaths(context, filters),
     runnerOptions: mergeSkillRunnerOptions(runnerOptions, skillOptions),
@@ -1720,7 +1748,7 @@ async function runConfigMode(options: CLIOptions, reporter: Reporter): Promise<n
 
   // Display configuration section
   reporter.configTriggers(
-    config.skills.length,
+    config.skills.length + Object.keys(config.plugins ?? {}).length,
     triggersToRun.length,
     triggersToRun.map((t) => ({ name: t.name, skill: t.skill }))
   );
@@ -1771,6 +1799,9 @@ async function runConfigMode(options: CLIOptions, reporter: Reporter): Promise<n
     triggerName: trigger.name,
     skill: trigger.skill,
     remote: trigger.remote,
+    ...(trigger.plugin && {
+      reviewer: pluginReviewerTask({ ...trigger, plugin: trigger.plugin }, { repoPath, useProjectModules: true }),
+    }),
     failOn: trigger.failOn ?? options.failOn,
     minConfidence: trigger.minConfidence ?? effectiveMinConfidence,
     context: filterContextByPaths(context, trigger.filters),
@@ -1785,10 +1816,10 @@ async function runConfigMode(options: CLIOptions, reporter: Reporter): Promise<n
       synthesisModel: trigger.synthesisModel,
       abortController,
       maxTurns: trigger.maxTurns,
-      maxContextFiles: config.defaults?.chunking?.maxContextFiles,
+      maxContextFiles: config.defaults?.slicing?.maxContextFiles,
       ignore: trigger.ignore,
       scan: trigger.scan,
-      chunking: trigger.chunking,
+      slicing: trigger.slicing,
       auxiliaryMaxRetries: trigger.auxiliaryMaxRetries,
       verifyFindings: trigger.verifyFindings,
       captureTraces: options.traces,

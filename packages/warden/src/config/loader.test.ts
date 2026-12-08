@@ -9,6 +9,7 @@ import {
   resolveLayeredSkillConfigs,
   buildSkillRootsByName,
   loadLayeredWardenConfig,
+  loadWardenConfig,
 } from './loader.js';
 import { WardenConfigSchema, type SkillConfig, type WardenConfig } from './schema.js';
 
@@ -685,9 +686,9 @@ describe('mergeWardenConfigs', () => {
         ignorePaths: ['dist/**'],
         ignore: { paths: ['**/vendor/**'] },
         scan: { maxFiles: 100, maxFileBytes: 1000 },
-        chunking: {
+        slicing: {
           filePatterns: [{ pattern: '**/*.lock', mode: 'skip' }],
-          coalesce: { enabled: true, maxGapLines: 20, maxChunkSize: 4000 },
+          coalesce: { enabled: true, maxGapLines: 20, maxSliceSize: 4000 },
           maxContextFiles: 25,
         },
       },
@@ -704,9 +705,9 @@ describe('mergeWardenConfigs', () => {
         ignorePaths: ['coverage/**'],
         ignore: { paths: ['!**/vendor/kept.ts', '**/fixtures/**'] },
         scan: { maxFiles: 50, maxChangedLines: 2000 },
-        chunking: {
+        slicing: {
           filePatterns: [{ pattern: '**/*.snap', mode: 'skip' }],
-          coalesce: { maxGapLines: 5, maxChunkSize: 2000, enabled: true },
+          coalesce: { maxGapLines: 5, maxSliceSize: 2000, enabled: true },
           maxContextFiles: 10,
         },
       },
@@ -730,12 +731,12 @@ describe('mergeWardenConfigs', () => {
         maxFileBytes: 1000,
         maxChangedLines: 2000,
       },
-      chunking: {
+      slicing: {
         filePatterns: [
           { pattern: '**/*.lock', mode: 'skip' },
           { pattern: '**/*.snap', mode: 'skip' },
         ],
-        coalesce: { enabled: true, maxGapLines: 5, maxChunkSize: 2000 },
+        coalesce: { enabled: true, maxGapLines: 5, maxSliceSize: 2000 },
         maxContextFiles: 10,
       },
     });
@@ -932,7 +933,7 @@ describe('resolveLayeredSkillConfigs', () => {
         failOn: 'high',
         batchDelayMs: 1000,
         auxiliaryMaxRetries: 7,
-        chunking: { maxContextFiles: 25 },
+        slicing: { maxContextFiles: 25 },
       },
       skills: [{
         name: 'org-skill',
@@ -946,7 +947,7 @@ describe('resolveLayeredSkillConfigs', () => {
         failOn: 'low',
         batchDelayMs: 10,
         auxiliaryMaxRetries: 1,
-        chunking: { maxContextFiles: 5 },
+        slicing: { maxContextFiles: 5 },
       },
       skills: [{
         name: 'repo-skill',
@@ -1102,7 +1103,7 @@ describe('resolveLayeredSkillConfigs', () => {
         ignorePaths: ['base/**'],
         runtime: 'pi',
         verification: { enabled: false },
-        chunking: { maxContextFiles: 25 },
+        slicing: { maxContextFiles: 25 },
       },
       skills: [{
         name: 'org-skill',
@@ -1325,6 +1326,35 @@ describe('loadLayeredWardenConfig', () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('renamed slicing config', () => {
+  function load(toml: string) {
+    const tempDir = mkdtempSync(join(tmpdir(), 'warden-config-'));
+    try {
+      writeFileSync(join(tempDir, 'warden.toml'), toml);
+      return loadWardenConfig(tempDir);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
+
+  it('says [defaults.chunking] and maxChunkSize were renamed', () => {
+    const toml = 'version = 1\n[defaults.chunking.coalesce]\nmaxChunkSize = 4000\n';
+    expect(() => load(toml)).toThrow(ConfigLoadError);
+    expect(() => load(toml)).toThrow('[defaults.chunking] was renamed to [defaults.slicing]');
+    expect(() => load(toml)).toThrow('coalesce.maxChunkSize was renamed to coalesce.maxSliceSize');
+  });
+
+  it('says maxChunkSize was renamed under [defaults.slicing]', () => {
+    const toml = 'version = 1\n[defaults.slicing.coalesce]\nmaxChunkSize = 4000\n';
+    expect(() => load(toml)).toThrow('coalesce.maxChunkSize was renamed to coalesce.maxSliceSize');
+  });
+
+  it('loads the new keys', () => {
+    const config = load('version = 1\n[defaults.slicing.coalesce]\nmaxSliceSize = 4000\n');
+    expect(config.defaults?.slicing?.coalesce?.maxSliceSize).toBe(4000);
   });
 });
 
@@ -2042,5 +2072,132 @@ describe('logs config', () => {
     const result = WardenConfigSchema.safeParse(config);
     expect(result.success).toBe(true);
     expect(result.data?.logs).toBeUndefined();
+  });
+});
+
+describe('plugins config', () => {
+  function parse(config: unknown) {
+    return WardenConfigSchema.safeParse({ version: 1, skills: [], ...(config as object) });
+  }
+
+  it('turns a [plugins.<name>] section into a reviewer trigger with shared settings', () => {
+    const config = WardenConfigSchema.parse({
+      version: 1,
+      skills: [],
+      defaults: { agent: { model: 'default-model', effort: 'low' }, auxiliary: { model: 'aux-default' }, ignorePaths: ['dist/**'] },
+      plugins: {
+        'security-review': {
+          paths: ['src/**'],
+          failOn: 'high',
+          agent: { model: 'plugin-model', effort: 'high' },
+          auxiliary: { model: 'plugin-aux' },
+          triggers: [
+            { type: 'pull_request', actions: ['opened'] },
+            { type: 'pull_request', actions: ['synchronize'], model: 'trigger-model' },
+          ],
+        },
+      },
+    });
+
+    const [opened, synchronize] = resolveSkillConfigs(config);
+
+    expect(opened).toMatchObject({
+      skill: 'security-review',
+      plugin: { package: '@sentry/warden-plugin-security-review' },
+      filters: { paths: ['src/**'], ignorePaths: ['dist/**'] },
+      failOn: 'high',
+      model: 'plugin-model',
+      effort: 'high',
+      auxiliaryModel: 'plugin-aux',
+    });
+    expect(synchronize?.model).toBe('trigger-model');
+    expect(opened?.id).not.toBe(resolveSkillConfigs({ version: 1, skills: [{ name: 'security-review' }] })[0]?.id);
+  });
+
+  it('falls back to [defaults] for model settings', () => {
+    const config = WardenConfigSchema.parse({
+      version: 1,
+      skills: [],
+      defaults: { agent: { model: 'default-model', effort: 'low' }, auxiliary: { model: 'aux-default' } },
+      plugins: { 'code-review': {} },
+    });
+
+    expect(resolveSkillConfigs(config)[0]).toMatchObject({
+      skill: 'code-review',
+      type: '*',
+      model: 'default-model',
+      effort: 'low',
+      auxiliaryModel: 'aux-default',
+    });
+  });
+
+  it('keeps plugin options and the version of third-party plugins', () => {
+    const config = WardenConfigSchema.parse({
+      version: 1,
+      skills: [],
+      plugins: { owners: { package: '@acme/warden-owners', version: '1.4.2', options: { team: 'core' } } },
+    });
+
+    expect(resolveSkillConfigs(config)[0]?.plugin).toEqual({
+      package: '@acme/warden-owners',
+      version: '1.4.2',
+      options: { team: 'core' },
+    });
+  });
+
+  it.each([
+    [{ plugins: { owners: { package: '@acme/warden-owners' } } }, 'needs an exact version'],
+    [{ plugins: { owners: { package: '@acme/warden-owners', version: '^1.4.0' } } }, 'must be an exact version'],
+    [{ plugins: { 'security-review': { version: '1.0.0' } } }, 'is bundled with Warden'],
+    [{ plugins: { Security: {} } }, 'must be a lowercase id'],
+    [{ skills: [{ name: 'security-review' }], plugins: { 'security-review': {} } }, 'is both a skill and a plugin'],
+    [{ plugins: { 'security-review': { triggers: [{ type: 'schedule' }] } } }, 'paths is required for plugins with schedule triggers'],
+  ])('rejects %j', (config, message) => {
+    const result = parse(config);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.message).join('\n')).toContain(message);
+  });
+
+  it('runs only plugins the base config names when a base config is in use', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'warden-config-'));
+    const warnings: string[] = [];
+
+    try {
+      mkdirSync(join(tempDir, '.warden-org'));
+      writeFileSync(
+        join(tempDir, '.warden-org', 'warden.toml'),
+        ['version = 1', '', '[plugins.security-review]', 'failOn = "high"', ''].join('\n')
+      );
+      writeFileSync(
+        join(tempDir, 'warden.toml'),
+        [
+          'version = 1',
+          '',
+          '[plugins.security-review]',
+          'failOn = "low"',
+          '',
+          '[plugins.owners]',
+          'package = "@acme/warden-owners"',
+          'version = "1.0.0"',
+          '',
+        ].join('\n')
+      );
+
+      const layered = loadLayeredWardenConfig(tempDir, {
+        baseConfigPath: '.warden-org/warden.toml',
+        configPath: 'warden.toml',
+        onWarning: (message) => warnings.push(message),
+      });
+      const triggers = resolveLayeredSkillConfigs(layered);
+
+      expect(triggers.map((trigger) => [trigger.skill, trigger.failOn])).toEqual([['security-review', 'high']]);
+      expect(Object.keys(layered.config.plugins ?? {})).toEqual(['security-review']);
+      expect(warnings).toEqual([
+        'Plugin "security-review" in warden.toml is ignored because a base config is in use. Only plugins named in the base config run.',
+        'Plugin "owners" in warden.toml is ignored because a base config is in use. Only plugins named in the base config run.',
+      ]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

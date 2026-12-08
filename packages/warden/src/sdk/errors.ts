@@ -78,6 +78,23 @@ export function isAuthenticationErrorMessage(message: string): boolean {
   return AUTH_ERROR_PATTERNS.some((pattern) => new RegExp(pattern, 'i').test(message));
 }
 
+const PROVIDER_UNAVAILABLE_PATTERNS = [
+  /^(429|5\d\d)\b/,
+  /overloaded/i,
+  /rate.?limit/i,
+  /connection error/i,
+  /timed? out|timeout/i,
+  /\b(ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT)\b/,
+];
+
+/**
+ * Check if an error message from a model call means the provider is busy,
+ * down, or unreachable, so the call may work later.
+ */
+export function isProviderUnavailableMessage(message: string): boolean {
+  return PROVIDER_UNAVAILABLE_PATTERNS.some((pattern) => pattern.test(message));
+}
+
 /** User-friendly error message for authentication failures (Claude runtime) */
 const CLAUDE_AUTH_GUIDANCE = `
   claude login                             # Use local Claude Code auth

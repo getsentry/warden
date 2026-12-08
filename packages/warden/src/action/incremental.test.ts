@@ -4,7 +4,7 @@ import type { SkillReport } from '../types/index.js';
 import {
   baselineExternalId,
   buildReviewedHunkIndex,
-  reviewedEverything,
+  incompleteReason,
   collectCarriedRanges,
   createIncrementalBaselineSource,
   feedbackDelivered,
@@ -132,6 +132,14 @@ describe('incrementalExternalId', () => {
     expect(incrementalExternalId(trigger({ auxiliaryModel: 'openai/gpt-5.6' }), skill, policy, 'main')).not.toBe(base);
   });
 
+  it('changes when the plugin package, version, or options change', () => {
+    const plugin = { package: '@acme/warden-owners', version: '1.0.0', options: { team: 'core' } };
+    const base = incrementalExternalId(trigger({ plugin }), skill, policy, 'main');
+    expect(base).not.toBe(incrementalExternalId(trigger(), skill, policy, 'main'));
+    expect(incrementalExternalId(trigger({ plugin: { ...plugin, version: '1.0.1' } }), skill, policy, 'main')).not.toBe(base);
+    expect(incrementalExternalId(trigger({ plugin: { ...plugin, options: { team: 'web' } } }), skill, policy, 'main')).not.toBe(base);
+  });
+
   it('changes when review posting policy changes', () => {
     // Skipped hunks add no findings, so a baseline from a looser policy would never apply the stricter one.
     const base = incrementalExternalId(trigger(), skill, policy, 'main');
@@ -173,42 +181,54 @@ describe('gateCoveredEverything', () => {
   });
 });
 
-describe('reviewedEverything', () => {
+describe('incompleteReason', () => {
+  it('names why a run cannot be recorded for the next push', () => {
+    expect(incompleteReason(report())).toBeUndefined();
+    expect(incompleteReason(report({ failedHunks: 2 }))).toBe('2 hunks failed to analyze');
+    expect(incompleteReason(report({ skippedFiles: [{ filename: 'big.ts', reason: 'limit:changed_lines' }] })))
+      .toBe('big.ts was skipped (limit:changed_lines)');
+    expect(incompleteReason(report({ hunkGate: { skippedHunks: 1, pushScoped: false } }))).toBe('the skill gate skipped 1 hunk');
+    expect(incompleteReason(report({ plugin: { name: 'security', droppedFindings: 0, uncoveredHunks: 3 } })))
+      .toBe('the reviewer left 3 hunks out of covered');
+  });
+});
+
+describe('incompleteReason baselines', () => {
   it('accepts a clean run', () => {
-    expect(reviewedEverything(report())).toBe(true);
+    expect(incompleteReason(report())).toBeUndefined();
   });
 
   it('rejects a run where any hunk failed', () => {
-    expect(reviewedEverything(report({ failedHunks: 1 }))).toBe(false);
-    expect(reviewedEverything(report({ failedExtractions: 1 }))).toBe(false);
+    expect(incompleteReason(report({ failedHunks: 1 }))).toBeDefined();
+    expect(incompleteReason(report({ failedExtractions: 1 }))).toBeDefined();
   });
 
   it('rejects a run where scan limits skipped files', () => {
     expect(
-      reviewedEverything(report({ skippedFiles: [{ filename: 'big.ts', reason: 'limit:changed_lines' }] }))
-    ).toBe(false);
+      incompleteReason(report({ skippedFiles: [{ filename: 'big.ts', reason: 'limit:changed_lines' }] }))
+    ).toBeDefined();
   });
 
   it('accepts a run where files were skipped by ignore rules', () => {
     expect(
-      reviewedEverything(report({ skippedFiles: [{ filename: 'pnpm-lock.yaml', reason: 'ignored:builtin' }] }))
-    ).toBe(true);
+      incompleteReason(report({ skippedFiles: [{ filename: 'pnpm-lock.yaml', reason: 'ignored:builtin' }] }))
+    ).toBeUndefined();
     expect(
-      reviewedEverything(report({ skippedFiles: [{ filename: 'docs/a.md', reason: 'ignored:user', pattern: 'docs/**' }] }))
-    ).toBe(true);
+      incompleteReason(report({ skippedFiles: [{ filename: 'docs/a.md', reason: 'ignored:user', pattern: 'docs/**' }] }))
+    ).toBeUndefined();
   });
 
   it('rejects a run where a skill gate skipped hunks', () => {
     // A gated-out hunk was never read, and changed PR text or manifests can make the gate pass it later.
-    expect(reviewedEverything(report({ hunkGate: { skippedHunks: 3, pushScoped: false } }))).toBe(false);
-    expect(reviewedEverything(report({ hunkGate: { skippedHunks: 0, pushScoped: false } }))).toBe(true);
+    expect(incompleteReason(report({ hunkGate: { skippedHunks: 3, pushScoped: false } }))).toBeDefined();
+    expect(incompleteReason(report({ hunkGate: { skippedHunks: 0, pushScoped: false } }))).toBeUndefined();
   });
 
   it('rejects a run where a file was skipped as generated', () => {
     // Generated detection reads file content, so the file can be reviewable on a later push.
     expect(
-      reviewedEverything(report({ skippedFiles: [{ filename: 'src/schema.ts', reason: 'ignored:generated' }] }))
-    ).toBe(false);
+      incompleteReason(report({ skippedFiles: [{ filename: 'src/schema.ts', reason: 'ignored:generated' }] }))
+    ).toBeDefined();
   });
 });
 
