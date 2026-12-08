@@ -1,14 +1,10 @@
----
-title: "Model Swap Benchmarks, November 2026"
-description: Whether security-review can move off Grok 4.5 to a cheaper model without harness changes.
-editUrl: false
----
+# Can Warden switch models without changing the harness?
 
 Benchmarks of the `security-review` skill, run 2026-11-25 to 2026-11-27. The numbers come from the session log. The raw run outputs were not kept, so findings cannot be re-scored.
 
 ## Summary
 
-Can `security-review` switch to a cheaper model without changing the harness? Not on this evidence. We tested ten current models as replacements for Grok 4.5, the model `security-review` uses in production. We wanted a model that cost less, found at least as many bugs, and reported as few wrong findings. None did all three.
+Not as a cost cut. We tested ten current models as replacements for Grok 4.5, the model `security-review` uses in production. We wanted a model that cost less, found at least as many bugs, and reported as few wrong findings. None did all three.
 
 | Model | Result against Grok 4.5 | Why it is not a replacement |
 |---|---|---|

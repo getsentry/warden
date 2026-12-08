@@ -108,10 +108,6 @@ export default defineConfig({
               label: "Sentry Vulnerability Corpus",
               link: "/benchmarking/sentry-vulnerability-corpus",
             },
-            {
-              label: "Model Swap, November 2026",
-              link: "/benchmarking/model-swap-2026-11",
-            },
           ],
         },
       ],
