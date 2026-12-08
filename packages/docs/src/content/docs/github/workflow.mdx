@@ -209,17 +209,19 @@ fingerprint of the pull request number, the skill prompt, Warden version, and
 the settings that affect analysis and reporting. A check from another pull
 request, such as a stacked one whose head was merged in, never matches. On the
 next push, Warden looks for the newest earlier commit on the pull request with a
-matching check, rebuilds the pull request diff at that commit, and skips any
-current hunk with the same file and content.
-Line numbers are ignored, so merging the base branch or rebasing does not
-re-review code the pull request did not change. Skipped hunks do not count
-against scan limits.
+matching check, then for the newest head that a force push or rebase replaced.
+It rebuilds the pull request diff at that commit and skips any current hunk with
+the same file and content.
+Line numbers are ignored, so code that merging the base branch or rebasing
+only moved is not reviewed again. A hunk whose surrounding lines changed, for
+example because the base branch edited a line next to it, is reviewed again.
+Skipped hunks do not count against scan limits.
 
 Warden falls back to a full review when:
 
 - no earlier commit has a matching check, for example on the first push, after
-  a force push drops the old commits, after a config or skill change, or after
-  the pull request is retargeted to another base branch
+  a config or skill change, or after the pull request is retargeted to another
+  base branch
 - the earlier run failed its check, was cut short by a provider failure, had
   hunks its skill gate skipped, or had hunks a plugin reviewer left out
 - the earlier run requested changes, so a blocking finding is always checked

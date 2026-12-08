@@ -5,9 +5,9 @@
  * its effective config in the check run `external_id`. On a later push, Warden
  * finds the newest earlier PR commit with a matching check, rebuilds that
  * commit's PR diff, and skips current hunks whose content was already
- * reviewed there. Hunks match on file path plus hunk body, not line numbers,
- * so rebases and merges from the base branch do not trigger re-review of
- * code the PR did not change. Only checks written by the GitHub App named in
+ * reviewed there. Hunks match on file path plus hunk body, context lines
+ * included, not line numbers, so code a rebase or merge from the base branch
+ * only moved is not reviewed again. Only checks written by the GitHub App named in
  * `incrementalApp` count, so look-alike checks from other apps cannot skip review.
  *
  * Every lookup fails open: if the baseline cannot be found or read, the skill
@@ -38,6 +38,29 @@ const SCOPE_ID_PREFIX = 'warden-scope:v1:';
 
 /** Earlier PR commits searched for a baseline check, newest first. */
 const MAX_BASELINE_COMMITS = 10;
+
+/** Heads replaced by force pushes or rebases, searched after the PR commits. */
+const MAX_FORCE_PUSHED_HEADS = 5;
+
+const FORCE_PUSHED_HEADS_QUERY = `
+  query($owner: String!, $repo: String!, $number: Int!, $last: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $number) {
+        timelineItems(last: $last, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
+          nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } } }
+        }
+      }
+    }
+  }
+`;
+
+interface ForcePushedHeadsResponse {
+  repository?: {
+    pullRequest?: {
+      timelineItems?: { nodes?: ({ beforeCommit?: { oid?: string } | null } | null)[] | null };
+    } | null;
+  } | null;
+}
 
 /** Content fingerprints of reviewed hunks, with a count for repeated identical hunks. */
 export type ReviewedHunkIndex = ReadonlyMap<string, number>;
@@ -538,6 +561,24 @@ export function createIncrementalBaselineSource(
   let baselineShas: Promise<Map<string, MarkedCommit> | undefined> | undefined;
   const diffs = new Map<string, Promise<Pick<FileChange, 'filename' | 'patch'>[] | undefined>>();
 
+  /** Heads replaced by force pushes, newest first. Empty when the timeline cannot be read. */
+  const findForcePushedHeads = async (): Promise<string[]> => {
+    try {
+      const data = await octokit.graphql<ForcePushedHeadsResponse>(FORCE_PUSHED_HEADS_QUERY, {
+        owner: options.owner,
+        repo: options.repo,
+        number: options.pullNumber,
+        last: MAX_FORCE_PUSHED_HEADS,
+      });
+      const nodes = data.repository?.pullRequest?.timelineItems?.nodes ?? [];
+      const shas = nodes.flatMap((node) => (node?.beforeCommit?.oid ? [node.beforeCommit.oid] : []));
+      return [...new Set(shas.reverse())];
+    } catch (error) {
+      warn(`Incremental review: could not read force pushes, searching PR commits only: ${error}`);
+      return [];
+    }
+  };
+
   /** Marked checks by key, or undefined when the checks could not be read. */
   const findBaselineShas = async (): Promise<Map<string, MarkedCommit> | undefined> => {
     const found = new Map<string, MarkedCommit>();
@@ -548,20 +589,36 @@ export function createIncrementalBaselineSource(
         pull_number: options.pullNumber,
         per_page: 100,
       });
-      const candidates = commits
+      const prCommits = commits
         .map((commit) => commit.sha)
         .filter((sha) => sha !== options.headSha)
         .reverse()
         .slice(0, MAX_BASELINE_COMMITS);
+      // A force push or rebase drops earlier heads from the PR's commits, but
+      // GitHub keeps their checks. Without them every rebase starts over.
+      const forcePushed = (await findForcePushedHeads()).filter(
+        (sha) => sha !== options.headSha && !prCommits.includes(sha)
+      );
+      const candidates = [
+        ...prCommits.map((sha) => ({ sha, forcePushed: false })),
+        ...forcePushed.map((sha) => ({ sha, forcePushed: true })),
+      ];
 
-      for (const [rank, sha] of candidates.entries()) {
-        const { data } = await octokit.checks.listForRef({
-          owner: options.owner,
-          repo: options.repo,
-          ref: sha,
-          filter: 'latest',
-          per_page: 100,
-        });
+      for (const [rank, { sha, forcePushed: dropped }] of candidates.entries()) {
+        let data;
+        try {
+          ({ data } = await octokit.checks.listForRef({
+            owner: options.owner,
+            repo: options.repo,
+            ref: sha,
+            filter: 'latest',
+            per_page: 100,
+          }));
+        } catch (error) {
+          // A dropped head can be garbage collected. Skipping it only loses a baseline.
+          if (!dropped) throw error;
+          continue;
+        }
         for (const check of data.check_runs) {
           const id = check.external_id;
           const app = check.app?.slug;

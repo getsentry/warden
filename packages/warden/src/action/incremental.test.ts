@@ -456,9 +456,21 @@ describe('createIncrementalBaselineSource', () => {
     };
   }
 
-  function mockOctokit(checksBySha: Record<string, unknown[]>, options: { compareFails?: boolean } = {}) {
-    const listForRef = vi.fn(async ({ ref }: { ref: string }) => ({
-      data: { check_runs: checksBySha[ref] ?? [] },
+  function mockOctokit(
+    checksBySha: Record<string, unknown[]>,
+    options: { compareFails?: boolean; forcePushedFrom?: string[]; missing?: string[] } = {}
+  ) {
+    const listForRef = vi.fn(async ({ ref }: { ref: string }) => {
+      if (options.missing?.includes(ref)) throw new Error('No commit found for SHA');
+      return { data: { check_runs: checksBySha[ref] ?? [] } };
+    });
+    // GitHub returns timeline items oldest first.
+    const graphql = vi.fn(async () => ({
+      repository: {
+        pullRequest: {
+          timelineItems: { nodes: (options.forcePushedFrom ?? []).map((oid) => ({ beforeCommit: { oid } })) },
+        },
+      },
     }));
     const compareCommitsWithBasehead = vi.fn(async () => {
       if (options.compareFails) throw new Error('Not Found');
@@ -469,6 +481,7 @@ describe('createIncrementalBaselineSource', () => {
       pulls: { listCommits: vi.fn() },
       checks: { listForRef },
       repos: { compareCommitsWithBasehead },
+      graphql,
     };
     return { octokit, listForRef, compareCommitsWithBasehead };
   }
@@ -591,6 +604,40 @@ describe('createIncrementalBaselineSource', () => {
       expect(compareCommitsWithBasehead).toHaveBeenCalledWith(expect.objectContaining({ basehead: 'c1...head' }));
       expect(changes).toEqual(expect.objectContaining({ beforeSha: 'c1', files: [expect.objectContaining({ filename: 'src/auth.ts' })] }));
     });
+  });
+
+  it('finds a baseline on a head that a force push or rebase replaced', async () => {
+    // Regression: after a rebase the old heads leave the PR's commits, so no baseline was found.
+    const { octokit, compareCommitsWithBasehead } = mockOctokit(
+      { old2: [checkRun()], old1: [checkRun()] },
+      { forcePushedFrom: ['old1', 'old2'] }
+    );
+    const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
+
+    const { baseline } = await source.baselineFor(externalId, trustedApp);
+
+    expect(baseline?.sha).toBe('old2');
+    expect(compareCommitsWithBasehead).toHaveBeenCalledWith(expect.objectContaining({ basehead: 'base...old2' }));
+  });
+
+  it('prefers a baseline on a current PR commit over a replaced head', async () => {
+    const { octokit } = mockOctokit({ c1: [checkRun()], old1: [checkRun()] }, { forcePushedFrom: ['old1'] });
+    const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
+
+    expect((await source.baselineFor(externalId, trustedApp)).baseline?.sha).toBe('c1');
+  });
+
+  it('skips replaced heads GitHub no longer has and searches PR commits when force pushes cannot be read', async () => {
+    const gone = mockOctokit({ old1: [checkRun()] }, { forcePushedFrom: ['old1', 'old2'], missing: ['old2'] });
+    const source = createIncrementalBaselineSource(gone.octokit as never, { ...options, warn: vi.fn() });
+    expect((await source.baselineFor(externalId, trustedApp)).baseline?.sha).toBe('old1');
+
+    const unreadable = mockOctokit({ c2: [checkRun()] });
+    unreadable.octokit.graphql.mockRejectedValueOnce(new Error('Resource not accessible by integration'));
+    const warn = vi.fn();
+    const fallback = createIncrementalBaselineSource(unreadable.octokit as never, { ...options, warn });
+    expect((await fallback.baselineFor(externalId, trustedApp)).baseline?.sha).toBe('c2');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not read force pushes'));
   });
 
   it('leaves files the baseline run did not review out of its index', async () => {
