@@ -1375,6 +1375,17 @@ const MUTATING_TOOLS = ['Write', 'Edit', 'Bash'];
 const UNSUPPORTED_TOOLS = ['WebFetch', 'WebSearch'];
 const DEFAULT_PI_PROVIDER_MAX_RETRIES = 2;
 const PI_SKILL_PROVIDER_MAX_RETRIES = 0;
+/**
+ * Output cap for each skill model turn. Healthy turns stay far below it.
+ * Without it, Pi requests the model's whole output limit, so a reasoning
+ * runaway can spend hundreds of thousands of tokens on one hunk.
+ */
+const PI_SKILL_MAX_OUTPUT_TOKENS = 32_000;
+/**
+ * Deadline for one skill model turn. Some providers keep reasoning past the
+ * requested cap, so this bounds a runaway without trusting the provider.
+ */
+const PI_SKILL_TURN_TIMEOUT_MS = 5 * 60_000;
 const PI_MODEL_REFRESH_TIMEOUT_MS = 15_000;
 /** Most turns of warning a skill run gets before its budget runs out. */
 const MAX_WRAP_UP_WARNING_TURNS = 5;
@@ -1686,10 +1697,20 @@ function normalizePiResult(run, maxTokens) {
         return undefined;
     }
     const errors = message.errorMessage ? [message.errorMessage] : [];
-    const status = statusFromPiMessage(message, run.hitMaxTurns);
+    let status = statusFromPiMessage(message, run.hitMaxTurns);
+    // Some providers report `stop` for a response that used the whole cap. Its
+    // text is whatever came before the cut, not an answer.
+    if (status === 'success' && maxTokens !== undefined && message.usage.output >= maxTokens) {
+        status = 'output_limit';
+    }
+    if (run.turnTimedOut) {
+        // Retried like other provider failures; the abort would otherwise look like a caller cancel.
+        status = 'provider_error';
+        errors.unshift('Pi model turn ran past its deadline and was stopped.');
+    }
     if (status === 'output_limit') {
         const details = [
-            'finish_reason=length',
+            `finish_reason=${message.stopReason}`,
             `model=${message.responseModel ?? message.model}`,
             ...(maxTokens !== undefined ? [`max_tokens=${maxTokens}`] : []),
             `output_tokens=${message.usage.output}`,
@@ -1823,6 +1844,8 @@ async function runPiPrompt(options) {
     let lastAssistant;
     let numTurns = 0;
     let hitMaxTurns = false;
+    let turnTimedOut = false;
+    let turnTimer;
     let wrapUp;
     const maxTurns = options.maxTurns;
     const startedAt = Date.now();
@@ -1974,12 +1997,21 @@ async function runPiPrompt(options) {
         const steer = (text) => {
             agent.steer({ role: 'user', content: [{ type: 'text', text }], timestamp: Date.now() });
         };
+        const turnTimeout = options.turnTimeout;
         const unsubscribe = session.subscribe((event) => {
             if (event.type === 'turn_start') {
                 turnStartedAt = Date.now() / 1000;
                 assistantEndedAt = undefined;
+                if (turnTimeout !== undefined) {
+                    clearTimeout(turnTimer);
+                    turnTimer = setTimeout(() => {
+                        turnTimedOut = true;
+                        void session?.abort();
+                    }, turnTimeout);
+                }
             }
             else if (event.type === 'message_end' && isAssistantMessage(event.message)) {
+                clearTimeout(turnTimer);
                 assistantEndedAt = Date.now() / 1000;
                 if (hitMaxTurns
                     && lastAssistant?.stopReason === 'toolUse'
@@ -2045,6 +2077,7 @@ async function runPiPrompt(options) {
             }
         }
         finally {
+            clearTimeout(turnTimer);
             abortSignal?.removeEventListener('abort', onAbort);
             unsubscribe();
         }
@@ -2076,6 +2109,7 @@ async function runPiPrompt(options) {
         durationMs: Date.now() - startedAt,
         numTurns,
         hitMaxTurns,
+        turnTimedOut,
         ...(wrapUp ? { wrapUp } : {}),
         warnings,
     };
@@ -2220,6 +2254,7 @@ const piRuntime = {
                 'gen_ai.provider.name': (0,otel/* genAiProviderName */.Jo)('pi', model),
                 'gen_ai.agent.name': skillName,
                 ...(model ? { 'gen_ai.request.model': model } : {}),
+                'gen_ai.request.max_tokens': PI_SKILL_MAX_OUTPUT_TOKENS,
                 'warden.request.max_turns': maxTurns,
             },
         }, async (span) => {
@@ -2236,6 +2271,8 @@ const piRuntime = {
                     legacyAnthropicApiKey: apiKey,
                     toolNames: skillTools.toolNames,
                     maxTurns,
+                    maxTokens: PI_SKILL_MAX_OUTPUT_TOKENS,
+                    turnTimeout: PI_SKILL_TURN_TIMEOUT_MS,
                     effort,
                     maxRetries: PI_SKILL_PROVIDER_MAX_RETRIES,
                     abortController,
@@ -2243,7 +2280,7 @@ const piRuntime = {
                     traceRecorder: request.traceRecorder,
                 });
                 run.warnings.unshift(...skillTools.warnings);
-                const result = normalizePiResult(run);
+                const result = normalizePiResult(run, PI_SKILL_MAX_OUTPUT_TOKENS);
                 if (result) {
                     if (run.lastAssistant?.provider) {
                         span.setAttribute('gen_ai.provider.name', run.lastAssistant.provider);
