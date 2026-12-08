@@ -18,9 +18,18 @@ describe('the default review shown in the docs', () => {
     expect(defaultReviewSource().split('\n').length).toBeLessThanOrEqual(15);
   });
 
-  it.each(['specs/skill-plugins.md'])('matches the code in %s', (path) => {
+  it.each(['specs/skill-plugins.md', 'packages/docs/src/content/docs/plugins.mdx'])('matches the code in %s', (path) => {
     const doc = readFileSync(new URL(path, repoRoot), 'utf-8');
     expect(doc).toContain(defaultReviewSource());
   });
 });
 
+describe('the plugin examples in the docs', () => {
+  it('match the examples in the spec', () => {
+    const docs = readFileSync(new URL('packages/docs/src/content/docs/plugins.mdx', repoRoot), 'utf-8');
+    const spec = readFileSync(new URL('specs/skill-plugins.md', repoRoot), 'utf-8');
+    const examples = [...docs.matchAll(/```ts\n(import [\s\S]*?)```/g)].map((match) => match[1]!);
+    expect(examples.length).toBeGreaterThan(0);
+    for (const example of examples) expect(spec).toContain(example);
+  });
+});
