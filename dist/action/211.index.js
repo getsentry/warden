@@ -1288,7 +1288,7 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
 /* harmony import */ var _event_context_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(58147);
-/* harmony import */ var _utils_version_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(56317);
+/* harmony import */ var _skills_resources_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(18771);
 /* harmony import */ var _sentry_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(30340);
 /**
  * Incremental PR review.
@@ -1318,6 +1318,14 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 
 const EXTERNAL_ID_PREFIX = 'warden-incremental:v1:';
 const SCOPE_ID_PREFIX = 'warden-scope:v1:';
+/**
+ * Bump to make every PR get one full review again. Do it when a Warden change
+ * alters what a review finds for the same skill and config, such as the
+ * analysis or verification prompts, bundled plugin hooks, hunk fingerprints,
+ * or how baselines are recorded. Releases that do not change review output
+ * keep earlier baselines.
+ */
+const REVIEW_EPOCH = 1;
 /** Earlier PR commits searched for a baseline check, newest first. */
 const MAX_BASELINE_COMMITS = 10;
 /** Heads replaced by force pushes or rebases, searched after the PR commits. */
@@ -1414,10 +1422,19 @@ function planIncrementalReview(files, reviewed) {
     return { skipHunks, carriedRanges, hunkCount };
 }
 /**
+ * Hash of the files a skill can read while it reviews (`references/` and the
+ * like), so editing them starts a new baseline the way editing the prompt
+ * does. Null when the skill has no directory.
+ */
+function skillResourcesHash(rootDir) {
+    return rootDir ? (0,_skills_resources_js__WEBPACK_IMPORTED_MODULE_3__/* .hashFileTree */ .J)(rootDir, _skills_resources_js__WEBPACK_IMPORTED_MODULE_3__/* .SKILL_RESOURCE_DIRECTORIES */ .j) : null;
+}
+/**
  * Fingerprint a skill run's config.
- * Any change to the skill prompt, the plugin package, version, or options,
- * the Warden version, or settings that affect what gets analyzed or reported
- * yields a new fingerprint, which forces a full review. The base branch is included because baselines are rebuilt
+ * Any change to the skill prompt or resources, the plugin package, version,
+ * or options, `REVIEW_EPOCH`, or settings that affect what gets analyzed or
+ * reported yields a new fingerprint, which forces a full review. The Warden
+ * version is left out, so a release alone does not reset every PR. The base branch is included because baselines are rebuilt
  * against the current base: after a retarget, an old baseline would describe
  * a diff that was never reviewed. The PR number is included for the same
  * reason: a commit merged in from a stacked PR carries that PR's checks, which
@@ -1426,10 +1443,11 @@ function planIncrementalReview(files, reviewed) {
 function runFingerprint(trigger, skill, policy, pr) {
     const payload = JSON.stringify({
         pr: pr.number,
-        warden: (0,_utils_version_js__WEBPACK_IMPORTED_MODULE_3__/* .getVersion */ .H)(),
+        epoch: REVIEW_EPOCH,
         base: pr.baseBranch,
         skill: skill.name,
         prompt: sha256(skill.prompt),
+        resources: skillResourcesHash(skill.rootDir),
         // Added only for plugins, so existing skill fingerprints stay the same.
         ...(trigger.plugin && { plugin: trigger.plugin }),
         remote: trigger.remote ?? null,
@@ -16267,9 +16285,9 @@ function formatIndexedFindingsForPrompt(findings, options = {}) {
 /* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_fs__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(76760);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_1__);
-/* harmony import */ var _skills_resources_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(18771);
-/* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(96497);
-/* harmony import */ var _prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(49893);
+/* harmony import */ var _skills_resources_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(18771);
+/* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(96497);
+/* harmony import */ var _prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(49893);
 
 
 
@@ -16304,7 +16322,7 @@ The following defines the ONLY criteria you should evaluate. Do not report findi
 
 ${skill.prompt}
 </skill_instructions>`,
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .buildJsonOutputSection */ .j2)(`
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__/* .buildJsonOutputSection */ .j2)(`
 Example response format:
 {"findings": [{"id": "example-1", "severity": "medium", "confidence": "high", "title": "Issue title", "description": "Description", "location": {"path": "file.ts", "startLine": 10}, "verification": "- \`startRun()\` passes the changed value into \`finishRun()\`.\\n- The caller does not guard this case before calling \`startRun()\`."}]}
 
@@ -16351,7 +16369,7 @@ function buildSkillResourcesSection(skill) {
     const { rootDir } = skill;
     if (!rootDir)
         return undefined;
-    const resourceDirs = _skills_resources_js__WEBPACK_IMPORTED_MODULE_4__/* .SKILL_RESOURCE_DIRECTORIES */ .j.filter((dir) => (0,node_fs__WEBPACK_IMPORTED_MODULE_0__.existsSync)((0,node_path__WEBPACK_IMPORTED_MODULE_1__.join)(rootDir, dir)));
+    const resourceDirs = _skills_resources_js__WEBPACK_IMPORTED_MODULE_2__/* .SKILL_RESOURCE_DIRECTORIES */ .j.filter((dir) => (0,node_fs__WEBPACK_IMPORTED_MODULE_0__.existsSync)((0,node_path__WEBPACK_IMPORTED_MODULE_1__.join)(rootDir, dir)));
     if (resourceDirs.length === 0)
         return undefined;
     const dirList = resourceDirs.map((d) => `${d}/`).join(', ');
@@ -16364,14 +16382,14 @@ You can read files from ${dirList} subdirectories using the Read tool with the f
  * Builds the user prompt for a single hunk.
  */
 function buildHunkUserPrompt(skill, hunkCtx, prContext, historicalEvidence) {
-    return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .joinPromptSections */ .hZ)([
+    return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__/* .joinPromptSections */ .hZ)([
         `<task>
 Analyze this code change according to the "${skill.name}" skill criteria.
 </task>`,
         historicalEvidence,
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .buildPullRequestContextSection */ .Dg)(prContext),
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .buildChangedFilesSection */ .Pq)(prContext, hunkCtx.filename),
-        (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_2__/* .formatHunkForAnalysis */ .xP)(hunkCtx),
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__/* .buildPullRequestContextSection */ .Dg)(prContext),
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__/* .buildChangedFilesSection */ .Pq)(prContext, hunkCtx.filename),
+        (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_3__/* .formatHunkForAnalysis */ .xP)(hunkCtx),
         `<scope_reminder>
 Only report findings that are explicitly covered by the skill instructions. Do not report general code quality issues, bugs, or improvements unless the skill specifically asks for them. Return an empty findings array if no issues match the skill's criteria.
 </scope_reminder>`,

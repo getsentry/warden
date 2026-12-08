@@ -49,6 +49,7 @@ packages/
 - Zod for runtime validation
 - ESM modules (`"type": "module"`)
 - Vitest for testing
+- Bump `REVIEW_EPOCH` in `packages/warden/src/action/incremental.ts` when a change alters what reviews find for the same skill and config (analysis or verification prompts, bundled plugin hooks or skills, hunk fingerprints, baseline format). It resets incremental baselines on every open PR.
 
 ## TypeScript Exports
 

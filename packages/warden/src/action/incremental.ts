@@ -30,11 +30,20 @@ import type { FindingObservation, SkippedReason } from '../reporting/outcomes.js
 import type { CarriedHunkRange, FileChange, PullRequestContext, SkillReport } from '../types/index.js';
 import type { SkipHunks } from '../sdk/types.js';
 import { fetchPushChanges } from '../event/context.js';
-import { getVersion } from '../utils/version.js';
+import { hashFileTree, SKILL_RESOURCE_DIRECTORIES } from '../skills/resources.js';
 import { logger } from '../sentry.js';
 
 const EXTERNAL_ID_PREFIX = 'warden-incremental:v1:';
 const SCOPE_ID_PREFIX = 'warden-scope:v1:';
+
+/**
+ * Bump to make every PR get one full review again. Do it when a Warden change
+ * alters what a review finds for the same skill and config, such as the
+ * analysis or verification prompts, bundled plugin hooks, hunk fingerprints,
+ * or how baselines are recorded. Releases that do not change review output
+ * keep earlier baselines.
+ */
+const REVIEW_EPOCH = 1;
 
 /** Earlier PR commits searched for a baseline check, newest first. */
 const MAX_BASELINE_COMMITS = 10;
@@ -228,14 +237,27 @@ export function planIncrementalReview(
   return { skipHunks, carriedRanges, hunkCount };
 }
 
+/** The skill fields that go into a run fingerprint. */
+export type FingerprintSkill = Pick<SkillDefinition, 'name' | 'prompt' | 'rootDir'>;
+
+/**
+ * Hash of the files a skill can read while it reviews (`references/` and the
+ * like), so editing them starts a new baseline the way editing the prompt
+ * does. Null when the skill has no directory.
+ */
+function skillResourcesHash(rootDir: string | undefined): string | null {
+  return rootDir ? hashFileTree(rootDir, SKILL_RESOURCE_DIRECTORIES) : null;
+}
+
 /** The pull request fields that scope a run fingerprint. */
 export type FingerprintPullRequest = Pick<PullRequestContext, 'number' | 'baseBranch'>;
 
 /**
  * Fingerprint a skill run's config.
- * Any change to the skill prompt, the plugin package, version, or options,
- * the Warden version, or settings that affect what gets analyzed or reported
- * yields a new fingerprint, which forces a full review. The base branch is included because baselines are rebuilt
+ * Any change to the skill prompt or resources, the plugin package, version,
+ * or options, `REVIEW_EPOCH`, or settings that affect what gets analyzed or
+ * reported yields a new fingerprint, which forces a full review. The Warden
+ * version is left out, so a release alone does not reset every PR. The base branch is included because baselines are rebuilt
  * against the current base: after a retarget, an old baseline would describe
  * a diff that was never reviewed. The PR number is included for the same
  * reason: a commit merged in from a stacked PR carries that PR's checks, which
@@ -243,16 +265,17 @@ export type FingerprintPullRequest = Pick<PullRequestContext, 'number' | 'baseBr
  */
 function runFingerprint(
   trigger: ResolvedTrigger,
-  skill: Pick<SkillDefinition, 'name' | 'prompt'>,
+  skill: FingerprintSkill,
   policy: IncrementalPolicy,
   pr: FingerprintPullRequest
 ): string {
   const payload = JSON.stringify({
     pr: pr.number,
-    warden: getVersion(),
+    epoch: REVIEW_EPOCH,
     base: pr.baseBranch,
     skill: skill.name,
     prompt: sha256(skill.prompt),
+    resources: skillResourcesHash(skill.rootDir),
     // Added only for plugins, so existing skill fingerprints stay the same.
     ...(trigger.plugin && { plugin: trigger.plugin }),
     remote: trigger.remote ?? null,
@@ -283,7 +306,7 @@ function runFingerprint(
 /** Build the check run external_id that marks a run as an incremental baseline. */
 export function incrementalExternalId(
   trigger: ResolvedTrigger,
-  skill: Pick<SkillDefinition, 'name' | 'prompt'>,
+  skill: FingerprintSkill,
   policy: IncrementalPolicy,
   pr: FingerprintPullRequest
 ): string {
@@ -297,7 +320,7 @@ export function incrementalExternalId(
  */
 export function gateScopeMarker(
   trigger: ResolvedTrigger,
-  skill: Pick<SkillDefinition, 'name' | 'prompt'>,
+  skill: FingerprintSkill,
   policy: IncrementalPolicy,
   pr: FingerprintPullRequest
 ): string {

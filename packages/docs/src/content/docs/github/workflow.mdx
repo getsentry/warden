@@ -205,13 +205,15 @@ permissions:
 
 When a skill check completes without failing and its findings have been posted
 to the pull request, Warden tags it with a
-fingerprint of the pull request number, the skill prompt, Warden version, and
-the settings that affect analysis and reporting. A check from another pull
-request, such as a stacked one whose head was merged in, never matches. On the
-next push, Warden looks for the newest earlier commit on the pull request with a
-matching check, then for the newest head that a force push or rebase replaced.
-It rebuilds the pull request diff at that commit and skips any current hunk with
-the same file and content.
+fingerprint of the pull request number, the skill prompt and the files it reads
+(`scripts/`, `references/`, `assets/`), the settings that affect analysis and
+reporting, and a review epoch. Warden bumps the epoch only when a release
+changes what reviews find, so upgrading Warden does not re-review every open
+pull request. A check from another pull request, such as a stacked one whose
+head was merged in, never matches. On the next push, Warden looks for the
+newest earlier commit on the pull request with a matching check, then for the
+newest head that a force push or rebase replaced. It rebuilds the pull request
+diff at that commit and skips any current hunk with the same file and content.
 Line numbers are ignored, so code that merging the base branch or rebasing
 only moved is not reviewed again. A hunk whose surrounding lines changed, for
 example because the base branch edited a line next to it, is reviewed again.

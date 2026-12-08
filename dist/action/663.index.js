@@ -3133,10 +3133,48 @@ async function flushSentry(timeoutMs = 30_000) {
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   J: () => (/* binding */ hashFileTree),
 /* harmony export */   j: () => (/* binding */ SKILL_RESOURCE_DIRECTORIES)
 /* harmony export */ });
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77598);
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(73024);
+/* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(node_fs__WEBPACK_IMPORTED_MODULE_1__);
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(76760);
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_2___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_2__);
+
+
+
 /** Resource directories exposed by a resolved skill, excluding neighboring files. */
 const SKILL_RESOURCE_DIRECTORIES = ['scripts', 'references', 'assets'];
+/**
+ * Hash the relative paths and contents of every file under `dirs` of `root`,
+ * in a stable order. Missing directories count as empty.
+ */
+function hashFileTree(root, dirs) {
+    const hash = (0,node_crypto__WEBPACK_IMPORTED_MODULE_0__.createHash)('sha256');
+    const visit = (dir) => {
+        let entries;
+        try {
+            entries = (0,node_fs__WEBPACK_IMPORTED_MODULE_1__.readdirSync)(dir, { withFileTypes: true });
+        }
+        catch {
+            return;
+        }
+        for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+            const path = (0,node_path__WEBPACK_IMPORTED_MODULE_2__.join)(dir, entry.name);
+            if (entry.isDirectory()) {
+                visit(path);
+            }
+            else if (entry.isFile()) {
+                hash.update((0,node_path__WEBPACK_IMPORTED_MODULE_2__.relative)(root, path)).update('\0').update((0,node_fs__WEBPACK_IMPORTED_MODULE_1__.readFileSync)(path)).update('\0');
+            }
+        }
+    };
+    for (const dir of dirs)
+        visit((0,node_path__WEBPACK_IMPORTED_MODULE_2__.join)(root, dir));
+    return hash.digest('hex');
+}
 
 
 /***/ }),

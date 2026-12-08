@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ResolvedTrigger } from '../config/loader.js';
 import type { SkillReport } from '../types/index.js';
+import { getVersion } from '../utils/version.js';
+import type * as VersionModule from '../utils/version.js';
 import {
   baselineExternalId,
   buildReviewedHunkIndex,
@@ -20,6 +25,11 @@ import {
   undeliveredFiles,
   withUncoveredMarker,
 } from './incremental.js';
+
+vi.mock('../utils/version.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof VersionModule>()),
+  getVersion: vi.fn(() => '1.0.0'),
+}));
 
 const AUTH_PATCH = [
   '@@ -10,3 +10,4 @@ export function authorize(user) {',
@@ -157,6 +167,33 @@ describe('incrementalExternalId', () => {
     expect(incrementalExternalId(trigger(), skill, policy, { ...pr, number: 8 })).not.toBe(
       incrementalExternalId(trigger(), skill, policy, pr)
     );
+  });
+
+  it('stays the same across Warden releases', () => {
+    // Regression: the version was in the fingerprint, so every release reviewed every open PR again.
+    const before = incrementalExternalId(trigger(), skill, policy, pr);
+    vi.mocked(getVersion).mockReturnValue('1.1.0');
+    expect(incrementalExternalId(trigger(), skill, policy, pr)).toBe(before);
+  });
+
+  it('changes when a file the skill reads while reviewing changes', () => {
+    const rootDir = mkdtempSync(join(tmpdir(), 'warden-skill-'));
+    try {
+      mkdirSync(join(rootDir, 'references'));
+      writeFileSync(join(rootDir, 'references', 'python.md'), 'Check for SQL injection.');
+      writeFileSync(join(rootDir, 'SPEC.md'), 'Maintainer notes.');
+      const withRoot = { ...skill, rootDir };
+      const base = incrementalExternalId(trigger(), withRoot, policy, pr);
+      expect(base).not.toBe(incrementalExternalId(trigger(), skill, policy, pr));
+
+      writeFileSync(join(rootDir, 'SPEC.md'), 'Edited maintainer notes.');
+      expect(incrementalExternalId(trigger(), withRoot, policy, pr)).toBe(base);
+
+      writeFileSync(join(rootDir, 'references', 'python.md'), 'Check for SQL injection and SSRF.');
+      expect(incrementalExternalId(trigger(), withRoot, policy, pr)).not.toBe(base);
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
   });
 
   it('changes when the PR is retargeted to another base branch', () => {
