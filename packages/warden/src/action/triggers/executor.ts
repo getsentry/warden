@@ -46,6 +46,7 @@ import {
   isTrustableApp,
   logIncremental,
   planIncrementalReview,
+  FULL_REVIEW_LABEL,
   uncoveredFiles,
   type IncompleteReason,
   type GateScopeSource,
@@ -504,6 +505,16 @@ async function prepareGateScope(
  * the newest baseline. Returns undefined when the skill cannot be resolved so
  * the normal path reports the resolution error.
  */
+/**
+ * Why this run must review the whole PR even with incremental on: the PR was
+ * just marked ready for review, or carries the full-review label.
+ */
+function fullReviewReason(context: EventContext): string | undefined {
+  if (context.action === 'ready_for_review') return 'ready_for_review';
+  if (context.pullRequest?.labels?.includes(FULL_REVIEW_LABEL)) return 'full_review_label';
+  return undefined;
+}
+
 async function prepareIncrementalReview(
   source: IncrementalBaselineSource,
   trigger: ResolvedTrigger,
@@ -553,6 +564,16 @@ async function prepareIncrementalReview(
       reason: 'fingerprint_failed',
     });
     return undefined;
+  }
+  const fullReason = fullReviewReason(context);
+  if (fullReason) {
+    // Still recorded as a baseline, so the next push is incremental again.
+    logIncremental(`full review requested (${fullReason}), reviewing the full PR`, {
+      ...fields,
+      outcome: 'no_baseline',
+      reason: fullReason,
+    });
+    return { skipHunks: new Map(), review: { externalId, carriedRanges: [] } };
   }
   const lookup = await source.baselineFor(externalId, trigger.incrementalApp);
   const baseline = lookup.baseline;

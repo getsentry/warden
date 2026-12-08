@@ -584,7 +584,10 @@ export interface ResolvedTrigger {
   requestChanges?: boolean;
   /** Fail the check run when findings exceed failOn */
   failCheck?: boolean;
-  /** Incremental PR review (merged: trigger > skill > defaults) */
+  /**
+   * Incremental PR review (merged: trigger > skill > defaults). On by default
+   * once `defaults.incrementalApp` names the app whose checks to trust.
+   */
   incremental?: boolean;
   /** GitHub App slug whose checks count as incremental baselines (defaults only) */
   incrementalApp?: string;
@@ -812,7 +815,7 @@ export function resolveSkillConfigs(
         reportOnSuccess: skill.reportOnSuccess ?? defaults?.reportOnSuccess,
         requestChanges: skill.requestChanges ?? defaults?.requestChanges,
         failCheck: skill.failCheck ?? defaults?.failCheck,
-        incremental: skill.incremental ?? defaults?.incremental,
+        incremental: skill.incremental ?? defaults?.incremental ?? (defaults?.incrementalApp !== undefined),
         incrementalApp: defaults?.incrementalApp,
         model: baseModel,
         maxTurns: baseMaxTurns,
@@ -847,7 +850,8 @@ export function resolveSkillConfigs(
           reportOnSuccess: trigger.reportOnSuccess ?? skill.reportOnSuccess ?? defaults?.reportOnSuccess,
           requestChanges: trigger.requestChanges ?? skill.requestChanges ?? defaults?.requestChanges,
           failCheck: trigger.failCheck ?? skill.failCheck ?? defaults?.failCheck,
-          incremental: trigger.incremental ?? skill.incremental ?? defaults?.incremental,
+          incremental:
+            trigger.incremental ?? skill.incremental ?? defaults?.incremental ?? (defaults?.incrementalApp !== undefined),
           incrementalApp: defaults?.incrementalApp,
           model: emptyToUndefined(trigger.model) ?? baseModel,
           maxTurns: trigger.maxTurns ?? baseMaxTurns,

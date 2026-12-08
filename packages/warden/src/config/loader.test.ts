@@ -207,6 +207,21 @@ describe('resolveSkillConfigs', () => {
     ]);
   });
 
+  it('turns incremental on by default once incrementalApp is set', () => {
+    const withApp: WardenConfig = {
+      version: 1,
+      defaults: { incrementalApp: 'sentry-warden' },
+      skills: [{ name: 'default-on' }, { name: 'opted-out', incremental: false }],
+    };
+    const withoutApp: WardenConfig = { version: 1, skills: [{ name: 'no-app' }] };
+
+    expect(resolveSkillConfigs(withApp).map((t) => [t.name, t.incremental])).toEqual([
+      ['default-on', true],
+      ['opted-out', false],
+    ]);
+    expect(resolveSkillConfigs(withoutApp).map((t) => [t.name, t.incremental])).toEqual([['no-app', false]]);
+  });
+
   it('requestChanges and failCheck use defaults when not set at skill or trigger level', () => {
     const config: WardenConfig = {
       ...baseConfig,

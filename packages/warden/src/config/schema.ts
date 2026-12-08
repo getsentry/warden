@@ -280,7 +280,8 @@ export const DefaultsSchema = z.object({
   failCheck: z.boolean().optional(),
   /**
    * Skip hunks an earlier clean run on this PR already reviewed with the same
-   * skill config. Pull request runs in the GitHub Action only. Default: false
+   * skill config. Pull request runs in the GitHub Action only. Default: true
+   * when `incrementalApp` is set, false otherwise.
    */
   incremental: z.boolean().optional(),
   /**
