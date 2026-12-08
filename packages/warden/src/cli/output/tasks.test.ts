@@ -10,6 +10,7 @@ import type { SkillDefinition } from '../../config/schema.js';
 import { SkillRunnerError, WardenAuthenticationError, type ProviderErrorContext } from '../../sdk/errors.js';
 import { ProviderFailureCircuitBreaker } from '../../sdk/circuit-breaker.js';
 import * as sdkRunner from '../../sdk/runner.js';
+import { defineWardenPlugin } from '@sentry/warden-plugin-api';
 
 function makeFinding(overrides: Partial<Finding> = {}): Finding {
   return {
@@ -1550,5 +1551,56 @@ describe('runSkillTask error capture', () => {
 
     expect(result.failOn).toBe('high');
     expect(result.minConfidence).toBe('medium');
+  });
+});
+
+describe('runSkillTask with a plugin reviewer', () => {
+  const context = {
+    eventType: 'pull_request',
+    repository: { owner: 'o', name: 'n', fullName: 'o/n', defaultBranch: 'main' },
+    repoPath: '/tmp',
+    pullRequest: {
+      number: 1, title: 't', body: '', headSha: 'abc', baseSha: 'def', baseBranch: 'main', headBranch: 'f',
+      files: [{ filename: 'a.ts', status: 'modified', additions: 1, deletions: 0, patch: '@@ -1,1 +1,2 @@\n const a = 1;\n+const b = 2;\n' }],
+    },
+  } as unknown as SkillTaskOptions['context'];
+
+  function reviewerTask(review: () => Promise<{ findings: Finding[] }>): SkillTaskOptions {
+    const plugin = defineWardenPlugin({ name: 'probe', review });
+    return {
+      name: 'probe',
+      resolveSkill: () => Promise.reject(new Error('plugin tasks do not resolve a skill')),
+      context,
+      reviewer: { load: async () => ({ plugin }), settings: {}, filters: {} },
+    };
+  }
+
+  it('runs the plugin and reports under its name', async () => {
+    const onSkillStart = vi.fn();
+    const onSkillComplete = vi.fn();
+
+    const result = await runSkillTask(reviewerTask(async () => ({ findings: [] })), {
+      onSkillStart, onSkillComplete,
+      onSkillUpdate: () => undefined, onFileUpdate: () => undefined, onSkillSkipped: () => undefined, onSkillError: () => undefined,
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.report?.skill).toBe('probe');
+    expect(onSkillStart).toHaveBeenCalledWith(expect.objectContaining({ name: 'probe', status: 'running' }));
+    expect(onSkillComplete).toHaveBeenCalledWith('probe', result.report);
+  });
+
+  it('turns a plugin error into a failed report', async () => {
+    const onSkillError = vi.fn();
+
+    const result = await runSkillTask(reviewerTask(() => Promise.reject(new Error('reviewer broke'))), {
+      onSkillError,
+      onSkillStart: () => undefined, onSkillComplete: () => undefined,
+      onSkillUpdate: () => undefined, onFileUpdate: () => undefined, onSkillSkipped: () => undefined,
+    });
+
+    expect(result.error).toBeInstanceOf(Error);
+    expect(result.report?.error?.message).toContain('reviewer broke');
+    expect(onSkillError).toHaveBeenCalledWith('probe', expect.stringContaining('reviewer broke'));
   });
 });

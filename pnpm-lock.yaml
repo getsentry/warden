@@ -248,6 +248,12 @@ importers:
       '@sentry/warden-plugin-api':
         specifier: workspace:*
         version: link:../warden-plugin-api
+      '@sentry/warden-plugin-code-review':
+        specifier: workspace:*
+        version: link:../warden-plugin-code-review
+      '@sentry/warden-plugin-security-review':
+        specifier: workspace:*
+        version: link:../warden-plugin-security-review
       '@sentry/warden-service-api':
         specifier: workspace:*
         version: link:../warden-service-api

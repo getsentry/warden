@@ -152,9 +152,9 @@ export function planIncrementalReview(
 
 /**
  * Fingerprint a skill run's config.
- * Any change to the skill prompt, Warden version, or settings that affect
- * what gets analyzed or reported yields a new fingerprint, which forces a
- * full review. The base branch is included because baselines are rebuilt
+ * Any change to the skill prompt, the plugin package, version, or options,
+ * the Warden version, or settings that affect what gets analyzed or reported
+ * yields a new fingerprint, which forces a full review. The base branch is included because baselines are rebuilt
  * against the current base: after a retarget, an old baseline would describe
  * a diff that was never reviewed.
  */
@@ -169,6 +169,8 @@ function runFingerprint(
     base: baseBranch,
     skill: skill.name,
     prompt: sha256(skill.prompt),
+    // Added only for plugins, so existing skill fingerprints stay the same.
+    ...(trigger.plugin && { plugin: trigger.plugin }),
     remote: trigger.remote ?? null,
     filters: trigger.filters,
     ignore: trigger.ignore ?? null,
