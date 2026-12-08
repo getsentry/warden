@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FILE_KINDS } from '@sentry/warden-plugin-api';
 import { DataProfileSchema } from '@sentry/warden-service-api';
 import { RuntimeNameSchema, type RuntimeName } from '../sdk/runtimes/types.js';
 import { SeverityThresholdSchema, ConfidenceThresholdSchema } from '../types/index.js';
@@ -180,6 +181,11 @@ export const PluginConfigSchema = SkillConfigSchema.omit({ name: true, remote: t
   agent: AgentRuntimeConfigSchema.optional(),
   /** Model settings for `warden.ask` and other one-off calls. Fall back to `[defaults.auxiliary]`. */
   auxiliary: AuxiliaryRuntimeConfigSchema.omit({ maxRetries: true }).optional(),
+  /**
+   * File kinds the plugin's default `include` leaves out, replacing the
+   * plugin's own list. `[]` reviews every file.
+   */
+  skipFileKinds: z.array(z.enum(FILE_KINDS)).optional(),
   /** The plugin's own settings, checked by its `options` schema when the config loads. */
   options: z.record(z.string(), z.unknown()).optional(),
 });

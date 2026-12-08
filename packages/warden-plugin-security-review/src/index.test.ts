@@ -31,8 +31,10 @@ describe('securityReviewPlugin', () => {
     }
   });
 
-  it('runs its skill with the default hooks', () => {
+  it('runs its skill with the default hooks, and skips the file kinds it lists', () => {
     expect(securityReviewPlugin.skill).toBe('security-review');
+    expect(securityReviewPlugin.skipFileKinds).toEqual(['generated', 'vendored', 'minified', 'lockfile', 'binary', 'snapshot', 'docs']);
+    expect(securityReviewPlugin.include).toBe(defaultHooks.include);
     expect(securityReviewPlugin.select).toBe(defaultHooks.select);
     expect(securityReviewPlugin.review).toBe(defaultHooks.review);
   });

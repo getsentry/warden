@@ -5307,7 +5307,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _config_loader_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77695);
 /* harmony import */ var _event_schedule_context_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(65997);
 /* harmony import */ var _sdk_runner_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(45452);
-/* harmony import */ var _sdk_reviewer_run_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(17042);
+/* harmony import */ var _sdk_reviewer_run_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(36967);
 /* harmony import */ var _plugins_loader_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(67869);
 /* harmony import */ var _sdk_runtimes_model_selectors_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(85286);
 /* harmony import */ var _sdk_offline_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(8695);
@@ -8788,7 +8788,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(45452);
 /* harmony import */ var _sdk_circuit_breaker_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(71794);
 /* harmony import */ var _sdk_types_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(88973);
-/* harmony import */ var _sdk_reviewer_run_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(17042);
+/* harmony import */ var _sdk_reviewer_run_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(36967);
 /* harmony import */ var chalk__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(39559);
 /* harmony import */ var figures__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(58653);
 /* harmony import */ var _verbosity_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(21307);
@@ -10066,7 +10066,7 @@ function resolveSkillSource(skill, skillRootsByName) {
  * `maxTurns` keys, which are the names skills use.
  */
 function pluginAsSkill(name, section) {
-    const { package: _package, version: _version, agent, auxiliary: _auxiliary, options: _options, ...shared } = section;
+    const { package: _package, version: _version, agent, auxiliary: _auxiliary, options: _options, skipFileKinds: _skip, ...shared } = section;
     return {
         ...shared,
         name,
@@ -10115,6 +10115,7 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
                 package: (0,_schema_js__WEBPACK_IMPORTED_MODULE_6__/* .pluginPackageName */ .Dv)(name, section),
                 ...(section.version && { version: section.version }),
                 ...(section.options && { options: section.options }),
+                ...(section.skipFileKinds !== undefined && { skipFileKinds: section.skipFileKinds }),
             },
             section,
         })),
@@ -10261,8 +10262,10 @@ __webpack_require__.d(__webpack_exports__, {
 var schemas = __webpack_require__(51737);
 // EXTERNAL MODULE: ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/compat.js
 var compat = __webpack_require__(40231);
+// EXTERNAL MODULE: ../warden-plugin-api/dist/index.js + 1 modules
+var dist = __webpack_require__(21479);
 // EXTERNAL MODULE: ../warden-service-api/dist/index.js + 5 modules
-var dist = __webpack_require__(15747);
+var warden_service_api_dist = __webpack_require__(15747);
 ;// CONCATENATED MODULE: ./src/sdk/runtimes/types.ts
 /**
  * Runtime contract for model-backed providers.
@@ -10284,6 +10287,7 @@ const RuntimeNameSchema = schemas/* enum */.k5n(['claude', 'pi']);
 // EXTERNAL MODULE: ./src/types/index.ts
 var types = __webpack_require__(78481);
 ;// CONCATENATED MODULE: ./src/config/schema.ts
+
 
 
 
@@ -10436,6 +10440,11 @@ const PluginConfigSchema = SkillConfigSchema.omit({ name: true, remote: true }).
     agent: AgentRuntimeConfigSchema.optional(),
     /** Model settings for `warden.ask` and other one-off calls. Fall back to `[defaults.auxiliary]`. */
     auxiliary: AuxiliaryRuntimeConfigSchema.omit({ maxRetries: true }).optional(),
+    /**
+     * File kinds the plugin's default `include` leaves out, replacing the
+     * plugin's own list. `[]` reviews every file.
+     */
+    skipFileKinds: schemas/* array */.YOg(schemas/* enum */.k5n(dist/* FILE_KINDS */.Rt)).optional(),
     /** The plugin's own settings, checked by its `options` schema when the config loads. */
     options: schemas/* record */.g1P(schemas/* string */.YjP(), schemas/* unknown */.L5J()).optional(),
 });
@@ -10591,7 +10600,7 @@ const ServiceConfigSchema = schemas/* object */.Ikc({
     /** Optional endpoint. Environment credentials are never paired with a config-only URL. */
     url: ServiceEndpointSchema.optional(),
     /** Maximum class of run data sent to the service. Default: findings. */
-    data: dist/* DataProfileSchema */.ly.default('findings'),
+    data: warden_service_api_dist/* DataProfileSchema */.ly.default('findings'),
     /** Recall and learn repository memory. The final service resolver applies profile-aware defaults. */
     memory: schemas/* boolean */.zMY().optional(),
     /** Total deadline for each optional service operation. */
@@ -12884,12 +12893,14 @@ var dist = __webpack_require__(21479);
 
 /**
  * The Warden code-review plugin: runs the `code-review` skill with every
- * default hook, so it reviews what the built-in skill reviews.
+ * default hook, and skips generated, vendored, minified, lockfile, binary,
+ * and snapshot files.
  */
 const codeReviewPlugin = (0,dist/* defineWardenPlugin */.is)({
     name: 'code-review',
     skill: 'code-review',
     root: import.meta.url,
+    skipFileKinds: ['generated', 'vendored', 'minified', 'lockfile', 'binary', 'snapshot'],
 });
 /* harmony default export */ const warden_plugin_code_review_dist = (codeReviewPlugin);
 //# sourceMappingURL=index.js.map
@@ -12897,12 +12908,14 @@ const codeReviewPlugin = (0,dist/* defineWardenPlugin */.is)({
 
 /**
  * The Warden security-review plugin: runs the `security-review` skill with
- * every default hook, so it reviews what the built-in skill reviews.
+ * every default hook, and skips generated, vendored, minified, lockfile,
+ * binary, snapshot, and docs files. It keeps config and tests.
  */
 const securityReviewPlugin = (0,dist/* defineWardenPlugin */.is)({
     name: 'security-review',
     skill: 'security-review',
     root: import.meta.url,
+    skipFileKinds: ['generated', 'vendored', 'minified', 'lockfile', 'binary', 'snapshot', 'docs'],
 });
 /* harmony default export */ const warden_plugin_security_review_dist = (securityReviewPlugin);
 //# sourceMappingURL=index.js.map
@@ -13080,6 +13093,7 @@ function pluginReviewerTask(trigger, options) {
             minConfidence: trigger.minConfidence,
             maxFindings: trigger.maxFindings,
             incremental: trigger.incremental,
+            skipFileKinds: trigger.plugin.skipFileKinds,
         },
     };
 }
@@ -15552,7 +15566,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _reviewer_skill_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(62363);
 /* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(98229);
 /* harmony import */ var _verify_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(69835);
-/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(17042);
+/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(36967);
 var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_cli_context_js__WEBPACK_IMPORTED_MODULE_2__]);
 _cli_context_js__WEBPACK_IMPORTED_MODULE_2__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
 
@@ -16165,7 +16179,7 @@ async function sleep(ms, abortSignal) {
 
 /***/ }),
 
-/***/ 17042:
+/***/ 36967:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
 
@@ -16406,7 +16420,321 @@ var runtimes = __webpack_require__(23473);
 var model_selectors = __webpack_require__(85286);
 // EXTERNAL MODULE: ./src/sdk/types.ts
 var sdk_types = __webpack_require__(88973);
+;// CONCATENATED MODULE: ./src/sdk/reviewer/classify.ts
+
+/** Most files in one model question. */
+const BATCH_FILES = 20;
+/** Most text in one model question. */
+const BATCH_CHARS = 40_000;
+/** Most diff text sent for one file. */
+const DIFF_CHARS = 2_000;
+/** First lines of a file checked for a generator header and shown to the model. */
+const HEAD_LINES = 10;
+/** Fewest look-alike files in one change that make a fan-out, the shape of output rendered from one source. */
+const FANOUT_FILES = 3;
+/** Shortest added line, after trimming, that can tie files together. */
+const FANOUT_LINE_CHARS = 8;
+/** Kinds that cannot be the source a fan-out renders from: shared lines with them, such as boilerplate, prove nothing. */
+const NOT_A_SOURCE = new Set(['generated', 'vendored', 'minified', 'lockfile', 'binary', 'snapshot', 'docs']);
+const LOCKFILES = new Set([
+    'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb',
+    'cargo.lock', 'gemfile.lock', 'poetry.lock', 'pipfile.lock', 'uv.lock', 'pdm.lock', 'composer.lock',
+    'go.sum', 'podfile.lock', 'packages.lock.json', 'gradle.lockfile', 'flake.lock', 'mix.lock', 'pubspec.lock',
+]);
+const BINARY_EXTENSIONS = new Set([
+    'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'ico', 'bmp', 'tif', 'tiff', 'psd', 'pdf',
+    'zip', 'tar', 'tgz', 'gz', 'bz2', 'xz', '7z', 'rar', 'jar', 'war', 'whl',
+    'woff', 'woff2', 'ttf', 'otf', 'eot', 'mp3', 'mp4', 'm4a', 'mov', 'avi', 'wav', 'ogg', 'webm',
+    'wasm', 'so', 'dylib', 'dll', 'exe', 'bin', 'class', 'pyc', 'o', 'a', 'sqlite', 'db', 'parquet',
+]);
+const DOC_EXTENSIONS = new Set(['md', 'mdx', 'markdown', 'rst', 'adoc', 'asciidoc', 'txt']);
+const DOC_NAMES = new Set(['license', 'licence', 'copying', 'notice', 'authors', 'contributors', 'changelog', 'changes', 'readme']);
+const CONFIG_EXTENSIONS = new Set(['yml', 'yaml', 'toml', 'ini', 'cfg', 'conf', 'properties', 'tf', 'tfvars', 'hcl']);
+const CONFIG_NAMES = new Set([
+    'makefile', 'cmakelists.txt', 'jenkinsfile', 'codeowners', 'procfile', 'package.json', '.gitignore', '.gitattributes',
+    '.dockerignore', '.editorconfig', '.npmrc', '.nvmrc', '.python-version', '.tool-versions',
+]);
+const DATA_EXTENSIONS = new Set(['csv', 'tsv', 'jsonl', 'ndjson']);
+/** Config and data a rendered-output path settles. Code on such a path goes to the model instead. */
+const RENDERED_EXTENSIONS = new Set([...CONFIG_EXTENSIONS, ...DATA_EXTENSIONS, 'json', 'json5', 'jsonc', 'xml', 'txt', 'env']);
+const VENDOR_DIRS = new Set(['vendor', 'vendored', 'third_party', 'third-party', 'thirdparty', 'node_modules', 'bower_components', 'pods', 'carthage']);
+const GENERATED_DIRS = new Set(['generated', '__generated__']);
+/**
+ * A directory named for output, such as `materialized_manifests`, `_generated`, or `rendered`.
+ * The word must lead the name, so an app directory such as `server-rendered` is not output.
+ */
+const RENDERED_DIR = /^[_.]?(materialized|rendered|generated)([_.-]|$)/;
+/** A file named for output, such as `generated_models.py` or `schema_generated.json`. */
+const RENDERED_NAME = /^generated_|_generated\./;
+const BASELINE_NAME = /baseline[^/]*\.json$/;
+/** Lockfile variants that are not one fixed name, such as Appraisal's `gemfiles/rails_7.gemfile.lock`. */
+const LOCKFILE_NAME = /\.gemfile\.lock$|^mix[\w.-]*\.lock$|gradle\.lockfile$/;
+/**
+ * Schema migration directories. Frameworks scaffold migrations with a header such as
+ * `Generated by Django`, but people edit and review them, and their bugs ship.
+ */
+const MIGRATION_DIRS = new Set(['migrations', 'migrate']);
+const MIGRATION_EXTENSIONS = new Set(['py', 'rb', 'ts', 'js', 'mjs', 'cjs', 'go', 'sql', 'php', 'java', 'kt', 'ex', 'exs', 'cs']);
+const DATA_DIRS = new Set(['fixtures', '__fixtures__', 'testdata', 'test-data', 'test_data']);
+const TEST_DIRS = new Set(['test', 'tests', '__tests__', 'spec', 'specs']);
+const GENERATED_NAME = /(\.generated\.|\.g\.(ts|dart|cs)$|\.pb\.(go|cc|h)$|_pb2(_grpc)?\.pyi?$|\.designer\.cs$|_generated\.go$)/;
+const MINIFIED_NAME = /(\.min\.(js|mjs|cjs|css)$|\.bundle\.(js|css)$|\.map$)/;
+const TEST_NAME = /(\.(test|spec)\.[^.]+$|_test\.(go|py|rb|exs?)$|^test_[^/]+\.py$|^conftest\.py$|Tests?\.(java|kt|cs|swift)$)/;
+const GENERATED_HEADER = [/@generated\b/, /\bDO NOT EDIT\b/, /\bthis file (is|was|has been) (auto-?|automatically )?generated\b/i, /^\W*code generated by\b/im];
+function extensionOf(name) {
+    return name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : '';
+}
+/** A kind from the path alone, or undefined when the path does not settle it. */
+function kindFromPath(path) {
+    const parts = path.toLowerCase().split('/');
+    const name = parts[parts.length - 1] ?? '';
+    const dirs = parts.slice(0, -1);
+    const ext = extensionOf(name);
+    const original = path.split('/').pop() ?? '';
+    if (LOCKFILES.has(name) || LOCKFILE_NAME.test(name))
+        return { kind: 'lockfile', reason: 'Lockfile name.' };
+    if (BINARY_EXTENSIONS.has(ext))
+        return { kind: 'binary', reason: `Binary .${ext} file.` };
+    if (MINIFIED_NAME.test(name))
+        return { kind: 'minified', reason: 'Minified, bundled, or source map file name.' };
+    if (dirs.some((dir) => VENDOR_DIRS.has(dir)))
+        return { kind: 'vendored', reason: 'In a vendored dependency directory.' };
+    if (ext === 'snap' || dirs.includes('__snapshots__'))
+        return { kind: 'snapshot', reason: 'Test snapshot.' };
+    if (MIGRATION_EXTENSIONS.has(ext) && (dirs.some((dir) => MIGRATION_DIRS.has(dir)) || (dirs.includes('alembic') && dirs.includes('versions'))))
+        return { kind: 'source', reason: 'Schema migration.' };
+    if (GENERATED_NAME.test(name) || dirs.some((dir) => GENERATED_DIRS.has(dir)))
+        return { kind: 'generated', reason: 'Generated file name or directory.' };
+    if (RENDERED_EXTENSIONS.has(ext) && looksRendered(dirs, name))
+        return { kind: 'generated', reason: 'Config or data on a rendered-output path.' };
+    if (/^requirements.*\.txt$/.test(name) || CONFIG_NAMES.has(name) || name.startsWith('dockerfile') || name.startsWith('.env')
+        || /^docker-compose.*\.ya?ml$/.test(name) || /^tsconfig.*\.json$/.test(name)) {
+        return { kind: 'config', reason: 'Config file name.' };
+    }
+    if (DOC_EXTENSIONS.has(ext) || (ext === '' && DOC_NAMES.has(name)))
+        return { kind: 'docs', reason: 'Prose file.' };
+    if (DATA_EXTENSIONS.has(ext) || dirs.some((dir) => DATA_DIRS.has(dir)))
+        return { kind: 'data', reason: 'Data file or fixture directory.' };
+    if (TEST_NAME.test(original) || dirs.some((dir) => TEST_DIRS.has(dir)))
+        return { kind: 'test', reason: 'Test file name or directory.' };
+    if (CONFIG_EXTENSIONS.has(ext) || dirs[0] === '.github' || dirs[0] === '.circleci' || name === '.gitlab-ci.yml') {
+        return { kind: 'config', reason: 'Config, CI, or infrastructure file.' };
+    }
+    return undefined;
+}
+function looksRendered(dirs, name) {
+    return dirs.some((dir) => RENDERED_DIR.test(dir)) || RENDERED_NAME.test(name);
+}
+/** What the path suggests about a file no rule settles, for the model to weigh. */
+function pathHints(path) {
+    const parts = path.toLowerCase().split('/');
+    const name = parts[parts.length - 1] ?? '';
+    const hints = [];
+    if (looksRendered(parts.slice(0, -1), name))
+        hints.push('Its path is named like generated or rendered output.');
+    if (BASELINE_NAME.test(name))
+        hints.push('Its name is like a recorded baseline.');
+    return hints;
+}
+/** Trimmed lines the file's new hunks add, long enough to tie files together. */
+function addedLines(file) {
+    const lines = new Set();
+    for (const hunk of file.hunks) {
+        if (hunk.reviewedBefore)
+            continue;
+        for (const line of hunk.lines) {
+            const text = line.startsWith('+') ? line.slice(1).trim() : '';
+            if (text.length >= FANOUT_LINE_CHARS)
+                lines.add(text);
+        }
+    }
+    return lines;
+}
+function push(map, key, value) {
+    const list = map.get(key);
+    if (list)
+        list.push(value);
+    else
+        map.set(key, [value]);
+}
+/**
+ * Config and data files that look rendered from another file in the change.
+ * A fan-out is at least `FANOUT_FILES` such files whose paths differ in one
+ * segment, such as one manifest per region, that add a line some changed
+ * file outside the group also adds, other than output or docs. A change to
+ * a source config shows up this way in every file rendered from it.
+ * Hand-edited copies with no such outside file are not a fan-out. Maps each file to the file it seems
+ * rendered from.
+ */
+function fanOut(files, byPath) {
+    const lines = new Map(files.map((file) => [file, addedLines(file)]));
+    const adders = new Map();
+    for (const file of files) {
+        for (const line of lines.get(file) ?? [])
+            push(adders, line, file);
+    }
+    const groups = new Map();
+    for (const file of files) {
+        const kind = byPath.get(file)?.kind;
+        const isData = kind === 'config' || kind === 'data' || (kind === undefined && RENDERED_EXTENSIONS.has(extensionOf(file.path.toLowerCase())));
+        if (!isData)
+            continue;
+        const parts = file.path.split('/');
+        for (let i = 0; i < parts.length; i++) {
+            const template = [...parts.slice(0, i), '*', ...parts.slice(i + 1)].join('/');
+            push(groups, template, file);
+        }
+    }
+    const rendered = new Map();
+    for (const members of groups.values()) {
+        if (members.length < FANOUT_FILES)
+            continue;
+        const inGroup = new Set(members);
+        const counts = new Map();
+        for (const member of members) {
+            for (const line of lines.get(member) ?? [])
+                counts.set(line, (counts.get(line) ?? 0) + 1);
+        }
+        for (const [line, count] of counts) {
+            if (count < FANOUT_FILES)
+                continue;
+            const source = adders.get(line)?.find((file) => !inGroup.has(file) && !NOT_A_SOURCE.has(byPath.get(file)?.kind));
+            if (!source)
+                continue;
+            for (const member of members) {
+                if (!rendered.has(member) && lines.get(member)?.has(line))
+                    rendered.set(member, source.path);
+            }
+        }
+    }
+    return rendered;
+}
+/** The file's first lines, or nothing when it is removed or cannot be read. */
+async function headOf(file) {
+    if (file.status === 'removed')
+        return '';
+    try {
+        return ((await file.after()) ?? '').split('\n', HEAD_LINES).join('\n');
+    }
+    catch {
+        return '';
+    }
+}
+/**
+ * Reads the model's answer. Throws only when there is no `files` list, so
+ * `ask` returns its fallback. A malformed entry is dropped, which makes its
+ * file `source`.
+ */
+const ANSWERS = {
+    parse(input) {
+        const files = input?.files;
+        if (!Array.isArray(files))
+            throw new Error('expected {"files": [...]}');
+        return files.filter((entry) => typeof entry?.path === 'string'
+            && dist/* FILE_KINDS */.Rt.includes(entry.kind)
+            && typeof entry.reason === 'string');
+    },
+};
+/** One file as the model sees it: hints, its first lines, and its new hunks, cut to `DIFF_CHARS`. */
+function describeFile(file, head, hints) {
+    const hunks = file.hunks.filter((hunk) => !hunk.reviewedBefore);
+    let diff = hunks
+        .map((hunk) => [`@@ -${hunk.oldStart},${hunk.oldCount} +${hunk.newStart},${hunk.newCount} @@`, ...hunk.lines].join('\n'))
+        .join('\n');
+    if (diff.length > DIFF_CHARS)
+        diff = `${diff.slice(0, DIFF_CHARS)}\n[${diff.length - DIFF_CHARS} more characters cut]`;
+    const hinted = hints.length > 0 ? `<hints>\n${hints.join('\n')}\n</hints>\n` : '';
+    return `<file path=${JSON.stringify(file.path)} status="${file.status}" language="${file.language}">\n${hinted}<first-lines>\n${head.slice(0, 1_000)}\n</first-lines>\n<diff>\n${diff}\n</diff>\n</file>`;
+}
+function question(files) {
+    return [
+        'Say what kind of file each changed file below is. Kinds:',
+        [
+            '- source: code people write and maintain by hand, including UI components, scripts, database migrations, and build files written as code.',
+            '- test: tests and test helpers.',
+            '- config: configuration, CI, infrastructure, and deployment files.',
+            '- generated: written by a tool, such as code generator, schema, or API client output, or rendered from another file, such as manifests, values, or configs materialized from templates or a source config.',
+            '- vendored: a copy of a third-party library checked into the repo.',
+            '- minified: minified or bundled build output.',
+            '- lockfile: a dependency lockfile.',
+            '- docs: prose, such as documentation, changelogs, and comments-only text files.',
+            '- data: fixtures, sample data, and translation or data tables.',
+            '- binary: images, fonts, archives, and other non-text assets.',
+            '- snapshot: recorded test snapshots and recorded output baselines.',
+        ].join('\n'),
+        'Judge by what the file is, not by whether its change looks important. When a file could be source, or you are not sure, answer source.',
+        'A scaffold header such as "Generated by Django" or a generator template comment does not make a file generated when people edit it afterwards.',
+        'For a config or data file, ask whether a person edits it, or a tool renders it from another file. Answer generated only when the file, its hints, or the other files show it is rendered output. Config people edit by hand, such as Kubernetes manifests, Terraform, and CI workflows, is config.',
+        'Answer with JSON, one entry per file, using each path exactly as given: {"files": [{"path": "...", "kind": "...", "reason": "one sentence"}]}',
+        ...files,
+    ].join('\n\n');
+}
+/** Split described files into batches of at most `BATCH_FILES` files and `BATCH_CHARS` characters. */
+function batches(files) {
+    const result = [];
+    let chars = 0;
+    for (const entry of files) {
+        const last = result[result.length - 1];
+        if (!last || last.length >= BATCH_FILES || chars + entry.text.length > BATCH_CHARS) {
+            result.push([entry]);
+            chars = entry.text.length;
+        }
+        else {
+            last.push(entry);
+            chars += entry.text.length;
+        }
+    }
+    return result;
+}
+/**
+ * Classify files by kind. Path rules and generator headers decide first; the
+ * rest go to the model in batches, with hints from the path and from fan-out,
+ * which also sends config and data that look rendered to the model instead of
+ * the config rule. A file the model's answer for its own
+ * batch does not name with one kind is `source`, and so is every file in a
+ * batch whose call fails.
+ */
+async function classifyFiles(files, ask) {
+    const decided = new Map();
+    const pending = [];
+    const byPath = new Map(files.map((file) => [file, kindFromPath(file.path)]));
+    const rendered = fanOut(files, byPath);
+    for (const file of files) {
+        const source = rendered.get(file);
+        const rule = byPath.get(file);
+        if (rule && !source) {
+            decided.set(file, { path: file.path, ...rule, by: 'rule' });
+            continue;
+        }
+        const head = await headOf(file);
+        if (GENERATED_HEADER.some((pattern) => pattern.test(head))) {
+            decided.set(file, { path: file.path, kind: 'generated', reason: 'Generator header in its first lines.', by: 'rule' });
+            continue;
+        }
+        const hints = source
+            ? [`It is one of ${FANOUT_FILES} or more look-alike files in this change that add the same lines as ${source}, as output rendered from that file would.`]
+            : pathHints(file.path);
+        pending.push({ file, text: describeFile(file, head, hints) });
+    }
+    const groups = batches(pending);
+    await Promise.all(groups.map(async (group) => {
+        const answers = await ask(question(group.map((entry) => entry.text)), { schema: ANSWERS, fallback: [], kind: 'file_kind' });
+        // Only this batch's answer counts for its files; paths from outside the batch are ignored.
+        for (const { file } of group) {
+            const mine = answers.filter((answer) => answer.path === file.path);
+            const kinds = new Set(mine.map((answer) => answer.kind));
+            const answer = kinds.size === 1 ? mine[0] : undefined;
+            decided.set(file, answer
+                ? { path: file.path, kind: answer.kind, reason: answer.reason, by: 'model' }
+                : { path: file.path, kind: 'source', reason: 'The model gave no clear kind, so Warden treats it as source.', by: 'model' });
+        }
+    }));
+    const unanswered = (file) => ({ path: file.path, kind: 'source', reason: 'Not classified.', by: 'model' });
+    return { files: files.map((file) => decided.get(file) ?? unanswered(file)), batches: groups.map((group) => group.length) };
+}
+
 ;// CONCATENATED MODULE: ./src/sdk/reviewer/toolkit.ts
+
 
 
 
@@ -16660,6 +16988,11 @@ function createToolkit(input) {
             }
         });
     });
+    const log = (...parts) => {
+        const line = parts.map(formatLogPart).join(' ');
+        sentry/* logger */.vF.info(line, { 'warden.plugin.name': plugin.name });
+        input.onLog?.(line);
+    };
     return {
         options: input.options,
         models,
@@ -16725,6 +17058,26 @@ function createToolkit(input) {
             return { matches, truncated };
         },
         ask,
+        classifyFiles(files) {
+            const attributes = { 'warden.plugin.name': plugin.name, 'warden.classify.files': files.length };
+            return sentry/* Sentry.startSpan */.sQ.startSpan({ op: 'reviewer.classify_files', name: 'classify files', attributes }, async (span) => {
+                const result = await classifyFiles(files, ask);
+                const byModel = result.files.filter((file) => file.by === 'model').length;
+                const counts = new Map();
+                for (const file of result.files)
+                    counts.set(file.kind, (counts.get(file.kind) ?? 0) + 1);
+                span.setAttributes({
+                    'warden.classify.by_rule': result.files.length - byModel,
+                    'warden.classify.by_model': byModel,
+                    'warden.classify.batches': result.batches.length,
+                    ...Object.fromEntries([...counts].map(([kind, count]) => [`warden.classify.kind.${kind}`, count])),
+                });
+                const kinds = [...counts].map(([kind, count]) => `${kind} ${count}`).join(', ');
+                const batches = result.batches.length > 0 ? ` in batches of ${result.batches.join(', ')}` : '';
+                log(`Classified ${files.length} files: ${files.length - byModel} by rules, ${byModel} by the model${batches} (${kinds})`);
+                return result.files;
+            });
+        },
         async runAgent(prompt, options = {}) {
             return sentry/* Sentry.startSpan */.sQ.startSpan({ op: 'reviewer.run_agent', name: `run agent ${plugin.name}`, attributes: { 'warden.plugin.name': plugin.name } }, () => queued(() => recordingProviderFailures(async () => {
                 const runtime = (0,runtimes/* getRuntime */.fr)(runtimeName);
@@ -16925,11 +17278,7 @@ function createToolkit(input) {
                 ledger.verifierRejections.push(processed.verifierRejections);
             return processed.findings;
         },
-        log(...parts) {
-            const line = parts.map(formatLogPart).join(' ');
-            sentry/* logger */.vF.info(line, { 'warden.plugin.name': plugin.name });
-            input.onLog?.(line);
-        },
+        log,
         spent() {
             const { inputTokens, outputTokens, costUSD } = ledgerUsage(ledger);
             return { inputTokens, outputTokens, costUSD };
@@ -17090,7 +17439,11 @@ async function reviewWith(plugin, context, options = {}) {
             alwaysScan: options.alwaysScan,
         });
         const { pr } = prepared;
-        const settings = { ...options.settings, verification: { enabled: options.verifyFindings !== false } };
+        const settings = {
+            ...options.settings,
+            verification: { enabled: options.verifyFindings !== false },
+            skipFileKinds: options.settings?.skipFileKinds ?? plugin.skipFileKinds ?? [],
+        };
         const ledger = emptyLedger();
         const runtime = options.runtime ?? 'pi';
         const pluginBlock = (dropped, uncovered) => options.skillReviewer
@@ -17212,7 +17565,7 @@ async function runReviewer(plugin, context, options = {}) {
 /* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(97712);
 /* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(98229);
 /* harmony import */ var _integrity_gate_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(46967);
-/* harmony import */ var _run_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(17042);
+/* harmony import */ var _run_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(36967);
 
 
 
@@ -17288,7 +17641,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _post_process_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(10048);
 /* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(97712);
 /* harmony import */ var _reviewer_skill_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(62363);
-/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(17042);
+/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(36967);
 /* harmony import */ var _local_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(55623);
 /* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(23473);
 var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_local_js__WEBPACK_IMPORTED_MODULE_14__]);
@@ -19772,6 +20125,7 @@ module.exports = webpackEmptyAsyncContext;
 
 // EXPORTS
 __webpack_require__.d(__webpack_exports__, {
+  Rt: () => (/* binding */ FILE_KINDS),
   se: () => (/* reexport */ defaultHooks),
   is: () => (/* binding */ defineWardenPlugin),
   SW: () => (/* binding */ parseWardenPluginOptions)
@@ -19787,13 +20141,14 @@ var external_node_url_ = __webpack_require__(73136);
 /**
  * How Warden reviews a pull request when a plugin does not write its own
  * `review`. Hunks an earlier run already reviewed are skipped here, not in
- * `select`, so a custom `review` sees every hunk and decides for itself.
- * Slices are reviewed at the same time; Warden limits how many model calls
- * run at once.
+ * `include` or `select`, so a custom `review` sees every hunk and decides for
+ * itself. Slices are reviewed at the same time; Warden limits how many model
+ * calls run at once. A file `include` leaves out counts as covered.
  */
 async function review(pr, warden) {
+    const fresh = pr.files.filter((file) => file.hunks.some((hunk) => !hunk.reviewedBefore));
     const slices = [];
-    for (const file of pr.files) {
+    for (const file of await this.include(fresh, warden)) {
         const hunks = file.hunks.filter((hunk) => !hunk.reviewedBefore && this.select(hunk, file));
         slices.push(...(await this.slice(file, hunks, warden)));
     }
@@ -19802,6 +20157,25 @@ async function review(pr, warden) {
 }
 /** The hooks a plugin gets for each one it leaves out. */
 const defaultHooks = {
+    async include(files, warden) {
+        const skip = new Set(warden.settings.skipFileKinds);
+        if (skip.size === 0 || files.length === 0)
+            return files;
+        const skipped = new Map((await warden.classifyFiles(files)).filter((file) => skip.has(file.kind)).map((file) => [file.path, file]));
+        if (skipped.size === files.length) {
+            // Skipping generated output assumes its source is reviewed. With no other file in the
+            // change, the output is the only place the change can be reviewed, so keep it.
+            for (const file of skipped.values())
+                if (file.kind === 'generated')
+                    skipped.delete(file.path);
+        }
+        if (skipped.size > 0) {
+            warden.log(`Skipping ${skipped.size} of ${files.length} files by kind`);
+            for (const file of skipped.values())
+                warden.log(`Skipped ${file.path} (${file.kind}, by ${file.by}): ${file.reason}`);
+        }
+        return files.filter((file) => !skipped.has(file.path));
+    },
     select() {
         return true;
     },
@@ -19831,7 +20205,15 @@ const defaultHooks = {
 
 
 
-const HOOKS = ['select', 'slice', 'reviewSlice', 'review'];
+/**
+ * What kind of file a changed file is, as `warden.classifyFiles` says:
+ * `source` (code people write), `test`, `config` (including CI, infra, and
+ * IaC), `generated`, `vendored`, `minified` (minified or bundled output),
+ * `lockfile`, `docs` (prose), `data` (fixtures and data files), `binary`
+ * (images, fonts, archives, and other assets), or `snapshot` (test snapshots).
+ */
+const FILE_KINDS = ['source', 'test', 'config', 'generated', 'vendored', 'minified', 'lockfile', 'docs', 'data', 'binary', 'snapshot'];
+const HOOKS = ['include', 'select', 'slice', 'reviewSlice', 'review'];
 const NAME_RE = /^[a-z][a-z0-9-]*$/;
 /** The package directory for `root`: a directory as given, or the nearest one with a package.json above a file. */
 function rootPath(root) {
@@ -19864,12 +20246,18 @@ function defineWardenPlugin(input) {
     if (input.skill !== undefined && (typeof input.skill !== 'string' || input.skill.length === 0)) {
         throw new Error(`${label} skill must be a skill name or path.`);
     }
+    if (input.skipFileKinds !== undefined
+        && (!Array.isArray(input.skipFileKinds) || !input.skipFileKinds.every((kind) => FILE_KINDS.includes(kind)))) {
+        throw new Error(`${label} skipFileKinds must list kinds from ${FILE_KINDS.join(', ')}.`);
+    }
     const root = rootPath(input.root);
     return {
         name: input.name,
         ...(root !== undefined && { root }),
         ...(input.options && { options: input.options }),
         ...(input.skill !== undefined && { skill: input.skill }),
+        ...(input.skipFileKinds !== undefined && { skipFileKinds: [...input.skipFileKinds] }),
+        include: input.include ?? defaultHooks.include,
         select: input.select ?? defaultHooks.select,
         slice: input.slice ?? defaultHooks.slice,
         reviewSlice: input.reviewSlice ?? defaultHooks.reviewSlice,

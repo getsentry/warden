@@ -74,6 +74,28 @@ export interface ReviewFile {
   after(): Promise<string | undefined>;
 }
 
+/**
+ * What kind of file a changed file is, as `warden.classifyFiles` says:
+ * `source` (code people write), `test`, `config` (including CI, infra, and
+ * IaC), `generated`, `vendored`, `minified` (minified or bundled output),
+ * `lockfile`, `docs` (prose), `data` (fixtures and data files), `binary`
+ * (images, fonts, archives, and other assets), or `snapshot` (test snapshots).
+ */
+export const FILE_KINDS = ['source', 'test', 'config', 'generated', 'vendored', 'minified', 'lockfile', 'docs', 'data', 'binary', 'snapshot'] as const;
+
+/** One of `FILE_KINDS`. */
+export type FileKind = (typeof FILE_KINDS)[number];
+
+/** One file's kind, from `warden.classifyFiles`. */
+export interface FileClass {
+  path: string;
+  kind: FileKind;
+  /** One sentence on why. */
+  reason: string;
+  /** `rule` when Warden's path and header rules decided, `model` when the auxiliary model did. */
+  by: 'rule' | 'model';
+}
+
 /** A commit the pull request starts from or ends at. */
 export interface ReviewCommit {
   ref: string;
@@ -171,7 +193,7 @@ export interface AskOptions<Answer = string> {
    * not parse. `ask` still throws when the whole run must stop.
    */
   fallback?: Answer;
-  /** Short name for the question in traces, such as `quick_check`. */
+  /** Short name for the question in traces, such as `file_kind`. */
   kind?: string;
 }
 
@@ -203,6 +225,12 @@ export interface ReviewerSettings {
   maxFindings?: number;
   incremental?: boolean;
   verification: { enabled: boolean };
+  /**
+   * File kinds the default `include` leaves out. Set by the plugin's
+   * `skipFileKinds`, and by `skipFileKinds` in its `warden.toml` section,
+   * which wins. Empty means every file is reviewed.
+   */
+  skipFileKinds: readonly FileKind[];
 }
 
 /** The tools Warden gives a reviewer. */
@@ -223,6 +251,13 @@ export interface WardenToolkit<Options = undefined> {
    */
   ask(question: string, options?: Omit<AskOptions, 'schema'>): Promise<string>;
   ask<Answer>(question: string, options: AskOptions<Answer> & { schema: OptionsSchema<Answer> }): Promise<Answer>;
+  /**
+   * Say what kind of file each one is, in the order given. Warden decides from
+   * the path and the file's first lines when it can, and asks the auxiliary
+   * model about the rest in a few batched calls. A file the model gives no
+   * clear answer for, or any file when the call fails, is `source`.
+   */
+  classifyFiles(files: readonly ReviewFile[]): Promise<FileClass[]>;
   /** Run a prompt as an agent that can read the repo, and get its final answer as text. */
   runAgent(prompt: string, options?: AgentOptions): Promise<string>;
   /**
@@ -279,12 +314,20 @@ export interface OptionsSchema<Options> {
 
 /**
  * The steps of a review. `review` is the main hook and runs once per run.
- * The default `review` is a short loop over the other three, so a plugin can
+ * The default `review` is a short loop over the other four, so a plugin can
  * change one step and keep the rest. A plugin that writes its own `review`
- * can still call `this.select`, `this.slice`, and `this.reviewSlice`. Write
- * hooks as methods, not arrow functions, so `this` is the plugin.
+ * can still call `this.include`, `this.select`, `this.slice`, and
+ * `this.reviewSlice`. Write hooks as methods, not arrow functions, so `this`
+ * is the plugin.
  */
 export interface ReviewHooks<Options = unknown> {
+  /**
+   * Pick the files to review, from the files with hunks no earlier run
+   * reviewed. Returns some of `files`. The default keeps every file, unless
+   * `warden.settings.skipFileKinds` lists kinds: then it calls
+   * `warden.classifyFiles` and leaves out the files of those kinds.
+   */
+  include(files: readonly ReviewFile[], warden: WardenToolkit<Options>): Promise<readonly ReviewFile[]>;
   /**
    * Keep or skip a hunk. The default keeps every hunk. The default `review`
    * skips hunks an earlier run already reviewed before it calls `select`.
@@ -311,6 +354,8 @@ export interface WardenPlugin<Options = unknown> extends ReviewHooks<Options> {
   options?: OptionsSchema<Options>;
   /** The skill the default `reviewSlice` runs and `warden.verify` checks against. */
   skill?: string;
+  /** File kinds the default `include` leaves out. None when unset. */
+  skipFileKinds?: readonly FileKind[];
 }
 
 /** Input to `defineWardenPlugin`. Hooks left out use the defaults. */
@@ -326,9 +371,15 @@ export type WardenPluginInput<Options = undefined> = Partial<ReviewHooks<Options
   options?: OptionsSchema<Options>;
   /** The skill the default `reviewSlice` runs, such as one in the plugin's `skills/` directory. */
   skill?: string;
+  /**
+   * File kinds the default `include` leaves out, such as `['generated',
+   * 'lockfile']`. None by default. A repo can change the list, or turn it off
+   * with `skipFileKinds = []`, in the plugin's `warden.toml` section.
+   */
+  skipFileKinds?: readonly FileKind[];
 };
 
-const HOOKS = ['select', 'slice', 'reviewSlice', 'review'] as const;
+const HOOKS = ['include', 'select', 'slice', 'reviewSlice', 'review'] as const;
 
 const NAME_RE = /^[a-z][a-z0-9-]*$/;
 
@@ -360,12 +411,18 @@ export function defineWardenPlugin<Options = undefined>(input: WardenPluginInput
   if (input.skill !== undefined && (typeof input.skill !== 'string' || input.skill.length === 0)) {
     throw new Error(`${label} skill must be a skill name or path.`);
   }
+  if (input.skipFileKinds !== undefined
+    && (!Array.isArray(input.skipFileKinds) || !input.skipFileKinds.every((kind) => (FILE_KINDS as readonly unknown[]).includes(kind)))) {
+    throw new Error(`${label} skipFileKinds must list kinds from ${FILE_KINDS.join(', ')}.`);
+  }
   const root = rootPath(input.root);
   return {
     name: input.name,
     ...(root !== undefined && { root }),
     ...(input.options && { options: input.options }),
     ...(input.skill !== undefined && { skill: input.skill }),
+    ...(input.skipFileKinds !== undefined && { skipFileKinds: [...input.skipFileKinds] }),
+    include: input.include ?? defaultHooks.include,
     select: input.select ?? defaultHooks.select,
     slice: input.slice ?? defaultHooks.slice,
     reviewSlice: input.reviewSlice ?? defaultHooks.reviewSlice,

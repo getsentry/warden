@@ -7,9 +7,9 @@ Warden gives you two ways to build a reviewer:
   agent on each group, then checks the findings. Use a skill unless you need
   to change how the review runs.
 - **A plugin**. Code that changes how the review runs. A review is a few
-  steps, and each one is a hook with a default: `select` picks hunks,
-  `slice` groups them, `reviewSlice` reviews one group, and `review` runs
-  the whole thing. A plugin sets the hooks it wants to change and keeps the
+  steps, and each one is a hook with a default: `include` picks files,
+  `select` picks hunks, `slice` groups them, `reviewSlice` reviews one
+  group, and `review` runs the whole thing. A plugin sets the hooks it wants to change and keeps the
   rest. It can change one step, such as which hunks to skip, or write its
   own `review` and do anything: a quick check first, one pass per file,
   several concerns in one pass, or plain rules.
@@ -26,16 +26,17 @@ deduping, and posting the findings.
 
 ## Status
 
-Each step of the [build order](#build-order) is its own pull request. The
-experiments are not built yet.
+Each step of the [build order](#build-order) is its own pull request. Of the
+experiments, only the quick check before review is built.
 
 ## Decisions
 
 - The plugin API lands with no change in behavior. The first-party plugins
-  are pure ports: each has the same name as the skill it replaces and keeps
-  every default hook, so with plugins on it reviews exactly what the
-  built-in skill reviews. Better `select` behavior, such as a decision model
-  that picks the hunks worth reviewing, is later work.
+  started as pure ports: each has the same name as the skill it replaces and
+  keeps every default hook. They now also set `skipFileKinds`, so with
+  plugins on they skip the file kinds they list and review everything else
+  exactly as the built-in skill does. Security keeps config and tests,
+  because CI workflows, IAM, and test helpers can hold security bugs.
 - Both first-party plugin packages are public and publish to npm with each
   Warden release, so `@sentry/warden` can depend on them.
 - Budgets belong where model calls happen, not on the plugin as a whole. See
@@ -44,7 +45,10 @@ experiments are not built yet.
 - There is one way to ask the auxiliary model a question: `warden.ask`.
   With a `schema` it returns a parsed answer, and with a `fallback` it
   returns that instead of throwing. Questions about many things, such as
-  every file, go in one call.
+  every file, go in one call. The first use is `warden.classifyFiles`, which
+  the default `include` uses to skip the file kinds a plugin lists in
+  `skipFileKinds`. It is off by default. See
+  [Skipping files by kind](#skipping-files-by-kind).
 
 ## Naming
 
@@ -120,8 +124,9 @@ The default `review` is this loop, from
 
 ```ts
 async function review(this: WardenPlugin, pr: ReviewPullRequest, warden: WardenToolkit<unknown>): Promise<ReviewResult> {
+  const fresh = pr.files.filter((file) => file.hunks.some((hunk) => !hunk.reviewedBefore));
   const slices: ReviewSlice[] = [];
-  for (const file of pr.files) {
+  for (const file of await this.include(fresh, warden)) {
     const hunks = file.hunks.filter((hunk) => !hunk.reviewedBefore && this.select(hunk, file));
     slices.push(...(await this.slice(file, hunks, warden)));
   }
@@ -134,6 +139,7 @@ A test keeps this copy the same as the code.
 
 | Hook | Does | Default |
 |------|------|---------|
+| `include(files, warden)` | pick the files to review, once per pull request; returns some of `files` | review every file, unless the plugin lists `skipFileKinds`. See [Skipping files by kind](#skipping-files-by-kind) |
 | `select(hunk, file)` | keep or skip a hunk | keep every hunk |
 | `slice(file, hunks, warden)` | group a file's kept hunks into slices | `warden.slice(file, hunks)`: split big hunks, join nearby small ones |
 | `reviewSlice(slice, warden)` | review one slice and return findings | `warden.runSkill(this.skill, slice)`: run the plugin's skill as an agent, and return its findings when it reviewed the slice |
@@ -141,8 +147,9 @@ A test keeps this copy the same as the code.
 
 - A plugin is one reviewer. A `[plugins.<name>]` section in `warden.toml`
   loads it and turns it on. See [Configuration](#configuration).
-- `review` runs once per run, not once per hunk. The default reviews all
-  slices at the same time; Warden limits how many model calls run at once.
+- `review` runs once per run, not once per hunk. The default checks all
+  files with `include` at the same time, then reviews all slices at the same
+  time; Warden limits how many model calls run at once.
 - Write hooks as methods, not arrow functions, so `this` is the plugin.
 - A plugin can ship `SKILL.md` files and other prompt files in its package.
   `skill` and `warden.runSkill` look in its `skills/` directory first.
@@ -172,7 +179,8 @@ size limits. A reviewer never sees a file the config excludes.
 
 `reviewedBefore` is true when an earlier run already reviewed the hunk with
 this reviewer. The default `review` skips those hunks before it calls
-`select`. `pr.files` still holds them, so a plugin with its own `review` sees
+`include` and `select`, and does not hand `include` a file with no other
+hunks. `pr.files` still holds them, so a plugin with its own `review` sees
 every hunk and decides for itself.
 
 ### The toolkit (`warden`)
@@ -236,7 +244,7 @@ every hunk and decides for itself.
     the report under `ask`.
   - There is no separate call for many questions. A plugin that asks about
     many things puts them in one question, with a schema that returns one
-    entry each.
+    entry each, the way the default `include` does.
 - Errors are loud. A tool returns a result with a reason for normal outcomes,
   such as a missing file, and throws for real failures, such as git failing
   or hunks that did not come from `pr.files`. Warden logs findings it drops
@@ -252,8 +260,8 @@ A plugin that never calls a model needs none.
   shared settings as the model: the trigger, then `[plugins.<name>.agent]`,
   then `[defaults.agent]`. A plugin can ask `runAgent` for fewer turns, never
   more.
-- **One-off questions** (`warden.ask`) and **verification** are single model
-  calls with no turns. Their cost is recorded like every other call.
+- **One-off questions** (`warden.ask`) and
+  **verification** are single model calls with no turns. Their cost is recorded like every other call.
 - **The whole run** keeps its shared limit on model calls at once and its
   stop switch (abort and the provider circuit breaker).
 - **A plugin's own cost limit** is the plugin's choice. It reads
@@ -301,6 +309,88 @@ Incremental review records a whole run or nothing: the next push skips the
 hunks of a recorded run. So a run that leaves any hunk out of `covered` is
 not recorded, and the next push reviews the whole pull request again, not
 just the hunks left out. Warden logs this, with the count.
+
+### Skipping files by kind
+
+A plugin lists the file kinds it skips in `skipFileKinds`. Before any review
+starts, the default `include` calls `warden.classifyFiles` on every file and
+leaves out those kinds. The question is what the file is, not whether it
+matters to the reviewer, because a relevance question can drop real code
+that looks harmless. So the classifier is shared and each plugin owns its
+policy.
+
+The kinds are a closed set: `source`, `test`, `config` (including CI,
+infrastructure, and build files), `generated`, `vendored`, `minified`,
+`lockfile`, `docs`, `data` (including fixtures), `binary`, and `snapshot`.
+Each answer is `{ path, kind, reason, by }`, where `by` says whether a rule
+or the model decided.
+
+- Rules decide first. Path rules catch lockfile names, binary and minified
+  extensions, `vendor/` and `third_party/`, `.snap` and `__snapshots__/`,
+  generated paths, docs, fixtures, tests, and config. Then a generator
+  header, such as `@generated`, `DO NOT EDIT`, or `Code generated by`, in a
+  file's first 10 lines. Code in a schema migration directory, such as
+  `migrations/` or `db/migrate/`, is `source` by rule: frameworks scaffold
+  migrations with a header such as `Generated by Django`, but people edit
+  them and their bugs ship.
+- Rendered output often has no header. Config and data, such as YAML or
+  JSON, on a path named for output are `generated` by rule: a directory whose
+  name starts with the word `materialized`, `rendered`, or `generated`, such
+  as `k8s/materialized_manifests/` but not `server-rendered/`, or a file
+  named `generated_*` or
+  `*_generated.*`. Code on such a path, and `*baseline*.json`, goes to the
+  model with the path as a hint, so a hand-written file there can still be
+  reviewed.
+- Fan-out catches rendered output on a plain path. When at least 3 config or
+  data files whose paths differ in one segment, such as one manifest per
+  region, add a line that another changed file also adds, they look rendered
+  from that file. They skip the `config` rule and go to the model with that
+  hint. Hand-edited copies with no such source file stay `config`, so
+  hand-written Kubernetes and CI config is still reviewed.
+- When every file in the change would be skipped, the default `include`
+  keeps the `generated` ones. Skipping output assumes its source is reviewed,
+  and with no other file in the change the output is the only place left to
+  review it. A change that only updates lockfiles or vendored code is still
+  skipped.
+- Warden's scan policy already drops lockfiles, minified and built output,
+  `vendor/`, generated paths and markers, and binaries before any plugin sees
+  the pull request. The rules repeat them so `classifyFiles` gives the same
+  answer when a repo turns that policy off.
+- The files no rule settles go to the auxiliary model through `warden.ask`,
+  with the kind `file_kind`. For each file it reads the path, status,
+  language, first 10 lines, and the hunks no earlier run reviewed, cut to
+  2,000 characters. Never whole files.
+- A batch holds up to 20 files and 40,000 characters of file text, about
+  10,000 tokens. A bigger pull request becomes several batches, asked at the
+  same time. Over 30 days of Warden runs in GitHub Actions, a skill run had a
+  median of 3 files, 14 at the 90th percentile, and 114 at the 99th. So more
+  than 9 in 10 runs fit in one batch, and almost all fit in six.
+- The question says to answer `source` when the model is not sure. A file
+  left out of the answer, a file with conflicting entries, an entry with an
+  unknown kind, an answer that does not parse, and a failed call all make the
+  file `source`. Paths the answer names that are not in the batch are
+  ignored.
+- The reviewer's trace logs how many files rules and the model decided, the
+  batch sizes, the count of each kind, and each skipped file with its kind,
+  who decided, and the reason.
+
+A skipped file counts as covered, so the next push does not ask about the
+same hunks again. Two reasons:
+
+- Incremental review records a whole run or nothing. If skipped files were
+  left out of `covered`, any run that skipped one file would not be
+  recorded, and every later push would review the whole pull request again.
+  That costs far more than the skip saves.
+- Asking again about the same hunks adds little. The next push skips a hunk
+  only when its path and content match, and the incremental key includes
+  the Warden version and the plugin's package, version, and settings. A file
+  with a new or changed hunk is asked about again, with only its new hunks.
+
+Skipping is off unless the plugin lists kinds. A repo replaces the list for
+one plugin with `skipFileKinds` in the plugin's section, and
+`skipFileKinds = []` turns it off. Either changes the incremental key, so the
+next run reviews everything. To ask a different question, a plugin writes its
+own `include` and calls `warden.ask`.
 
 ## What stays in Warden
 
@@ -359,6 +449,12 @@ reviewer's findings before Warden sees them:
    [Planned experiments](#planned-experiments)).
 7. **Structured answers** (getsentry/warden#634). `schema`, `fallback`, and
    `kind` for `warden.ask`. No change in how reviews run.
+8. **Skipping files by kind** (getsentry/warden#635). The `include` hook,
+   `warden.classifyFiles`, and `skipFileKinds`. `security-review` skips generated, vendored, minified, lockfile, binary,
+   snapshot, and docs files, and keeps source, config, and test.
+   `code-review` skips the same kinds except docs. The plugins eval arm runs
+   with these lists, and the built-in skill arm is the same review without
+   them.
 
 ## Configuration
 
@@ -408,6 +504,10 @@ quickCheck = true
   `options` schema rejects an `options` section.
 - **On and off.** A plugin section turns its reviewer on. Removing the
   section turns it off. There is nothing to pick inside a plugin.
+- **Skipping files by kind.** `skipFileKinds` in a plugin section replaces
+  the plugin's own list. `[]` reviews every file and never calls the
+  classifier. Unset keeps the plugin's list. Warden hands the result to the
+  reviewer as `warden.settings.skipFileKinds`.
 - **One name.** The section name must match the plugin's `name`, and it
   cannot also be the name of a `[[skills]]` entry, because both become the
   check run name.
@@ -448,9 +548,9 @@ Remote git skills (`remote = "owner/repo"`) stay markdown only.
   (`action/incremental.ts`) includes the Warden version, which covers
   first-party plugins. Plugins also add their package, version, and options,
   so upgrading a plugin or changing its options reviews everything again.
-- A reviewer's `covered` list is what gets recorded. A reviewer that skips a
-  file on a model's say-so should leave it out of `covered`, so the next push
-  looks again.
+- A reviewer's `covered` list is what gets recorded. A file the default
+  `include` skips counts as covered. See
+  [Skipping files by kind](#skipping-files-by-kind).
 - When a run cannot be recorded for the next push, such as after a failed
   hunk, Warden logs why, so repeated full reviews of the same unchanged code
   show up in the action log.
@@ -467,7 +567,8 @@ A reviewer is judged on what it finds, then on what it costs.
   run the built-in skill with no plugins. The Security Review Evals and Code
   Review Corpus Evals workflows take a `plugins` input, and Sentry Evals
   records it in run metadata, so two dispatches of the same ref compare
-  directly.
+  directly. The first-party plugins skip file kinds, so this A/B also
+  measures `skipFileKinds`.
 - **Cost and time:** the same evals record cost and duration per arm. For a
   wider view, production `skill.analyze_hunk` spans show cost and findings by
   file path, so a rule can be checked against what it would have skipped.
@@ -485,25 +586,20 @@ experiment is a reviewer variant that targets one of these:
 | Experiment | How the reviewer does it |
 |------------|--------------------------|
 | Skip what can never matter | drop tests, fixtures, vendored code, and migrations, as a `select` hook, with the default `review` |
-| Quick check before review | `warden.ask` whether each file could contain what the reviewer looks for, then the default steps on the yes files |
+| Quick check before review | classify each file's kind, then the default steps on the kinds the plugin keeps. Built as `skipFileKinds` |
 | One pass per file | one `warden.runAgent` per file, with all of its hunks, instead of one per hunk |
 | Several concerns in one pass | one reviewer that reads each file once and checks it for several concerns, such as security and bugs |
 | Findings a rule can prove | rule findings added to the reviewer's own |
 
 ### Quick check before review
 
-A cheap model answers one question for each file: could this change contain
-the kind of problem this reviewer looks for? A "no" skips the review. The
-exact question is still open.
+Built as `skipFileKinds`. See
+[Skipping files by kind](#skipping-files-by-kind).
 
-- Cheap rules run first and cost nothing. Only the files they keep get
-  checked.
-- If the check fails, the reviewer reviews. It never skips on an error.
-- The answer comes from a model, so a skipped file stays out of `covered` and
-  is checked again on the next push.
-
-A "no" that was wrong is a missed finding. Compare the evals with the check
-on and off. Savings are the review cost skipped minus the cost of the checks.
+A file classified into a skipped kind by mistake is a missed finding. Compare the evals with the check on and
+off. Savings are the review cost skipped minus the cost of the checks. Set
+the batch limits from the number of files and the size of the diffs in real
+pull requests.
 
 ### Fewer, bigger reviews
 
