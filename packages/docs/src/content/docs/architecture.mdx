@@ -84,9 +84,11 @@ Before a model sees code, Warden prepares the diff:
 
 1. Parse each changed file patch.
 2. Classify files as per-hunk, whole-file, or skipped by slicing rules.
-3. Split large hunks and coalesce nearby hunks.
-4. Expand each hunk with surrounding file context.
-5. Group hunks by file.
+3. Keep the hunks the reviewer's `select` hook keeps. For a skill, that is
+   every hunk not reviewed on an earlier push.
+4. Split large hunks and coalesce nearby hunks.
+5. Expand each hunk with surrounding file context.
+6. Group hunks by file.
 
 The unit of main analysis is a hunk with context. Hunks are independent queue
 items, so workers may analyze multiple hunks from the same file concurrently.

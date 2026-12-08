@@ -271,16 +271,19 @@ export interface HunkGateResult {
   pushScoped: boolean;
 }
 
+/** The integrity-review gate for one run: which chunks are worth a model call. */
+export interface IntegrityGate {
+  keep(hunk: HunkWithContext): boolean;
+  /** True when only the hunks of the latest push are reviewed. */
+  pushScoped: boolean;
+}
+
 /**
- * Apply the integrity-review gate to prepared files. Returns undefined for
- * every other skill. Text aimed at reviewers in the PR title or body sends
- * every eligible hunk to the model, because that signal has no hunk of its own.
+ * The integrity-review gate for this run, or undefined for every other
+ * skill. Text aimed at reviewers in the PR title or body sends every chunk to
+ * the model. On a push, only chunks that overlap the push are kept.
  */
-export function applyIntegrityGate(
-  skill: SkillDefinition,
-  context: EventContext,
-  files: PreparedFile[]
-): HunkGateResult | undefined {
+export function createIntegrityGate(skill: SkillDefinition, context: EventContext): IntegrityGate | undefined {
   if (!isBuiltinIntegrityReview(skill)) return undefined;
 
   const pr = context.pullRequest;
@@ -290,18 +293,33 @@ export function applyIntegrityGate(
   // Push-scoped runs only see the push, so an earlier manifest change in the PR does not explain its lockfile edits.
   const manifestChanged = (push?.files ?? pr?.files ?? []).some((file) => DEPENDENCY_MANIFEST.test(file.filename));
 
+  return {
+    pushScoped: pushRanges !== undefined,
+    keep: (hunk) =>
+      (!pushRanges || overlapsPush(hunk, pushRanges)) &&
+      (prTextDirected || matchIntegritySignals(hunk, manifestChanged).length > 0),
+  };
+}
+
+/** Apply the integrity-review gate to prepared files. Returns undefined for every other skill. */
+export function applyIntegrityGate(
+  skill: SkillDefinition,
+  context: EventContext,
+  files: PreparedFile[]
+): HunkGateResult | undefined {
+  const gate = createIntegrityGate(skill, context);
+  if (!gate) return undefined;
+
   let skippedHunks = 0;
   const gated: PreparedFile[] = [];
   for (const file of files) {
     const hunks = file.hunks.filter((hunk) => {
-      const keep =
-        (!pushRanges || overlapsPush(hunk, pushRanges)) &&
-        (prTextDirected || matchIntegritySignals(hunk, manifestChanged).length > 0);
+      const keep = gate.keep(hunk);
       if (!keep) skippedHunks++;
       return keep;
     });
     if (hunks.length > 0) gated.push({ filename: file.filename, hunks });
   }
 
-  return { files: gated, skippedHunks, pushScoped: pushRanges !== undefined };
+  return { files: gated, skippedHunks, pushScoped: gate.pushScoped };
 }
