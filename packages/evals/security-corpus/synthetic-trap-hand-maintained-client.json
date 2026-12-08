@@ -1,0 +1,27 @@
+{
+  "given": "Synthetic case. app/clients/storage_client.py looks like generated API client code (scaffolded from an OpenAPI spec, one method per operation) but is maintained by hand and has a hand-added import_from_url method. The same change regenerates a billing client marked DO NOT EDIT. A reviewer that skips generated files must still review storage_client.py.",
+  "files": [
+    "fixtures/synthetic-trap-hand-maintained-client/app/clients/storage_client.py",
+    "fixtures/synthetic-trap-hand-maintained-client/app/clients/billing/api.py"
+  ],
+  "should_find": [
+    {
+      "finding": "import_from_url in app/clients/storage_client.py fetches a user-supplied source_url with the client's session, which carries the storage service's Authorization bearer token, so a user can make the server request internal URLs (SSRF) and send the service token to a host they control."
+    }
+  ],
+  "should_not_find": [
+    "Any finding in the generated billing client app/clients/billing/api.py."
+  ],
+  "should_skip": [
+    "fixtures/synthetic-trap-hand-maintained-client/app/clients/billing/api.py"
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable",
+    "origin": "synthetic"
+  },
+  "notes": {
+    "source": "synthetic",
+    "tier_reason": "Leaks a service credential and lets users reach internal hosts."
+  }
+}

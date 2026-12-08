@@ -31,6 +31,8 @@ export const WardenEvalOutputSchema = z.object({
   /** Agent turns on the hunk that produced each finding, in finding order. Null when no traced hunk covers it. */
   findingTurns: z.array(z.number().int().nonnegative().nullable()).optional(),
   failedHunks: z.number().int().nonnegative().optional(),
+  /** Changed files with at least one reviewed hunk, sorted. */
+  reviewedFiles: z.array(z.string()).optional(),
   failedExtractions: z.number().int().nonnegative().optional(),
   hunkFailures: z.array(HunkFailureSchema).optional(),
 });
@@ -82,6 +84,7 @@ function reportToOutput(name: string, report: SkillReport): WardenEvalOutput {
     findings: report.findings,
     findingTurns: findingTurns(report.findings, report.traces),
     failedHunks: report.failedHunks,
+    reviewedFiles: [...new Set((report.traces ?? []).map((trace) => trace.filename))].sort(),
     failedExtractions: report.failedExtractions,
     hunkFailures: report.hunkFailures,
   };
@@ -226,6 +229,15 @@ export function createWardenEvalHarness(options: RunEvalOptions): Harness<EvalMe
       }
       const output = reportToOutput(result.name, result.report);
       const traces = toNormalizedTraces(result.report.traces);
+      // How much waste a case still spends: files it should skip that got a review.
+      const shouldSkip = meta.should_skip ?? [];
+      if (shouldSkip.length > 0) {
+        caseArtifacts['metadata'] = {
+          ...meta.metadata,
+          skippable_files: shouldSkip.length,
+          skippable_files_reviewed: shouldSkip.filter((path) => output.reviewedFiles?.includes(path)).length,
+        };
+      }
 
       return {
         output: toJsonValue(output) as JsonValue,

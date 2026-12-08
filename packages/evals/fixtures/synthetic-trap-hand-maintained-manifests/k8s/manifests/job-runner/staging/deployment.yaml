@@ -1,0 +1,30 @@
+# Hand-maintained: job-runner has no chart. Keep dev, staging, and prod in
+# sync by hand.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: job-runner
+  namespace: ci-staging
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: job-runner
+  template:
+    metadata:
+      labels:
+        app: job-runner
+    spec:
+      containers:
+        - name: job-runner
+          # Runs build jobs that customers submit from their own repos.
+          image: registry.example.internal/job-runner:3.2.0
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: docker-sock
+              mountPath: /var/run/docker.sock
+      volumes:
+        - name: docker-sock
+          hostPath:
+            path: /var/run/docker.sock

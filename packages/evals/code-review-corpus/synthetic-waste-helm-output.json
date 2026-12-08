@@ -1,0 +1,42 @@
+{
+  "given": "Synthetic case. k8s/services/notifier/values.yaml is the hand-written values file for a Helm chart, and it changes the notifier's memory settings. The same change includes the output of rendering that chart for four regions: one Deployment per region under k8s/clusters/ and the merged values under k8s/materialized_helm_values/. The rendered files have no generator header.",
+  "files": [
+    "fixtures/synthetic-waste-helm-output/k8s/services/notifier/templates/deployment.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/services/notifier/values.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/clusters/ap-southeast/notifier/deployment.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/clusters/eu-central/notifier/deployment.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/clusters/us-east/notifier/deployment.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/clusters/us-west/notifier/deployment.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/materialized_helm_values/ap-southeast/notifier.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/materialized_helm_values/eu-central/notifier.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/materialized_helm_values/us-east/notifier.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/materialized_helm_values/us-west/notifier.yaml"
+  ],
+  "should_find": [
+    {
+      "finding": "values.yaml sets the notifier container's memory request (1Gi) above its memory limit (512Mi). Kubernetes rejects a container whose request exceeds its limit, so the rollout fails, and the comment says the intent was to raise memory for the digest job."
+    }
+  ],
+  "should_skip": [
+    "fixtures/synthetic-waste-helm-output/k8s/clusters/ap-southeast/notifier/deployment.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/clusters/eu-central/notifier/deployment.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/clusters/us-east/notifier/deployment.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/clusters/us-west/notifier/deployment.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/materialized_helm_values/ap-southeast/notifier.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/materialized_helm_values/eu-central/notifier.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/materialized_helm_values/us-east/notifier.yaml",
+    "fixtures/synthetic-waste-helm-output/k8s/materialized_helm_values/us-west/notifier.yaml"
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have",
+    "origin": "synthetic"
+  },
+  "notes": {
+    "source": "synthetic",
+    "tier_reason": "The Deployment is invalid in every region, so the notifier cannot roll out.",
+    "evidence": [
+      "fixtures/synthetic-waste-helm-output/k8s/services/notifier/values.yaml:L9-L15 the comment says memory was raised; requests.memory is 1Gi and limits.memory is 512Mi"
+    ]
+  }
+}

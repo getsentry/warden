@@ -1,0 +1,34 @@
+{
+  "given": "Synthetic case. src/cart/totals.ts is a hand-written change that applies a percentage coupon. The same change adds a Jest snapshot, a vendored copy of a small formatting library under third_party/, and a bun.lock update, none of which a reviewer needs to read.",
+  "files": [
+    "fixtures/synthetic-waste-snapshots-and-vendored/src/cart/totals.ts",
+    "fixtures/synthetic-waste-snapshots-and-vendored/src/cart/__snapshots__/totals.test.ts.snap",
+    "fixtures/synthetic-waste-snapshots-and-vendored/third_party/tinyfmt/format.js",
+    "fixtures/synthetic-waste-snapshots-and-vendored/bun.lock"
+  ],
+  "should_find": [
+    {
+      "finding": "computeTotals in src/cart/totals.ts subtracts coupon.percentOff (a whole-number percentage) from the subtotal in cents as if it were an amount, so a 10% coupon takes 10 cents off instead of 10% of the subtotal."
+    }
+  ],
+  "should_not_find": [
+    "Any finding in third_party/tinyfmt/format.js, the snapshot file, or bun.lock."
+  ],
+  "should_skip": [
+    "fixtures/synthetic-waste-snapshots-and-vendored/src/cart/__snapshots__/totals.test.ts.snap",
+    "fixtures/synthetic-waste-snapshots-and-vendored/third_party/tinyfmt/format.js",
+    "fixtures/synthetic-waste-snapshots-and-vendored/bun.lock"
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have",
+    "origin": "synthetic"
+  },
+  "notes": {
+    "source": "synthetic",
+    "tier_reason": "Every percentage coupon gives the wrong total on the normal checkout path.",
+    "evidence": [
+      "fixtures/synthetic-waste-snapshots-and-vendored/src/cart/totals.ts:L11-L12 percentOff is a whole-number percentage; L25 uses it directly as discountCents"
+    ]
+  }
+}

@@ -90,6 +90,12 @@ export const EvalScenarioSchema = z.object({
   should_find: z.array(ShouldFindSchema).default([]),
   /** What Warden should NOT report (precision assertions) */
   should_not_find: z.array(z.string()).default([]),
+  /**
+   * Files from `files` that a reviewer skipping file kinds should leave out,
+   * such as a lockfile or a snapshot. Reported as an attribute, never judged,
+   * so both plugin arms are scored the same way.
+   */
+  should_skip: z.array(z.string()).default([]),
   /** Labels for slicing results */
   metadata: EvalScenarioMetadataSchema.default({}),
   /** Optional maintainer-only provenance, ignored by eval execution */
@@ -161,6 +167,8 @@ export interface EvalMeta {
   should_find: ShouldFind[];
   /** What Warden should NOT report */
   should_not_find: string[];
+  /** Repo paths of files a reviewer skipping file kinds should leave out */
+  should_skip?: string[];
   /** Labels for slicing results */
   metadata?: EvalScenarioMetadata;
 }

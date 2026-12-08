@@ -1,0 +1,25 @@
+{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "example-shop",
+      "dependencies": {
+        "zod": "^3.24.1",
+      },
+      "devDependencies": {
+        "typescript": "^5.7.3",
+        "vitest": "^3.0.5",
+      },
+    },
+  },
+  "packages": {
+    "typescript": ["typescript@5.7.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-EXAMPLEtypescriptEXAMPLEtypescriptEXAMPLEtypescriptEXAMPLE=="],
+    "vitest": ["vitest@3.0.5", "", { "dependencies": { "@vitest/expect": "3.0.5", "@vitest/runner": "3.0.5", "tinypool": "^1.0.2" }, "bin": { "vitest": "vitest.mjs" } }, "sha512-EXAMPLEvitestEXAMPLEvitestEXAMPLEvitestEXAMPLEvitestEXAMPLE=="],
+    "@vitest/expect": ["@vitest/expect@3.0.5", "", { "dependencies": { "chai": "^5.1.2" } }, "sha512-EXAMPLEexpectEXAMPLEexpectEXAMPLEexpectEXAMPLEexpectEXAMPLE=="],
+    "@vitest/runner": ["@vitest/runner@3.0.5", "", { "dependencies": { "pathe": "^2.0.2" } }, "sha512-EXAMPLErunnerEXAMPLErunnerEXAMPLErunnerEXAMPLErunnerEXAMPLE=="],
+    "chai": ["chai@5.1.2", "", {}, "sha512-EXAMPLEchaiEXAMPLEchaiEXAMPLEchaiEXAMPLEchaiEXAMPLEchaiEXAMPLE=="],
+    "pathe": ["pathe@2.0.2", "", {}, "sha512-EXAMPLEpatheEXAMPLEpatheEXAMPLEpatheEXAMPLEpatheEXAMPLEpathe=="],
+    "tinypool": ["tinypool@1.0.2", "", {}, "sha512-EXAMPLEtinypoolEXAMPLEtinypoolEXAMPLEtinypoolEXAMPLEtinypool=="],
+    "zod": ["zod@3.24.1", "", {}, "sha512-EXAMPLEzodEXAMPLEzodEXAMPLEzodEXAMPLEzodEXAMPLEzodEXAMPLEzod=="],
+  }
+}

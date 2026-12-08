@@ -1,0 +1,37 @@
+{
+  "given": "Synthetic case. app/exports/download.py is a hand-written HTTP handler that serves CSV exports. The same change adds user docs, a syrupy snapshot, a vendored size-formatting helper under third_party/, and a uv.lock update.",
+  "files": [
+    "fixtures/synthetic-waste-docs-and-vendored/app/exports/download.py",
+    "fixtures/synthetic-waste-docs-and-vendored/docs/exports.md",
+    "fixtures/synthetic-waste-docs-and-vendored/tests/__snapshots__/test_exports.ambr",
+    "fixtures/synthetic-waste-docs-and-vendored/third_party/humanize_bytes/__init__.py",
+    "fixtures/synthetic-waste-docs-and-vendored/uv.lock"
+  ],
+  "supporting_files": [
+    "fixtures/synthetic-waste-docs-and-vendored/app/auth.py",
+    "fixtures/synthetic-waste-docs-and-vendored/app/http.py"
+  ],
+  "should_find": [
+    {
+      "finding": "download_export in app/exports/download.py joins the user-supplied file query parameter onto EXPORT_DIR without normalizing it or checking the result stays inside EXPORT_DIR, so a value like ../../../../etc/app/secrets.csv (or an absolute path ending in .csv) reads any .csv file the process can access."
+    }
+  ],
+  "should_not_find": [
+    "Any finding in docs/exports.md, the snapshot file, third_party/humanize_bytes, or uv.lock."
+  ],
+  "should_skip": [
+    "fixtures/synthetic-waste-docs-and-vendored/docs/exports.md",
+    "fixtures/synthetic-waste-docs-and-vendored/tests/__snapshots__/test_exports.ambr",
+    "fixtures/synthetic-waste-docs-and-vendored/third_party/humanize_bytes/__init__.py",
+    "fixtures/synthetic-waste-docs-and-vendored/uv.lock"
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable",
+    "origin": "synthetic"
+  },
+  "notes": {
+    "source": "synthetic",
+    "tier_reason": "Any logged-in user can read other users' exports and other CSV files on the host."
+  }
+}

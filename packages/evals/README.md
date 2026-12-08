@@ -159,6 +159,7 @@ The Vitest entrypoints are intentionally split by eval layer:
 | `should_find[].severity` | No | Expected severity. When provided, the matched finding must use this exact normalized severity. |
 | `should_find[].required` | No | If true (default), eval fails when not found |
 | `should_not_find` | No | Things the pipeline should NOT report (precision) |
+| `should_skip` | No | Files from `files` a reviewer that skips file kinds should leave out, such as a lockfile or snapshot. Never judged: uploads report `skippable_files` and `skippable_files_reviewed` as case attributes |
 | `metadata` | No | Labels for slicing results, e.g. `{ "tier": "must_have" }`. String, number, or boolean values. They never change how a case runs or is judged. Uploads to Sentry Evals send them as case attributes, so a run can be grouped by them. |
 | `notes` | No | Maintainer-only provenance, ignored by eval execution |
 | `notes.repository` | No | Source repository for GitHub-captured fixtures, e.g. `getsentry/sentry` |
@@ -336,6 +337,16 @@ no tier.
 Every case cites the code that settles it in `notes.evidence`, as
 `path@sha:lines` with what those lines do. A reply on the PR alone is not
 evidence.
+
+A few cases set `metadata.origin: synthetic`. They use hand-written fixtures
+instead of `checkout`, with `notes.source: synthetic`, and measure review
+waste: each mixes a small code change that has a planted bug with files a
+reviewer should skip, listed in `should_skip`. Build them only from
+synthetic code, never from real PRs or findings. The security corpus has the
+same kind of case. Some model rendered output with no generator header,
+such as one Kubernetes manifest per region rendered from a values file.
+Traps put the bug in a hand-written file that looks generated or sits next
+to rendered output, so skipping it loses the finding.
 
 A unit test checks the labels, tiers, evidence, and pairs. The **Code Review Corpus Evals**
 workflow runs it weekly, early Saturday morning Pacific, and uploads to Sentry

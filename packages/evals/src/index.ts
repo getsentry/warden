@@ -7,7 +7,8 @@ import {
   EvalFileSchema,
   EvalScenarioFileSchema,
 } from './types.js';
-import type { EvalFile, EvalMeta, EvalScenarioFile } from './types.js';
+import { evalFixtureRepoPath } from './fixtures.js';
+import type { EvalFile, EvalMeta, EvalScenario, EvalScenarioFile } from './types.js';
 import type { RuntimeName } from '@sentry/warden';
 
 export type { EvalMeta };
@@ -228,6 +229,7 @@ export function resolveEvalMetas(evalFile: EvalFile, yamlPath: string): EvalMeta
       runtime: scenario.runtime ?? evalFile.runtime,
       should_find: scenario.should_find,
       should_not_find: scenario.should_not_find,
+      should_skip: resolveShouldSkip(scenario, evalsDir, `${category}/${scenario.name}`),
       metadata: scenario.metadata,
     };
   });
@@ -237,6 +239,16 @@ function assertHasAssertions(scenario: { should_find: unknown[]; should_not_find
   if (scenario.should_find.length === 0 && scenario.should_not_find.length === 0) {
     throw new Error(`Eval ${label} needs should_find, or should_not_find for a negative control`);
   }
+}
+
+/** `should_skip` as the repo paths Warden reports, after checking each is one of `files`. */
+function resolveShouldSkip(scenario: Pick<EvalScenario, 'files' | 'should_skip' | 'checkout'>, evalsDir: string, label: string): string[] {
+  return scenario.should_skip.map((file) => {
+    if (!scenario.files.includes(file)) {
+      throw new Error(`Eval ${label} should_skip lists ${file}, which is not in files`);
+    }
+    return scenario.checkout ? file : evalFixtureRepoPath(join(evalsDir, file));
+  });
 }
 
 /**
@@ -285,6 +297,7 @@ export function resolveEvalScenarioMeta(
     runtime: scenario.runtime ?? options.runtime ?? DEFAULT_EVAL_RUNTIME,
     should_find: scenario.should_find,
     should_not_find: scenario.should_not_find,
+    should_skip: resolveShouldSkip(scenario, evalsDir, `${options.category}/${name}`),
     metadata: scenario.metadata,
   };
 }

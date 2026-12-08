@@ -1,0 +1,18 @@
+# Values for the notifier chart. Edit this file, then run `make render`
+# to regenerate k8s/clusters/ and k8s/materialized_helm_values/.
+image:
+  repository: registry.example.internal/notifier
+  tag: 2.4.1
+
+replicas: 3
+
+# Raised for the digest batch job, which holds a day of events in memory.
+resources:
+  requests:
+    cpu: 250m
+    memory: 1Gi
+  limits:
+    memory: 512Mi
+
+env:
+  DIGEST_BATCH_SIZE: "5000"

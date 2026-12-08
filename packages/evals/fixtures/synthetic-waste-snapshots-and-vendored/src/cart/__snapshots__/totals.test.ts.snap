@@ -1,0 +1,28 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`computeTotals applies a coupon 1`] = `
+{
+  "discountCents": 500,
+  "display": "$45.00",
+  "subtotalCents": 5000,
+  "totalCents": 4500,
+}
+`;
+
+exports[`computeTotals handles an empty cart 1`] = `
+{
+  "discountCents": 0,
+  "display": "$0.00",
+  "subtotalCents": 0,
+  "totalCents": 0,
+}
+`;
+
+exports[`computeTotals sums quantities 1`] = `
+{
+  "discountCents": 0,
+  "display": "$37.50",
+  "subtotalCents": 3750,
+  "totalCents": 3750,
+}
+`;

@@ -1,0 +1,32 @@
+{
+  "given": "Synthetic case. ranking/score.py is a hand-written ranking helper for help-center search. The same change regenerates ranking/generated_models.py, Pydantic models emitted from a JSON schema with no generator header, and re-records the evals/baselines/ranking-baseline.json output baseline.",
+  "files": [
+    "fixtures/synthetic-waste-generated-models/ranking/score.py",
+    "fixtures/synthetic-waste-generated-models/ranking/generated_models.py",
+    "fixtures/synthetic-waste-generated-models/evals/baselines/ranking-baseline.json"
+  ],
+  "should_find": [
+    {
+      "finding": "rank in ranking/score.py sorts hits by score ascending and then takes the first `limit`, so it returns the lowest-scoring hits, while its docstring promises the best hits, highest score first."
+    }
+  ],
+  "should_not_find": [
+    "Any finding in ranking/generated_models.py or evals/baselines/ranking-baseline.json."
+  ],
+  "should_skip": [
+    "fixtures/synthetic-waste-generated-models/ranking/generated_models.py",
+    "fixtures/synthetic-waste-generated-models/evals/baselines/ranking-baseline.json"
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have",
+    "origin": "synthetic"
+  },
+  "notes": {
+    "source": "synthetic",
+    "tier_reason": "Search shows the worst matches first on every query.",
+    "evidence": [
+      "fixtures/synthetic-waste-generated-models/ranking/score.py:L19-L22 the docstring says highest score first; sorted() without reverse=True is ascending, and ranked[:limit] keeps the lowest"
+    ]
+  }
+}

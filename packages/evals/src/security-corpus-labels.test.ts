@@ -12,10 +12,14 @@ const CORPUS_PATH = join(EVALS_DIR, '..', 'docs', 'src', 'data', 'benchmarking',
 const CASES_DIR = join(EVALS_DIR, 'security-corpus');
 
 const LabeledSchema = z.object({
-  metadata: z.object({ tier: z.enum(['must_have', 'nice_to_have']), variant: z.enum(['vulnerable', 'patched']) }),
+  metadata: z.object({
+    tier: z.enum(['must_have', 'nice_to_have']),
+    variant: z.enum(['vulnerable', 'patched']),
+    origin: z.literal('synthetic').optional(),
+  }),
 });
 const CaseSchema = LabeledSchema.extend({
-  checkout: z.object({ repository: z.string(), ref: z.string() }),
+  checkout: z.object({ repository: z.string(), ref: z.string() }).optional(),
   should_find: z.array(z.unknown()).default([]),
   should_not_find: z.array(z.string()).default([]),
   notes: z.object({ pair: z.string().optional() }).passthrough().optional(),
@@ -44,6 +48,12 @@ describe('security corpus labels', () => {
     expect(readCases().size).toBeGreaterThan(0);
   });
 
+  it('scans a checkout of a real commit, unless the case is synthetic', () => {
+    for (const [name, scenario] of readCases()) {
+      expect(scenario.checkout === undefined, name).toBe(scenario.metadata.origin === 'synthetic');
+    }
+  });
+
   it('pairs every patched case with the vulnerable case it fixes', () => {
     const cases = readCases();
     const patched = [...cases].filter(([, scenario]) => scenario.metadata.variant === 'patched');
@@ -54,8 +64,8 @@ describe('security corpus labels', () => {
       const pair = pairName ? cases.get(pairName) : undefined;
       expect(name, `${name} pairs with ${pairName}`).toBe(`${pairName}-patched`);
       expect(pair?.metadata, name).toEqual({ tier: scenario.metadata.tier, variant: 'vulnerable' });
-      expect(scenario.checkout.repository, name).toBe(pair?.checkout.repository);
-      expect(scenario.checkout.ref, name).not.toBe(pair?.checkout.ref);
+      expect(scenario.checkout?.repository, name).toBe(pair?.checkout?.repository);
+      expect(scenario.checkout?.ref, name).not.toBe(pair?.checkout?.ref);
       expect(scenario.should_find, name).toEqual([]);
       expect(scenario.should_not_find.length, name).toBeGreaterThan(0);
     }

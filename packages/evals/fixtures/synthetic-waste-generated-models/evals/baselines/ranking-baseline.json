@@ -1,0 +1,155 @@
+{
+  "recorded": "2026-11-30",
+  "cases": [
+    {
+      "query": "reset password",
+      "results": [
+        {
+          "articleId": "kb-6305",
+          "score": 0.8763
+        },
+        {
+          "articleId": "kb-3471",
+          "score": 0.4546
+        },
+        {
+          "articleId": "kb-7468",
+          "score": 0.738
+        },
+        {
+          "articleId": "kb-1791",
+          "score": 0.9276
+        },
+        {
+          "articleId": "kb-2186",
+          "score": 0.5245
+        }
+      ]
+    },
+    {
+      "query": "export csv",
+      "results": [
+        {
+          "articleId": "kb-2408",
+          "score": 0.4526
+        },
+        {
+          "articleId": "kb-8104",
+          "score": 0.6462
+        },
+        {
+          "articleId": "kb-7851",
+          "score": 0.8796
+        },
+        {
+          "articleId": "kb-2144",
+          "score": 0.4718
+        },
+        {
+          "articleId": "kb-4943",
+          "score": 0.5295
+        }
+      ]
+    },
+    {
+      "query": "billing address",
+      "results": [
+        {
+          "articleId": "kb-2013",
+          "score": 0.7229
+        },
+        {
+          "articleId": "kb-7499",
+          "score": 0.4772
+        },
+        {
+          "articleId": "kb-1812",
+          "score": 0.6431
+        },
+        {
+          "articleId": "kb-4622",
+          "score": 0.7136
+        },
+        {
+          "articleId": "kb-1763",
+          "score": 0.7311
+        }
+      ]
+    },
+    {
+      "query": "two factor",
+      "results": [
+        {
+          "articleId": "kb-3961",
+          "score": 0.7177
+        },
+        {
+          "articleId": "kb-2688",
+          "score": 0.4364
+        },
+        {
+          "articleId": "kb-4078",
+          "score": 0.4346
+        },
+        {
+          "articleId": "kb-7101",
+          "score": 0.5195
+        },
+        {
+          "articleId": "kb-2596",
+          "score": 0.7946
+        }
+      ]
+    },
+    {
+      "query": "invite teammate",
+      "results": [
+        {
+          "articleId": "kb-8005",
+          "score": 0.5739
+        },
+        {
+          "articleId": "kb-6146",
+          "score": 0.8607
+        },
+        {
+          "articleId": "kb-8628",
+          "score": 0.8054
+        },
+        {
+          "articleId": "kb-8424",
+          "score": 0.5416
+        },
+        {
+          "articleId": "kb-6924",
+          "score": 0.7332
+        }
+      ]
+    },
+    {
+      "query": "delete project",
+      "results": [
+        {
+          "articleId": "kb-9604",
+          "score": 0.7532
+        },
+        {
+          "articleId": "kb-9111",
+          "score": 0.4425
+        },
+        {
+          "articleId": "kb-6627",
+          "score": 0.6969
+        },
+        {
+          "articleId": "kb-8353",
+          "score": 0.4957
+        },
+        {
+          "articleId": "kb-5717",
+          "score": 0.5984
+        }
+      ]
+    }
+  ]
+}

@@ -319,6 +319,29 @@ describe('createWardenEvalHarness', () => {
     expect(run.output).toMatchObject({ findingTurns: [12, 31, null, null] });
   });
 
+  it('reports the reviewed files, and how many files the case should skip got a review', async () => {
+    const trace = (filename: string) => ({ filename, lineRange: '1-5', runtime: 'pi' as const, status: 'success' });
+    vi.mocked(runEvalSkill).mockImplementationOnce(async (meta) => {
+      const report: SkillReport = {
+        skill: 'code-review',
+        summary: '',
+        findings: [],
+        usage: emptyUsage(),
+        traces: [trace('case/src/a.ts'), trace('case/third_party/lib.js'), trace('case/src/a.ts')],
+      };
+      return { name: meta.name, meta, report, logs: [], durationMs: 1 };
+    });
+    const harness = createWardenEvalHarness({ apiKey: 'key' });
+    const meta = makeMeta({ metadata: { origin: 'synthetic' }, should_skip: ['case/third_party/lib.js', 'case/bun.lock'] });
+
+    const run = await harness.run(meta, { metadata: {} } as never);
+
+    expect(run.output).toMatchObject({ reviewedFiles: ['case/src/a.ts', 'case/third_party/lib.js'] });
+    expect(run.artifacts).toMatchObject({
+      metadata: { origin: 'synthetic', skippable_files: 2, skippable_files_reviewed: 1 },
+    });
+  });
+
   it('keeps per-hunk traces when the run fails', async () => {
     const error = new SkillRunnerError('All 1 chunk failed to analyze', {
       code: 'all_hunks_failed',

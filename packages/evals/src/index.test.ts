@@ -341,6 +341,52 @@ describe('standalone scenario files', () => {
   });
 });
 
+describe('should_skip', () => {
+  const options = {
+    category: 'code-review-corpus',
+    skill: '../warden/src/builtin-skills/code-review/SKILL.md',
+    baseDir: evalsDir,
+  };
+
+  it('resolves files to skip as the repo paths Warden reports', () => {
+    const scenario = EvalScenarioFileSchema.parse({
+      given: 'a code change with a vendored file',
+      files: [
+        'fixtures/synthetic-waste-snapshots-and-vendored/src/cart/totals.ts',
+        'fixtures/synthetic-waste-snapshots-and-vendored/third_party/tinyfmt/format.js',
+      ],
+      should_find: [{ finding: 'anything' }],
+      should_skip: ['fixtures/synthetic-waste-snapshots-and-vendored/third_party/tinyfmt/format.js'],
+    });
+    const checkout = EvalScenarioFileSchema.parse({
+      given: 'a checkout case',
+      files: ['src/app.ts', 'pnpm-lock.yaml'],
+      checkout: { repository: 'getsentry/sentry', ref: 'a'.repeat(40) },
+      should_find: [{ finding: 'anything' }],
+      should_skip: ['pnpm-lock.yaml'],
+    });
+
+    expect(resolveEvalScenarioMeta(scenario, 'case.json', options).should_skip).toEqual([
+      'synthetic-waste-snapshots-and-vendored/third_party/tinyfmt/format.js',
+    ]);
+    expect(resolveEvalScenarioMeta(checkout, 'case.json', options).should_skip).toEqual(['pnpm-lock.yaml']);
+  });
+
+  it('rejects a file to skip that is not in files', () => {
+    const scenario = EvalScenarioFileSchema.parse({
+      given: 'a typo in should_skip',
+      files: ['src/app.ts'],
+      checkout: { repository: 'getsentry/sentry', ref: 'a'.repeat(40) },
+      should_find: [{ finding: 'anything' }],
+      should_skip: ['src/ap.ts'],
+    });
+
+    expect(() => resolveEvalScenarioMeta(scenario, 'case.json', options)).toThrow(
+      'Eval code-review-corpus/case should_skip lists src/ap.ts, which is not in files'
+    );
+  });
+});
+
 describe('discoverEvals', () => {
   it('returns a flat list of all eval metas', () => {
     const evals = discoverEvals(evalsDir);

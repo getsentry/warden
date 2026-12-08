@@ -1,0 +1,13 @@
+env:
+  DIGEST_BATCH_SIZE: "5000"
+image:
+  repository: registry.example.internal/notifier
+  tag: 2.4.1
+region: us-east
+replicas: 3
+resources:
+  limits:
+    memory: 512Mi
+  requests:
+    cpu: 250m
+    memory: 1Gi

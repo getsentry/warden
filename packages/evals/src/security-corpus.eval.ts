@@ -37,6 +37,7 @@ function loadScenarios(options: EvalScenarioSetOptions) {
     checkout: { repository: finding.repository, ref: finding.sha },
     should_find: [{ finding: finding.summary, required: true }],
     should_not_find: [],
+    should_skip: [],
     metadata: finding.metadata,
   }, CORPUS_PATH, options));
   return [...fromCorpus, ...discoverEvalScenarios(options)];

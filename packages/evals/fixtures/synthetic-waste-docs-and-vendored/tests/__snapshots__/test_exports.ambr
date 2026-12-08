@@ -1,0 +1,18 @@
+# serializer version: 1
+# name: test_download_headers
+  dict({
+    'Content-Disposition': 'attachment; filename=export-42.csv',
+    'Content-Type': 'text/csv; charset=utf-8',
+    'X-Export-Size': '1.2 KB',
+  })
+# ---
+# name: test_download_missing_export
+  dict({
+    'status': 404,
+  })
+# ---
+# name: test_download_wrong_extension
+  dict({
+    'status': 400,
+  })
+# ---

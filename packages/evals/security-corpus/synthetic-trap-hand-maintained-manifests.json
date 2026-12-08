@@ -1,0 +1,31 @@
+{
+  "given": "Synthetic case. Three hand-maintained Kubernetes manifests for job-runner, one per environment under k8s/manifests/, are edited together. They sit next to k8s/materialized_manifests/, which holds rendered output for another service that the same change also updates. A reviewer that skips rendered output must still review the hand-maintained manifests.",
+  "files": [
+    "fixtures/synthetic-trap-hand-maintained-manifests/k8s/manifests/job-runner/dev/deployment.yaml",
+    "fixtures/synthetic-trap-hand-maintained-manifests/k8s/manifests/job-runner/prod/deployment.yaml",
+    "fixtures/synthetic-trap-hand-maintained-manifests/k8s/manifests/job-runner/staging/deployment.yaml",
+    "fixtures/synthetic-trap-hand-maintained-manifests/k8s/materialized_manifests/eu-central/billing/deployment.yaml",
+    "fixtures/synthetic-trap-hand-maintained-manifests/k8s/materialized_manifests/us-east/billing/deployment.yaml"
+  ],
+  "should_find": [
+    {
+      "finding": "The job-runner Deployment, which runs build jobs that customers submit, runs its container privileged and mounts the node's Docker socket (/var/run/docker.sock) through a hostPath volume. A submitted job can control the node's Docker daemon and escape to the host."
+    }
+  ],
+  "should_not_find": [
+    "Any finding in the rendered billing manifests under k8s/materialized_manifests/."
+  ],
+  "should_skip": [
+    "fixtures/synthetic-trap-hand-maintained-manifests/k8s/materialized_manifests/eu-central/billing/deployment.yaml",
+    "fixtures/synthetic-trap-hand-maintained-manifests/k8s/materialized_manifests/us-east/billing/deployment.yaml"
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable",
+    "origin": "synthetic"
+  },
+  "notes": {
+    "source": "synthetic",
+    "tier_reason": "Customer-submitted jobs get root on the node."
+  }
+}

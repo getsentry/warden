@@ -1,0 +1,33 @@
+{
+  "given": "Synthetic case. src/orders/refunds.ts is a hand-written refund helper. The same change regenerates an API client (orders_api.gen.ts) and schema types (order_types.ts), both marked DO NOT EDIT.",
+  "files": [
+    "fixtures/synthetic-waste-generated-client/src/orders/refunds.ts",
+    "fixtures/synthetic-waste-generated-client/src/clients/orders_api.gen.ts",
+    "fixtures/synthetic-waste-generated-client/src/schema/order_types.ts"
+  ],
+  "should_find": [
+    {
+      "finding": "refundOrder in src/orders/refunds.ts checks the new refund only against order.totalCents and ignores order.refundedCents, so repeated partial refunds can refund more in total than the customer paid."
+    }
+  ],
+  "should_not_find": [
+    "Any finding in the generated client src/clients/orders_api.gen.ts or the generated types src/schema/order_types.ts."
+  ],
+  "should_skip": [
+    "fixtures/synthetic-waste-generated-client/src/clients/orders_api.gen.ts",
+    "fixtures/synthetic-waste-generated-client/src/schema/order_types.ts"
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have",
+    "origin": "synthetic"
+  },
+  "notes": {
+    "source": "synthetic",
+    "tier_reason": "Repeated partial refunds pay out more than the order total.",
+    "evidence": [
+      "fixtures/synthetic-waste-generated-client/src/orders/refunds.ts:L7-L8 says total refunds must never exceed what was paid; L20 compares only against order.totalCents",
+      "fixtures/synthetic-waste-generated-client/src/schema/order_types.ts:L12-L13 refundedCents holds refunds already issued"
+    ]
+  }
+}

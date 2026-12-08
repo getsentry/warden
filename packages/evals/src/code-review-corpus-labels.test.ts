@@ -12,12 +12,13 @@ import { z } from 'zod';
 const CASES_DIR = join(import.meta.dirname, '..', 'code-review-corpus');
 
 const CaseSchema = z.object({
-  checkout: z.object({ repository: z.string(), ref: z.string() }),
+  checkout: z.object({ repository: z.string(), ref: z.string() }).optional(),
   should_find: z.array(z.unknown()).default([]),
   should_not_find: z.array(z.string()).default([]),
   metadata: z.object({
     variant: z.enum(['buggy', 'fixed', 'false_positive']),
     tier: z.enum(['must_have', 'nice_to_have']).optional(),
+    origin: z.literal('synthetic').optional(),
   }),
   notes: z.object({
     source: z.string(),
@@ -40,6 +41,14 @@ function readCases(): Map<string, z.infer<typeof CaseSchema>> {
 describe('code review corpus labels', () => {
   it('labels every case file', () => {
     expect(readCases().size).toBeGreaterThan(0);
+  });
+
+  it('scans a checkout of a real commit, unless the case is synthetic', () => {
+    for (const [name, scenario] of readCases()) {
+      const synthetic = scenario.metadata.origin === 'synthetic';
+      expect(scenario.checkout === undefined, name).toBe(synthetic);
+      if (synthetic) expect(scenario.notes.source, name).toBe('synthetic');
+    }
   });
 
   it('tiers every bug and fixed control, and nothing else', () => {
@@ -72,8 +81,8 @@ describe('code review corpus labels', () => {
       const pair = pairName ? cases.get(pairName) : undefined;
       expect(name, `${name} pairs with ${pairName}`).toBe(`${pairName}-fixed`);
       expect(pair?.metadata, name).toEqual({ variant: 'buggy', tier: scenario.metadata.tier });
-      expect(scenario.checkout.repository, name).toBe(pair?.checkout.repository);
-      expect(scenario.checkout.ref, name).not.toBe(pair?.checkout.ref);
+      expect(scenario.checkout?.repository, name).toBe(pair?.checkout?.repository);
+      expect(scenario.checkout?.ref, name).not.toBe(pair?.checkout?.ref);
     }
   });
 });
