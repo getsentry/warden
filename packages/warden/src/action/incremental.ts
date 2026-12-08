@@ -173,7 +173,8 @@ function runFingerprint(
     filters: trigger.filters,
     ignore: trigger.ignore ?? null,
     scan: trigger.scan ?? null,
-    chunking: trigger.chunking ?? null,
+    // Keeps its pre-rename name, so baselines recorded before the rename stay valid.
+    chunking: trigger.slicing ?? null,
     model: trigger.model ?? null,
     auxiliaryModel: trigger.auxiliaryModel ?? null,
     auxiliaryEffort: trigger.auxiliaryEffort ?? null,

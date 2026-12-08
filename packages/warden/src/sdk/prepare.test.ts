@@ -208,7 +208,7 @@ describe('prepareFiles', () => {
     ]);
   });
 
-  it('skips built-in ignored files before chunking', () => {
+  it('skips built-in ignored files before slicing', () => {
     const context = makeContext([
       { filename: 'pnpm-lock.yaml', patch: '@@ -0,0 +1,1 @@\n+lockfileVersion: 9' },
     ]);
@@ -221,13 +221,13 @@ describe('prepareFiles', () => {
     ]);
   });
 
-  it('records chunking skip patterns distinctly from built-in scan ignores', () => {
+  it('records slicing skip patterns distinctly from built-in scan ignores', () => {
     const context = makeContext([
       { filename: 'snapshots/output.snap', patch: '@@ -0,0 +1,1 @@\n+snapshot' },
     ]);
 
     const result = prepareFiles(context, {
-      chunking: {
+      slicing: {
         filePatterns: [{ pattern: '**/*.snap', mode: 'skip' }],
       },
     });

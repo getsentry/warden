@@ -1386,7 +1386,8 @@ function runFingerprint(trigger, skill, policy, baseBranch) {
         filters: trigger.filters,
         ignore: trigger.ignore ?? null,
         scan: trigger.scan ?? null,
-        chunking: trigger.chunking ?? null,
+        // Keeps its pre-rename name, so baselines recorded before the rename stay valid.
+        chunking: trigger.slicing ?? null,
         model: trigger.model ?? null,
         auxiliaryModel: trigger.auxiliaryModel ?? null,
         auxiliaryEffort: trigger.auxiliaryEffort ?? null,
@@ -2652,19 +2653,19 @@ _cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_4__ = (__webpack_async_dependencie
 
 /** Log-mode output for CI: no TTY, no color. */
 const CI_OUTPUT_MODE = { isTTY: false, supportsColor: false, columns: 120 };
-function toAnalysisChunkingConfig(chunking) {
-    if (!chunking) {
+function toAnalysisSlicingConfig(slicing) {
+    if (!slicing) {
         return undefined;
     }
-    const analysisChunking = {};
-    if (chunking.filePatterns) {
-        analysisChunking.filePatterns = chunking.filePatterns;
+    const analysisSlicing = {};
+    if (slicing.filePatterns) {
+        analysisSlicing.filePatterns = slicing.filePatterns;
     }
-    if (chunking.coalesce) {
-        analysisChunking.coalesce = chunking.coalesce;
+    if (slicing.coalesce) {
+        analysisSlicing.coalesce = slicing.coalesce;
     }
-    return analysisChunking.filePatterns || analysisChunking.coalesce
-        ? analysisChunking
+    return analysisSlicing.filePatterns || analysisSlicing.coalesce
+        ? analysisSlicing
         : undefined;
 }
 // -----------------------------------------------------------------------------
@@ -2742,7 +2743,7 @@ async function executeTrigger(trigger, deps) {
                     maxContextFiles: trigger.maxContextFiles,
                     ignore: trigger.ignore,
                     scan: trigger.scan,
-                    chunking: toAnalysisChunkingConfig(trigger.chunking),
+                    slicing: toAnalysisSlicingConfig(trigger.slicing),
                     pathToClaudeCodeExecutable: claudePath,
                     auxiliaryMaxRetries: trigger.auxiliaryMaxRetries,
                     verifyFindings: trigger.verifyFindings,
@@ -5499,7 +5500,7 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
                 maxContextFiles: resolved.maxContextFiles,
                 ignore: resolved.ignore,
                 scan: resolved.scan,
-                chunking: resolved.chunking,
+                slicing: resolved.slicing,
                 auxiliaryMaxRetries: resolved.auxiliaryMaxRetries,
                 verifyFindings: resolved.verifyFindings,
                 triggerName: resolved.name,
@@ -8887,7 +8888,7 @@ async function runSkillTask(options, callbacks, sharedAnalysisQueue) {
                 contextLines: runnerOptions.contextLines,
                 ignore: runnerOptions.ignore,
                 scan: runnerOptions.scan,
-                chunking: runnerOptions.chunking,
+                slicing: runnerOptions.slicing,
                 skipHunks: runnerOptions.skipHunks,
             });
             if (preparedFiles.length === 0) {
@@ -9742,6 +9743,32 @@ class ConfigLoadError extends Error {
         this.name = 'ConfigLoadError';
     }
 }
+/**
+ * Fail on the config keys that were renamed from "chunk" to "slice", instead
+ * of silently ignoring them. Zod strips unknown keys from `[defaults]`, so a
+ * repo that still sets `[defaults.chunking]` would lose its settings unnoticed.
+ */
+function rejectRenamedSlicingKeys(rawConfig) {
+    const defaults = isRecord(rawConfig) ? rawConfig['defaults'] : undefined;
+    if (!isRecord(defaults))
+        return;
+    const renamed = [];
+    if ('chunking' in defaults) {
+        renamed.push('[defaults.chunking] was renamed to [defaults.slicing]');
+    }
+    const slicing = defaults['slicing'] ?? defaults['chunking'];
+    const coalesce = isRecord(slicing) ? slicing['coalesce'] : undefined;
+    if (isRecord(coalesce) && 'maxChunkSize' in coalesce) {
+        renamed.push('coalesce.maxChunkSize was renamed to coalesce.maxSliceSize');
+    }
+    if (renamed.length > 0) {
+        throw new ConfigLoadError(`Renamed configuration keys:\n${renamed.map((line) => `  - ${line}`).join('\n')}\n\n` +
+            'Rename them in warden.toml. See https://warden.sentry.dev/config/slicing/');
+    }
+}
+function isRecord(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 function parseConfigContent(content) {
     let rawConfig;
     try {
@@ -9760,6 +9787,7 @@ function parseConfigContent(content) {
             '  actions = [...]                 actions = [...]\n\n' +
             'See the migration guide for details.');
     }
+    rejectRenamedSlicingKeys(rawConfig);
     const result = _schema_js__WEBPACK_IMPORTED_MODULE_6__/* .WardenConfigSchema */ .kV.safeParse(rawConfig);
     if (!result.success) {
         const issues = result.error.issues.map(i => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
@@ -9796,7 +9824,7 @@ function mergeCoalesceConfig(base, overlay) {
         return base;
     return { ...base, ...overlay };
 }
-function mergeChunkingConfig(base, overlay) {
+function mergeSlicingConfig(base, overlay) {
     if (!base)
         return overlay;
     if (!overlay)
@@ -9844,7 +9872,7 @@ function mergeDefaults(base, overlay) {
         synthesis: mergeNestedConfig(base.synthesis, overlay.synthesis),
         verification: mergeNestedConfig(base.verification, overlay.verification),
         ignorePaths: mergeArray(base.ignorePaths, overlay.ignorePaths),
-        chunking: mergeChunkingConfig(base.chunking, overlay.chunking),
+        slicing: mergeSlicingConfig(base.slicing, overlay.slicing),
         ignore: mergeIgnoreConfig(base.ignore, overlay.ignore),
         scan: mergeScanConfig(base.scan, overlay.scan),
     };
@@ -10174,10 +10202,10 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
                 verifyFindings: resolveVerifyFindings(defaults, skill),
                 minConfidence: skill.minConfidence ?? defaults?.minConfidence,
                 batchDelayMs: defaults?.batchDelayMs,
-                maxContextFiles: defaults?.chunking?.maxContextFiles,
+                maxContextFiles: defaults?.slicing?.maxContextFiles,
                 ignore: defaults?.ignore,
                 scan: defaults?.scan,
-                chunking: defaults?.chunking,
+                slicing: defaults?.slicing,
             });
         }
         else {
@@ -10214,10 +10242,10 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
                     verifyFindings: resolveVerifyFindings(defaults, skill, trigger),
                     minConfidence: trigger.minConfidence ?? skill.minConfidence ?? defaults?.minConfidence,
                     batchDelayMs: defaults?.batchDelayMs,
-                    maxContextFiles: defaults?.chunking?.maxContextFiles,
+                    maxContextFiles: defaults?.slicing?.maxContextFiles,
                     ignore: defaults?.ignore,
                     scan: defaults?.scan,
-                    chunking: defaults?.chunking,
+                    slicing: defaults?.slicing,
                     schedule: trigger.schedule,
                 });
             }
@@ -10260,7 +10288,7 @@ __webpack_require__.d(__webpack_exports__, {
   kV: () => (/* binding */ WardenConfigSchema)
 });
 
-// UNUSED EXPORTS: AgentRuntimeConfigSchema, AuxiliaryRuntimeConfigSchema, ChunkingConfigSchema, CoalesceConfigSchema, DefaultsSchema, EffortSchema, FilePatternSchema, IgnoreConfigSchema, LogCleanupModeSchema, LogsConfigSchema, RunnerConfigSchema, RuntimeNameSchema, ScanConfigSchema, ScheduleConfigSchema, SkillConfigSchema, SkillDefinitionSchema, SkillTriggerSchema, SynthesisRuntimeConfigSchema, ToolConfigSchema, ToolNameSchema, TriggerTypeSchema, VerificationConfigSchema
+// UNUSED EXPORTS: AgentRuntimeConfigSchema, AuxiliaryRuntimeConfigSchema, CoalesceConfigSchema, DefaultsSchema, EffortSchema, FilePatternSchema, IgnoreConfigSchema, LogCleanupModeSchema, LogsConfigSchema, RunnerConfigSchema, RuntimeNameSchema, ScanConfigSchema, ScheduleConfigSchema, SkillConfigSchema, SkillDefinitionSchema, SkillTriggerSchema, SlicingConfigSchema, SynthesisRuntimeConfigSchema, ToolConfigSchema, ToolNameSchema, TriggerTypeSchema, VerificationConfigSchema
 
 // EXTERNAL MODULE: ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/schemas.js + 7 modules
 var schemas = __webpack_require__(51737);
@@ -10432,7 +10460,7 @@ const RunnerConfigSchema = schemas/* object */.Ikc({
     /** Max concurrent hunk analyses across all skills (default: 4) */
     concurrency: schemas/* number */.aig().int().positive().optional(),
 });
-// File pattern for chunking configuration
+// File pattern for slicing configuration
 const FilePatternSchema = schemas/* object */.Ikc({
     /** Glob pattern to match files (e.g., "**\/pnpm-lock.yaml") */
     pattern: schemas/* string */.YjP(),
@@ -10445,11 +10473,11 @@ const CoalesceConfigSchema = schemas/* object */.Ikc({
     enabled: schemas/* boolean */.zMY().default(true),
     /** Max lines gap between hunks to merge (default: 30) */
     maxGapLines: schemas/* number */.aig().int().nonnegative().default(30),
-    /** Target max size per chunk in characters (default: 8000) */
-    maxChunkSize: schemas/* number */.aig().int().positive().default(8000),
+    /** Target max size per slice in characters (default: 8000) */
+    maxSliceSize: schemas/* number */.aig().int().positive().default(8000),
 });
-// Chunking configuration for controlling how files are processed
-const ChunkingConfigSchema = schemas/* object */.Ikc({
+// Slicing configuration for controlling how files are processed
+const SlicingConfigSchema = schemas/* object */.Ikc({
     /** Patterns to control file processing mode */
     filePatterns: schemas/* array */.YOg(FilePatternSchema).optional(),
     /** Coalescing options for merging nearby hunks */
@@ -10530,9 +10558,9 @@ const DefaultsSchema = schemas/* object */.Ikc({
     ignorePaths: schemas/* array */.YOg(schemas/* string */.YjP()).optional(),
     /** Default branch for the repository (e.g., 'main', 'master', 'develop'). Auto-detected if not specified. */
     defaultBranch: schemas/* string */.YjP().optional(),
-    /** Chunking configuration for controlling how files are processed */
-    chunking: ChunkingConfigSchema.optional(),
-    /** Global file ignore policy applied before scan limits and chunking */
+    /** Slicing configuration for controlling how files are processed */
+    slicing: SlicingConfigSchema.optional(),
+    /** Global file ignore policy applied before scan limits and slicing */
     ignore: IgnoreConfigSchema.optional(),
     /** Global scan limits applied after ignore filtering */
     scan: ScanConfigSchema.optional(),
@@ -10637,7 +10665,7 @@ __webpack_require__.d(__webpack_exports__, {
   PQ: () => (/* reexport */ splitLargeHunks)
 });
 
-// UNUSED EXPORTS: DEFAULT_MAX_CHUNK_SIZE, DEFAULT_MAX_GAP_LINES, applyDiffToContent, clearFileCache, expandHunkContext, getExpandedLineRange, wouldCoalesceReduce
+// UNUSED EXPORTS: DEFAULT_MAX_GAP_LINES, DEFAULT_MAX_SLICE_SIZE, applyDiffToContent, clearFileCache, expandHunkContext, getExpandedLineRange, wouldCoalesceReduce
 
 ;// CONCATENATED MODULE: ./src/diff/parser.ts
 /**
@@ -10944,14 +10972,14 @@ function formatHunkForAnalysis(hunkCtx) {
 var matcher = __webpack_require__(49431);
 ;// CONCATENATED MODULE: ./src/diff/classify.ts
 /**
- * File classification for chunking - determines how files should be processed
+ * File classification for slicing - determines how files should be processed
  */
 
 /**
  * Classify a file to determine how it should be processed.
  *
  * @param filename - The file path to classify
- * @param userPatterns - Optional user-defined chunking patterns
+ * @param userPatterns - Optional user-defined slicing patterns
  * @returns The processing mode: 'per-hunk', 'whole-file', or 'skip'
  */
 function classifyFile(filename, userPatterns) {
@@ -10967,15 +10995,15 @@ function classifyFile(filename, userPatterns) {
 /**
  * Hunk coalescing and splitting - manages hunk sizes for LLM analysis.
  *
- * - splitLargeHunks: Breaks large hunks into smaller chunks at logical breakpoints
- * - coalesceHunks: Merges nearby small hunks into fewer, larger chunks
+ * - splitLargeHunks: Breaks large hunks into smaller slices at logical breakpoints
+ * - coalesceHunks: Merges nearby small hunks into fewer, larger slices
  *
  * Pipeline: parsePatch() → splitLargeHunks() → coalesceHunks() → expandDiffContext()
  */
 /** Default maximum gap in lines between hunks to merge */
 const DEFAULT_MAX_GAP_LINES = 30;
-/** Default maximum chunk size in characters */
-const DEFAULT_MAX_CHUNK_SIZE = 8000;
+/** Default maximum slice size in characters */
+const DEFAULT_MAX_SLICE_SIZE = 8000;
 /**
  * Merge two adjacent hunks into one.
  *
@@ -11016,24 +11044,24 @@ function calculateGap(a, b) {
     return b.newStart - aEnd;
 }
 /**
- * Coalesce hunks that are close together into larger chunks.
+ * Coalesce hunks that are close together into larger slices.
  *
  * This reduces the number of LLM API calls by merging nearby hunks,
- * while respecting size limits to keep chunks manageable.
+ * while respecting size limits to keep slices manageable.
  *
  * @param hunks - Array of hunks to coalesce
- * @param options - Coalescing options (maxGapLines, maxChunkSize)
+ * @param options - Coalescing options (maxGapLines, maxSliceSize)
  * @returns Array of coalesced hunks (may be smaller than input)
  *
  * Algorithm:
  * 1. Sort hunks by start line
  * 2. For each hunk, check if it can be merged with the previous:
  *    - Gap between hunks <= maxGapLines
- *    - Combined size <= maxChunkSize
- * 3. If both conditions are met, merge; otherwise start a new chunk
+ *    - Combined size <= maxSliceSize
+ * 3. If both conditions are met, merge; otherwise start a new slice
  */
 function coalesceHunks(hunks, options = {}) {
-    const { maxGapLines = DEFAULT_MAX_GAP_LINES, maxChunkSize = DEFAULT_MAX_CHUNK_SIZE } = options;
+    const { maxGapLines = DEFAULT_MAX_GAP_LINES, maxSliceSize = DEFAULT_MAX_SLICE_SIZE } = options;
     // Nothing to coalesce with 0 or 1 hunks
     if (hunks.length <= 1) {
         return hunks;
@@ -11048,16 +11076,16 @@ function coalesceHunks(hunks, options = {}) {
         const gap = calculateGap(current, next);
         const combinedSize = current.content.length + next.content.length;
         // Merge if: close enough AND combined size under limit
-        if (gap <= maxGapLines && combinedSize <= maxChunkSize) {
+        if (gap <= maxGapLines && combinedSize <= maxSliceSize) {
             current = mergeHunks(current, next);
         }
         else {
-            // Can't merge - save current and start a new chunk
+            // Can't merge - save current and start a new slice
             result.push(current);
             current = next;
         }
     }
-    // Don't forget the last chunk
+    // Don't forget the last slice
     result.push(current);
     return result;
 }
@@ -11103,7 +11131,7 @@ const LOGICAL_BREAKPOINT_PATTERNS = [
  */
 function getBreakpointPriority(line) {
     // Match source syntax, not the unified-diff marker. File scans use '+' on
-    // every line, including the blank lines that should separate chunks.
+    // every line, including the blank lines that should separate slices.
     const source = /^[ +-]/.test(line) ? line.slice(1) : line;
     const index = LOGICAL_BREAKPOINT_PATTERNS.findIndex((pattern) => pattern.test(source));
     return index;
@@ -11119,7 +11147,7 @@ function getBreakpointPriority(line) {
  * @returns Index of the best split point
  */
 function findBestSplitPoint(lines, startIdx, endIdx, targetIdx) {
-    // Search window: look within 20% of chunk size from target
+    // Search window: look within 20% of slice size from target
     const windowSize = Math.max(10, Math.floor((targetIdx - startIdx) * 0.2));
     const searchStart = Math.max(startIdx + 1, targetIdx - windowSize);
     const searchEnd = Math.min(endIdx - 1, targetIdx + windowSize);
@@ -11181,31 +11209,31 @@ function createSubHunk(originalHunk, lines, lineOffset) {
     };
 }
 /**
- * Split a single large hunk into smaller chunks.
+ * Split a single large hunk into smaller slices.
  *
  * @param hunk - The hunk to split
- * @param maxChunkSize - Maximum size in characters per chunk
+ * @param maxSliceSize - Maximum size in characters per slice
  * @returns Array of smaller hunks (may be single element if no split needed)
  */
-function splitHunk(hunk, maxChunkSize) {
+function splitHunk(hunk, maxSliceSize) {
     // If hunk is small enough, return as-is
-    if (hunk.content.length <= maxChunkSize) {
+    if (hunk.content.length <= maxSliceSize) {
         return [hunk];
     }
     const result = [];
     const lines = hunk.lines;
     let currentStart = 0;
     while (currentStart < lines.length) {
-        // Estimate how many lines fit in maxChunkSize
+        // Estimate how many lines fit in maxSliceSize
         // Use average line length as a rough guide
         const avgLineLength = hunk.content.length / Math.max(1, lines.length);
-        const estimatedLines = Math.floor(maxChunkSize / avgLineLength);
+        const estimatedLines = Math.floor(maxSliceSize / avgLineLength);
         const targetEnd = Math.min(currentStart + estimatedLines, lines.length);
         // Calculate remaining content size
         const remainingLines = lines.slice(currentStart);
         const remainingSize = remainingLines.join('\n').length;
-        // If remaining content fits in maxChunkSize, take it all
-        if (remainingSize <= maxChunkSize) {
+        // If remaining content fits in maxSliceSize, take it all
+        if (remainingSize <= maxSliceSize) {
             result.push(createSubHunk(hunk, remainingLines, currentStart));
             break;
         }
@@ -11217,38 +11245,38 @@ function splitHunk(hunk, maxChunkSize) {
         // Keep a small blank-only tail here instead of starting another agent for
         // trailing whitespace. Large whitespace changes must still be split.
         const tail = lines.slice(splitIdx);
-        if (tail.join('\n').length <= maxChunkSize * 0.1
+        if (tail.join('\n').length <= maxSliceSize * 0.1
             && tail.every((line) => /^[ +-]?\s*$/.test(line))) {
             splitIdx = lines.length;
         }
-        // Extract lines for this chunk
-        const chunkLines = lines.slice(currentStart, splitIdx);
-        result.push(createSubHunk(hunk, chunkLines, currentStart));
+        // Extract lines for this slice
+        const sliceLines = lines.slice(currentStart, splitIdx);
+        result.push(createSubHunk(hunk, sliceLines, currentStart));
         currentStart = splitIdx;
     }
     return result;
 }
 /**
- * Split large hunks into smaller chunks for LLM analysis.
+ * Split large hunks into smaller slices for LLM analysis.
  *
  * Large files (1000+ lines) that become single hunks in file-based analysis
  * can generate prompts exceeding practical limits. This function splits
  * such hunks at logical breakpoints (blank lines, function definitions)
- * to keep chunk sizes manageable.
+ * to keep slice sizes manageable.
  *
  * @param hunks - Array of hunks to potentially split
- * @param options - Split options (maxChunkSize)
+ * @param options - Split options (maxSliceSize)
  * @returns Array of hunks (may be larger than input if splits occurred)
  *
  * @example
  * // Pipeline usage:
  * const diff = parseFileDiff(filename, patch, status);
- * const splitHunks = splitLargeHunks(diff.hunks, { maxChunkSize: 8000 });
+ * const splitHunks = splitLargeHunks(diff.hunks, { maxSliceSize: 8000 });
  * const coalescedHunks = coalesceHunks(splitHunks, { maxGapLines: 30 });
  */
 function splitLargeHunks(hunks, options = {}) {
-    const { maxChunkSize = DEFAULT_MAX_CHUNK_SIZE } = options;
-    return hunks.flatMap((hunk) => splitHunk(hunk, maxChunkSize));
+    const { maxSliceSize = DEFAULT_MAX_SLICE_SIZE } = options;
+    return hunks.flatMap((hunk) => splitHunk(hunk, maxSliceSize));
 }
 
 ;// CONCATENATED MODULE: ./src/diff/index.ts
@@ -14302,7 +14330,7 @@ async function runSkillAnalysis(skill, context, options = {}) {
         contextLines: options.contextLines,
         ignore: options.ignore,
         scan: options.scan,
-        chunking: options.chunking,
+        slicing: options.slicing,
         skipHunks: options.skipHunks,
     });
     if (fileHunks.length === 0) {
@@ -15781,7 +15809,7 @@ async function postProcessFindings(findings, options) {
 
 
 
-function matchingChunkingSkipPattern(filename, patterns) {
+function matchingSlicingSkipPattern(filename, patterns) {
     return patterns?.find((pattern) => (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .classifyFile */ .TX)(filename, [pattern]) === 'skip')?.pattern;
 }
 /**
@@ -15805,7 +15833,7 @@ function groupHunksByFile(hunks) {
  * Returns files that have changes to analyze and files that were skipped.
  */
 function prepareFiles(context, options = {}) {
-    const { contextLines = 20, chunking } = options;
+    const { contextLines = 20, slicing } = options;
     if (!context.pullRequest) {
         return { files: [], skippedFiles: [] };
     }
@@ -15823,12 +15851,12 @@ function prepareFiles(context, options = {}) {
     });
     skippedFiles.push(...scanPolicy.skippedFiles);
     for (const file of scanPolicy.files) {
-        const mode = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .classifyFile */ .TX)(file.filename, chunking?.filePatterns);
+        const mode = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .classifyFile */ .TX)(file.filename, slicing?.filePatterns);
         if (mode === 'skip') {
             skippedFiles.push({
                 filename: file.filename,
                 reason: 'pattern',
-                pattern: matchingChunkingSkipPattern(file.filename, chunking?.filePatterns),
+                pattern: matchingSlicingSkipPattern(file.filename, slicing?.filePatterns),
             });
             continue;
         }
@@ -15860,14 +15888,14 @@ function prepareFiles(context, options = {}) {
         }
         // Split large hunks first (handles large files becoming single hunks)
         const splitHunks = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .splitLargeHunks */ .PQ)(rawHunks, {
-            maxChunkSize: chunking?.coalesce?.maxChunkSize,
+            maxSliceSize: slicing?.coalesce?.maxSliceSize,
         });
         // Then coalesce nearby small ones if enabled (default: enabled)
-        const coalesceEnabled = chunking?.coalesce?.enabled !== false;
+        const coalesceEnabled = slicing?.coalesce?.enabled !== false;
         const hunks = coalesceEnabled
             ? (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .coalesceHunks */ .x$)(splitHunks, {
-                maxGapLines: chunking?.coalesce?.maxGapLines,
-                maxChunkSize: chunking?.coalesce?.maxChunkSize,
+                maxGapLines: slicing?.coalesce?.maxGapLines,
+                maxSliceSize: slicing?.coalesce?.maxSliceSize,
             })
             : splitHunks;
         const hunksWithContext = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .expandDiffContext */ .ZC)(context.repoPath, { ...diff, hunks }, {

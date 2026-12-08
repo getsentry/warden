@@ -1,6 +1,6 @@
 import type { Finding, UsageStats, SkippedFile, RetryConfig, ErrorCode, HunkFailure, HunkTrace } from '../types/index.js';
 import type { HunkWithContext } from '../diff/index.js';
-import type { ChunkingConfig, Effort, IgnoreConfig, ScanConfig } from '../config/schema.js';
+import type { SlicingConfig, Effort, IgnoreConfig, ScanConfig } from '../config/schema.js';
 import type { RuntimeName } from './runtimes/index.js';
 import type { ProviderFailureCircuitBreaker } from './circuit-breaker.js';
 
@@ -136,12 +136,12 @@ export interface SkillRunnerOptions {
   verbose?: boolean;
   /** Max number of "other files" to list in hunk prompts for PR context (default: 50, 0 disables) */
   maxContextFiles?: number;
-  /** Global file ignore policy applied before scan limits and chunking. */
+  /** Global file ignore policy applied before scan limits and slicing. */
   ignore?: IgnoreConfig;
   /** Global scan limits applied after ignore filtering. */
   scan?: ScanConfig;
-  /** Chunking configuration for file patterns and coalescing. */
-  chunking?: AnalysisChunkingConfig;
+  /** Slicing configuration for file patterns and coalescing. */
+  slicing?: AnalysisSlicingConfig;
   /** Raw hunk indexes per file to leave out because an earlier run already reviewed them. */
   skipHunks?: SkipHunks;
   /** Max retries for auxiliary structured model calls (extraction repair, merging, dedup, fix evaluation). Default: 5 */
@@ -161,7 +161,7 @@ export interface SkillRunnerOptions {
 /** Raw hunk indexes (in patch order) to leave out of analysis, keyed by filename. */
 export type SkipHunks = ReadonlyMap<string, ReadonlySet<number>>;
 
-export type AnalysisChunkingConfig = Pick<ChunkingConfig, 'filePatterns' | 'coalesce'>;
+export type AnalysisSlicingConfig = Pick<SlicingConfig, 'filePatterns' | 'coalesce'>;
 
 /**
  * A file prepared for analysis with its hunks.
@@ -177,12 +177,12 @@ export interface PreparedFile {
 export interface PrepareFilesOptions {
   /** Lines of context to include around each hunk */
   contextLines?: number;
-  /** Global file ignore policy applied before scan limits and chunking */
+  /** Global file ignore policy applied before scan limits and slicing */
   ignore?: IgnoreConfig;
   /** Global scan limits applied after ignore filtering */
   scan?: ScanConfig;
-  /** Chunking configuration for file patterns and coalescing */
-  chunking?: AnalysisChunkingConfig;
+  /** Slicing configuration for file patterns and coalescing */
+  slicing?: AnalysisSlicingConfig;
   /** Files read even when built-in ignores or scan budgets would drop them; user ignores still apply. */
   alwaysScan?: (filename: string) => boolean;
   /** Raw hunk indexes per file to leave out because an earlier run already reviewed them */
@@ -195,7 +195,7 @@ export interface PrepareFilesOptions {
 export interface PrepareFilesResult {
   /** Files prepared for analysis */
   files: PreparedFile[];
-  /** Files skipped by scan policy, ignore policy, or chunking rules */
+  /** Files skipped by scan policy, ignore policy, or slicing rules */
   skippedFiles: SkippedFile[];
 }
 

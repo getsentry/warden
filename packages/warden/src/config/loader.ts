@@ -12,7 +12,7 @@ import {
   type ScheduleConfig,
   type TriggerType,
   type Defaults,
-  type ChunkingConfig,
+  type SlicingConfig,
   type CoalesceConfig,
   type IgnoreConfig,
   type ScanConfig,
@@ -30,6 +30,35 @@ export class ConfigLoadError extends Error {
     super(message, options);
     this.name = 'ConfigLoadError';
   }
+}
+
+/**
+ * Fail on the config keys that were renamed from "chunk" to "slice", instead
+ * of silently ignoring them. Zod strips unknown keys from `[defaults]`, so a
+ * repo that still sets `[defaults.chunking]` would lose its settings unnoticed.
+ */
+function rejectRenamedSlicingKeys(rawConfig: unknown): void {
+  const defaults = isRecord(rawConfig) ? rawConfig['defaults'] : undefined;
+  if (!isRecord(defaults)) return;
+  const renamed: string[] = [];
+  if ('chunking' in defaults) {
+    renamed.push('[defaults.chunking] was renamed to [defaults.slicing]');
+  }
+  const slicing = defaults['slicing'] ?? defaults['chunking'];
+  const coalesce = isRecord(slicing) ? slicing['coalesce'] : undefined;
+  if (isRecord(coalesce) && 'maxChunkSize' in coalesce) {
+    renamed.push('coalesce.maxChunkSize was renamed to coalesce.maxSliceSize');
+  }
+  if (renamed.length > 0) {
+    throw new ConfigLoadError(
+      `Renamed configuration keys:\n${renamed.map((line) => `  - ${line}`).join('\n')}\n\n` +
+      'Rename them in warden.toml. See https://warden.sentry.dev/config/slicing/'
+    );
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function parseConfigContent(content: string): WardenConfig {
@@ -52,6 +81,8 @@ function parseConfigContent(content: string): WardenConfig {
       'See the migration guide for details.'
     );
   }
+
+  rejectRenamedSlicingKeys(rawConfig);
 
   const result = WardenConfigSchema.safeParse(rawConfig);
   if (!result.success) {
@@ -100,10 +131,10 @@ function mergeCoalesceConfig(
   return { ...base, ...overlay };
 }
 
-function mergeChunkingConfig(
-  base?: ChunkingConfig,
-  overlay?: ChunkingConfig
-): ChunkingConfig | undefined {
+function mergeSlicingConfig(
+  base?: SlicingConfig,
+  overlay?: SlicingConfig
+): SlicingConfig | undefined {
   if (!base) return overlay;
   if (!overlay) return base;
   return {
@@ -151,7 +182,7 @@ function mergeDefaults(base?: Defaults, overlay?: Defaults): Defaults | undefine
     synthesis: mergeNestedConfig(base.synthesis, overlay.synthesis),
     verification: mergeNestedConfig(base.verification, overlay.verification),
     ignorePaths: mergeArray(base.ignorePaths, overlay.ignorePaths),
-    chunking: mergeChunkingConfig(base.chunking, overlay.chunking),
+    slicing: mergeSlicingConfig(base.slicing, overlay.slicing),
     ignore: mergeIgnoreConfig(base.ignore, overlay.ignore),
     scan: mergeScanConfig(base.scan, overlay.scan),
   };
@@ -506,12 +537,12 @@ export interface ResolvedTrigger {
   batchDelayMs?: number;
   /** Max number of context files to include in prompts for this trigger */
   maxContextFiles?: number;
-  /** Global file ignore policy applied before scan limits and chunking */
+  /** Global file ignore policy applied before scan limits and slicing */
   ignore?: IgnoreConfig;
   /** Global scan limits applied after ignore filtering */
   scan?: ScanConfig;
-  /** Chunking configuration for eligible files */
-  chunking?: ChunkingConfig;
+  /** Slicing configuration for eligible files */
+  slicing?: SlicingConfig;
   /** Schedule-specific configuration */
   schedule?: ScheduleConfig;
 }
@@ -664,10 +695,10 @@ export function resolveSkillConfigs(
         verifyFindings: resolveVerifyFindings(defaults, skill),
         minConfidence: skill.minConfidence ?? defaults?.minConfidence,
         batchDelayMs: defaults?.batchDelayMs,
-        maxContextFiles: defaults?.chunking?.maxContextFiles,
+        maxContextFiles: defaults?.slicing?.maxContextFiles,
         ignore: defaults?.ignore,
         scan: defaults?.scan,
-        chunking: defaults?.chunking,
+        slicing: defaults?.slicing,
       });
     } else {
       for (const trigger of skill.triggers) {
@@ -703,10 +734,10 @@ export function resolveSkillConfigs(
           verifyFindings: resolveVerifyFindings(defaults, skill, trigger),
           minConfidence: trigger.minConfidence ?? skill.minConfidence ?? defaults?.minConfidence,
           batchDelayMs: defaults?.batchDelayMs,
-          maxContextFiles: defaults?.chunking?.maxContextFiles,
+          maxContextFiles: defaults?.slicing?.maxContextFiles,
           ignore: defaults?.ignore,
           scan: defaults?.scan,
-          chunking: defaults?.chunking,
+          slicing: defaults?.slicing,
           schedule: trigger.schedule,
         });
       }
