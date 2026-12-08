@@ -34,36 +34,74 @@ export class ConfigLoadError extends Error {
   }
 }
 
+/** Called with a message about a config the loader accepted but wants changed. */
+type ConfigWarningHandler = (message: string) => void;
+
+const SLICING_DOCS_URL = 'https://warden.sentry.dev/config/slicing/';
+
+function warnStderr(message: string): void {
+  console.warn(`warden: WARN: ${message}`);
+}
+
 /**
- * Fail on the config keys that were renamed from "chunk" to "slice", instead
- * of silently ignoring them. Zod strips unknown keys from `[defaults]`, so a
- * repo that still sets `[defaults.chunking]` would lose its settings unnoticed.
+ * Return `table` with a deprecated key moved to its new name, and warn. Zod
+ * strips unknown keys from `[defaults]`, so without this a repo that still
+ * sets an old key would lose its settings unnoticed. Setting both names is an
+ * error, because there is no safe way to pick one.
  */
-function rejectRenamedSlicingKeys(rawConfig: unknown): void {
-  const defaults = isRecord(rawConfig) ? rawConfig['defaults'] : undefined;
-  if (!isRecord(defaults)) return;
-  const renamed: string[] = [];
-  if ('chunking' in defaults) {
-    renamed.push('[defaults.chunking] was renamed to [defaults.slicing]');
-  }
-  const slicing = defaults['slicing'] ?? defaults['chunking'];
-  const coalesce = isRecord(slicing) ? slicing['coalesce'] : undefined;
-  if (isRecord(coalesce) && 'maxChunkSize' in coalesce) {
-    renamed.push('coalesce.maxChunkSize was renamed to coalesce.maxSliceSize');
-  }
-  if (renamed.length > 0) {
+function renameDeprecatedKey(
+  table: Record<string, unknown>,
+  oldKey: string,
+  newKey: string,
+  label: { old: string; new: string },
+  onWarning: ConfigWarningHandler,
+): Record<string, unknown> {
+  if (!(oldKey in table)) return table;
+  if (newKey in table) {
     throw new ConfigLoadError(
-      `Renamed configuration keys:\n${renamed.map((line) => `  - ${line}`).join('\n')}\n\n` +
-      'Rename them in warden.toml. See https://warden.sentry.dev/config/slicing/'
+      `Both ${label.old} and ${label.new} are set. ${label.old} is the old name; remove it. See ${SLICING_DOCS_URL}`
     );
   }
+  onWarning(
+    `${label.old} is deprecated and will stop working in a future release. Rename it to ${label.new}. See ${SLICING_DOCS_URL}`
+  );
+  const { [oldKey]: value, ...rest } = table;
+  return { ...rest, [newKey]: value };
+}
+
+/**
+ * Accept the config keys renamed from "chunk" to "slice" (`[defaults.chunking]`
+ * and `coalesce.maxChunkSize`) and warn, so configs written for older releases
+ * keep working while repos migrate.
+ */
+function migrateRenamedSlicingKeys(rawConfig: unknown, onWarning: ConfigWarningHandler): unknown {
+  if (!isRecord(rawConfig) || !isRecord(rawConfig['defaults'])) return rawConfig;
+  const defaults = renameDeprecatedKey(
+    rawConfig['defaults'],
+    'chunking',
+    'slicing',
+    { old: '[defaults.chunking]', new: '[defaults.slicing]' },
+    onWarning,
+  );
+  const slicing = defaults['slicing'];
+  if (!isRecord(slicing) || !isRecord(slicing['coalesce'])) {
+    return { ...rawConfig, defaults };
+  }
+  const coalesce = renameDeprecatedKey(
+    slicing['coalesce'],
+    'maxChunkSize',
+    'maxSliceSize',
+    { old: 'coalesce.maxChunkSize', new: 'coalesce.maxSliceSize' },
+    onWarning,
+  );
+  return { ...rawConfig, defaults: { ...defaults, slicing: { ...slicing, coalesce } } };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parseConfigContent(content: string): WardenConfig {
+function parseConfigContent(content: string, onWarning: ConfigWarningHandler): WardenConfig {
   let rawConfig: unknown;
   try {
     rawConfig = parseToml(content);
@@ -84,9 +122,7 @@ function parseConfigContent(content: string): WardenConfig {
     );
   }
 
-  rejectRenamedSlicingKeys(rawConfig);
-
-  const result = WardenConfigSchema.safeParse(rawConfig);
+  const result = WardenConfigSchema.safeParse(migrateRenamedSlicingKeys(rawConfig, onWarning));
   if (!result.success) {
     const issues = result.error.issues.map(i => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new ConfigLoadError(`Invalid configuration:\n${issues}`);
@@ -95,7 +131,14 @@ function parseConfigContent(content: string): WardenConfig {
   return result.data;
 }
 
-export function loadWardenConfigFile(configPath: string): WardenConfig {
+export interface LoadConfigOptions {
+  /** Receives deprecation warnings. Defaults to stderr. */
+  onWarning?: ConfigWarningHandler;
+}
+
+/** Load and validate one `warden.toml` file. */
+export function loadWardenConfigFile(configPath: string, options: LoadConfigOptions = {}): WardenConfig {
+  const onWarning = options.onWarning ?? warnStderr;
   return Sentry.startSpan(
     { op: 'config.load', name: 'load config' },
     () => {
@@ -110,13 +153,14 @@ export function loadWardenConfigFile(configPath: string): WardenConfig {
         throw new ConfigLoadError(`Failed to read configuration file: ${configPath}`, { cause: error });
       }
 
-      return parseConfigContent(content);
+      return parseConfigContent(content, (message) => onWarning(`${configPath}: ${message}`));
     },
   );
 }
 
-export function loadWardenConfig(configDir: string): WardenConfig {
-  return loadWardenConfigFile(join(configDir, 'warden.toml'));
+/** Load and validate `warden.toml` from a directory. */
+export function loadWardenConfig(configDir: string, options: LoadConfigOptions = {}): WardenConfig {
+  return loadWardenConfigFile(join(configDir, 'warden.toml'), options);
 }
 
 function mergeArray<T>(base?: T[], overlay?: T[]): T[] | undefined {
@@ -470,8 +514,9 @@ export function loadLayeredWardenConfig(
     throw new ConfigLoadError(`Configuration file not found: ${baseConfigPath}`);
   }
 
+  const loadOptions: LoadConfigOptions = { onWarning: options.onWarning };
   if (!baseConfigPath) {
-    const repoConfig = loadWardenConfigFile(repoConfigPath);
+    const repoConfig = loadWardenConfigFile(repoConfigPath, loadOptions);
     return { config: repoConfig, repoConfig };
   }
 
@@ -479,7 +524,7 @@ export function loadLayeredWardenConfig(
     throw new ConfigLoadError('base-config-path and config-path must point to different files');
   }
 
-  const baseConfig = loadWardenConfigFile(baseConfigPath);
+  const baseConfig = loadWardenConfigFile(baseConfigPath, loadOptions);
   if (!existsSync(repoConfigPath)) {
     return { config: baseConfig, baseConfig };
   }
@@ -490,7 +535,7 @@ export function loadLayeredWardenConfig(
     onWarning: options.onWarning,
   };
   const repoConfig = withoutRepoPlugins(
-    withoutBaseDuplicateSkills(baseConfig, loadWardenConfigFile(repoConfigPath), mergeOptions),
+    withoutBaseDuplicateSkills(baseConfig, loadWardenConfigFile(repoConfigPath, loadOptions), mergeOptions),
     mergeOptions,
   );
   return {

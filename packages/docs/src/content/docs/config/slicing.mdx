@@ -14,7 +14,9 @@ reviews in one go: one hunk, part of a big one, or nearby hunks joined
 together.
 
 This section used to be `[defaults.chunking]`, and `maxSliceSize` used to be
-`maxChunkSize`. Warden refuses to load a config that still uses the old names.
+`maxChunkSize`. Warden still reads the old names and warns that they are
+deprecated. A future release will stop reading them, so rename them now.
+Setting both the old and new name is an error.
 
 ## File Pattern Modes
 
