@@ -205,10 +205,12 @@ permissions:
 
 When a skill check completes without failing and its findings have been posted
 to the pull request, Warden tags it with a
-fingerprint of the skill prompt, Warden version, and the settings that affect
-analysis and reporting. On the next push, Warden looks for the newest earlier
-commit on the pull request with a matching check, rebuilds the pull request
-diff at that commit, and skips any current hunk with the same file and content.
+fingerprint of the pull request number, the skill prompt, Warden version, and
+the settings that affect analysis and reporting. A check from another pull
+request, such as a stacked one whose head was merged in, never matches. On the
+next push, Warden looks for the newest earlier commit on the pull request with a
+matching check, rebuilds the pull request diff at that commit, and skips any
+current hunk with the same file and content.
 Line numbers are ignored, so merging the base branch or rebasing does not
 re-review code the pull request did not change. Skipped hunks do not count
 against scan limits.

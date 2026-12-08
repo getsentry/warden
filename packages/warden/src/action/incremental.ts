@@ -199,23 +199,29 @@ export function planIncrementalReview(
   return { skipHunks, carriedRanges, hunkCount };
 }
 
+/** The pull request fields that scope a run fingerprint. */
+export type FingerprintPullRequest = Pick<PullRequestContext, 'number' | 'baseBranch'>;
+
 /**
  * Fingerprint a skill run's config.
  * Any change to the skill prompt, the plugin package, version, or options,
  * the Warden version, or settings that affect what gets analyzed or reported
  * yields a new fingerprint, which forces a full review. The base branch is included because baselines are rebuilt
  * against the current base: after a retarget, an old baseline would describe
- * a diff that was never reviewed.
+ * a diff that was never reviewed. The PR number is included for the same
+ * reason: a commit merged in from a stacked PR carries that PR's checks, which
+ * reviewed a different diff.
  */
 function runFingerprint(
   trigger: ResolvedTrigger,
   skill: Pick<SkillDefinition, 'name' | 'prompt'>,
   policy: IncrementalPolicy,
-  baseBranch: string
+  pr: FingerprintPullRequest
 ): string {
   const payload = JSON.stringify({
+    pr: pr.number,
     warden: getVersion(),
-    base: baseBranch,
+    base: pr.baseBranch,
     skill: skill.name,
     prompt: sha256(skill.prompt),
     // Added only for plugins, so existing skill fingerprints stay the same.
@@ -250,9 +256,9 @@ export function incrementalExternalId(
   trigger: ResolvedTrigger,
   skill: Pick<SkillDefinition, 'name' | 'prompt'>,
   policy: IncrementalPolicy,
-  baseBranch: string
+  pr: FingerprintPullRequest
 ): string {
-  return `${EXTERNAL_ID_PREFIX}${runFingerprint(trigger, skill, policy, baseBranch)}`;
+  return `${EXTERNAL_ID_PREFIX}${runFingerprint(trigger, skill, policy, pr)}`;
 }
 
 /**
@@ -264,9 +270,9 @@ export function gateScopeMarker(
   trigger: ResolvedTrigger,
   skill: Pick<SkillDefinition, 'name' | 'prompt'>,
   policy: IncrementalPolicy,
-  baseBranch: string
+  pr: FingerprintPullRequest
 ): string {
-  return `${SCOPE_ID_PREFIX}${runFingerprint(trigger, skill, policy, baseBranch)}`;
+  return `${SCOPE_ID_PREFIX}${runFingerprint(trigger, skill, policy, pr)}`;
 }
 
 /**

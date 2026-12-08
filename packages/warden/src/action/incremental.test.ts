@@ -48,6 +48,7 @@ function trigger(overrides: Partial<ResolvedTrigger> = {}): ResolvedTrigger {
 }
 
 const skill = { name: 'security-review', prompt: 'Find injection bugs.' };
+const pr = { number: 7, baseBranch: 'main' };
 
 function report(overrides: Partial<SkillReport> = {}): SkillReport {
   return {
@@ -117,40 +118,47 @@ describe('incrementalExternalId', () => {
   const policy = { failOn: 'high', reportOn: 'medium' };
 
   it('is stable for the same skill and config', () => {
-    expect(incrementalExternalId(trigger(), skill, policy, 'main')).toBe(
-      incrementalExternalId(trigger(), skill, policy, 'main')
+    expect(incrementalExternalId(trigger(), skill, policy, pr)).toBe(
+      incrementalExternalId(trigger(), skill, policy, pr)
     );
-    expect(incrementalExternalId(trigger(), skill, policy, 'main')).toMatch(/^warden-incremental:v1:[0-9a-f]{32}$/);
+    expect(incrementalExternalId(trigger(), skill, policy, pr)).toMatch(/^warden-incremental:v1:[0-9a-f]{32}$/);
   });
 
   it('changes when the prompt, model, paths, or policy change', () => {
-    const base = incrementalExternalId(trigger(), skill, policy, 'main');
-    expect(incrementalExternalId(trigger(), { ...skill, prompt: 'Find SSRF.' }, policy, 'main')).not.toBe(base);
-    expect(incrementalExternalId(trigger({ model: 'openai/gpt-5.6' }), skill, policy, 'main')).not.toBe(base);
-    expect(incrementalExternalId(trigger({ filters: { paths: ['src/**'] } }), skill, policy, 'main')).not.toBe(base);
-    expect(incrementalExternalId(trigger(), skill, { ...policy, reportOn: 'low' }, 'main')).not.toBe(base);
-    expect(incrementalExternalId(trigger({ auxiliaryModel: 'openai/gpt-5.6' }), skill, policy, 'main')).not.toBe(base);
+    const base = incrementalExternalId(trigger(), skill, policy, pr);
+    expect(incrementalExternalId(trigger(), { ...skill, prompt: 'Find SSRF.' }, policy, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger({ model: 'openai/gpt-5.6' }), skill, policy, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger({ filters: { paths: ['src/**'] } }), skill, policy, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger(), skill, { ...policy, reportOn: 'low' }, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger({ auxiliaryModel: 'openai/gpt-5.6' }), skill, policy, pr)).not.toBe(base);
   });
 
   it('changes when the plugin package, version, or options change', () => {
     const plugin = { package: '@acme/warden-owners', version: '1.0.0', options: { team: 'core' } };
-    const base = incrementalExternalId(trigger({ plugin }), skill, policy, 'main');
-    expect(base).not.toBe(incrementalExternalId(trigger(), skill, policy, 'main'));
-    expect(incrementalExternalId(trigger({ plugin: { ...plugin, version: '1.0.1' } }), skill, policy, 'main')).not.toBe(base);
-    expect(incrementalExternalId(trigger({ plugin: { ...plugin, options: { team: 'web' } } }), skill, policy, 'main')).not.toBe(base);
+    const base = incrementalExternalId(trigger({ plugin }), skill, policy, pr);
+    expect(base).not.toBe(incrementalExternalId(trigger(), skill, policy, pr));
+    expect(incrementalExternalId(trigger({ plugin: { ...plugin, version: '1.0.1' } }), skill, policy, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger({ plugin: { ...plugin, options: { team: 'web' } } }), skill, policy, pr)).not.toBe(base);
   });
 
   it('changes when review posting policy changes', () => {
     // Skipped hunks add no findings, so a baseline from a looser policy would never apply the stricter one.
-    const base = incrementalExternalId(trigger(), skill, policy, 'main');
-    expect(incrementalExternalId(trigger(), skill, { ...policy, requestChanges: true }, 'main')).not.toBe(base);
-    expect(incrementalExternalId(trigger(), skill, { ...policy, maxFindings: 5 }, 'main')).not.toBe(base);
+    const base = incrementalExternalId(trigger(), skill, policy, pr);
+    expect(incrementalExternalId(trigger(), skill, { ...policy, requestChanges: true }, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger(), skill, { ...policy, maxFindings: 5 }, pr)).not.toBe(base);
+  });
+
+  it('differs per pull request', () => {
+    // Regression: a stacked PR merged in another PR's head and matched that PR's baseline, which reviewed another diff.
+    expect(incrementalExternalId(trigger(), skill, policy, { ...pr, number: 8 })).not.toBe(
+      incrementalExternalId(trigger(), skill, policy, pr)
+    );
   });
 
   it('changes when the PR is retargeted to another base branch', () => {
     // Baselines are rebuilt against the current base, so an old check must not match.
-    expect(incrementalExternalId(trigger(), skill, policy, 'release/1.x')).not.toBe(
-      incrementalExternalId(trigger(), skill, policy, 'main')
+    expect(incrementalExternalId(trigger(), skill, policy, { ...pr, baseBranch: 'release/1.x' })).not.toBe(
+      incrementalExternalId(trigger(), skill, policy, pr)
     );
   });
 });
@@ -159,10 +167,10 @@ describe('gateScopeMarker', () => {
   const policy = { failOn: 'high', reportOn: 'medium' };
 
   it('shares the fingerprint with the incremental id so a baseline also counts as covered', () => {
-    const marker = gateScopeMarker(trigger(), skill, policy, 'main');
+    const marker = gateScopeMarker(trigger(), skill, policy, pr);
     expect(marker).toMatch(/^warden-scope:v1:[0-9a-f]{32}$/);
     expect(marker.slice('warden-scope:v1:'.length)).toBe(
-      incrementalExternalId(trigger(), skill, policy, 'main').slice('warden-incremental:v1:'.length)
+      incrementalExternalId(trigger(), skill, policy, pr).slice('warden-incremental:v1:'.length)
     );
   });
 });

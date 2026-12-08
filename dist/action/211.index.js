@@ -1399,12 +1399,15 @@ function planIncrementalReview(files, reviewed) {
  * the Warden version, or settings that affect what gets analyzed or reported
  * yields a new fingerprint, which forces a full review. The base branch is included because baselines are rebuilt
  * against the current base: after a retarget, an old baseline would describe
- * a diff that was never reviewed.
+ * a diff that was never reviewed. The PR number is included for the same
+ * reason: a commit merged in from a stacked PR carries that PR's checks, which
+ * reviewed a different diff.
  */
-function runFingerprint(trigger, skill, policy, baseBranch) {
+function runFingerprint(trigger, skill, policy, pr) {
     const payload = JSON.stringify({
+        pr: pr.number,
         warden: (0,_utils_version_js__WEBPACK_IMPORTED_MODULE_3__/* .getVersion */ .H)(),
-        base: baseBranch,
+        base: pr.baseBranch,
         skill: skill.name,
         prompt: sha256(skill.prompt),
         // Added only for plugins, so existing skill fingerprints stay the same.
@@ -1434,16 +1437,16 @@ function runFingerprint(trigger, skill, policy, baseBranch) {
     return sha256(payload).slice(0, 32);
 }
 /** Build the check run external_id that marks a run as an incremental baseline. */
-function incrementalExternalId(trigger, skill, policy, baseBranch) {
-    return `${EXTERNAL_ID_PREFIX}${runFingerprint(trigger, skill, policy, baseBranch)}`;
+function incrementalExternalId(trigger, skill, policy, pr) {
+    return `${EXTERNAL_ID_PREFIX}${runFingerprint(trigger, skill, policy, pr)}`;
 }
 /**
  * Build the check run external_id that marks a run as covering the PR for a
  * push-scoped gate. It shares the fingerprint with the incremental id, so a
  * complete incremental baseline also counts as covered.
  */
-function gateScopeMarker(trigger, skill, policy, baseBranch) {
-    return `${SCOPE_ID_PREFIX}${runFingerprint(trigger, skill, policy, baseBranch)}`;
+function gateScopeMarker(trigger, skill, policy, pr) {
+    return `${SCOPE_ID_PREFIX}${runFingerprint(trigger, skill, policy, pr)}`;
 }
 /**
  * Skip reasons decided by path alone. Paths are part of the hunk fingerprint
@@ -2972,7 +2975,7 @@ async function prepareGateScope(source, trigger, context, resolveSkill, policy) 
     }
     if (!(0,_sdk_integrity_gate_js__WEBPACK_IMPORTED_MODULE_11__/* .hasPushScopedGate */ .QZ)(skill))
         return undefined;
-    const marker = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .gateScopeMarker */ ._W)(trigger, skill, policy, pr.baseBranch);
+    const marker = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .gateScopeMarker */ ._W)(trigger, skill, policy, pr);
     // Other actions already gate the full PR.
     if (context.action !== 'synchronize')
         return { marker, context };
@@ -3011,7 +3014,7 @@ async function prepareIncrementalReview(source, trigger, context, resolveSkill, 
         (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .logIncremental */ .Tq)('off, the skill could not be resolved', { ...fields, outcome: 'disabled', reason: 'skill_unresolved' });
         return undefined;
     }
-    const externalId = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .incrementalExternalId */ .Bc)(trigger, skill, policy, context.pullRequest.baseBranch);
+    const externalId = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .incrementalExternalId */ .Bc)(trigger, skill, policy, context.pullRequest);
     const lookup = await source.baselineFor(externalId, trigger.incrementalApp);
     const baseline = lookup.baseline;
     if (!baseline) {

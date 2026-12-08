@@ -454,7 +454,7 @@ async function prepareGateScope(
   }
   if (!hasPushScopedGate(skill)) return undefined;
 
-  const marker = gateScopeMarker(trigger, skill, policy, pr.baseBranch);
+  const marker = gateScopeMarker(trigger, skill, policy, pr);
   // Other actions already gate the full PR.
   if (context.action !== 'synchronize') return { marker, context };
 
@@ -504,7 +504,7 @@ async function prepareIncrementalReview(
     return undefined;
   }
 
-  const externalId = incrementalExternalId(trigger, skill, policy, context.pullRequest.baseBranch);
+  const externalId = incrementalExternalId(trigger, skill, policy, context.pullRequest);
   const lookup = await source.baselineFor(externalId, trigger.incrementalApp);
   const baseline = lookup.baseline;
   if (!baseline) {
