@@ -437,6 +437,8 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
                   model: options.model ?? runner.model,
                   maxTurns: capTurns(options.maxTurns, runner.maxTurns),
                   effort: options.effort ?? runner.effort,
+                  maxOutputTokens: runner.maxOutputTokens,
+                  turnTimeoutMs: runner.turnTimeoutMs,
                   abortController: runner.abortController,
                 },
                 providerOptions: getRuntimeProviderOptions(runtimeName, {
@@ -598,6 +600,8 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
         auxiliaryMaxRetries: runner.auxiliaryMaxRetries,
         verifyFindings: input.settings.verification.enabled,
         maxTurns: runner.maxTurns,
+        maxOutputTokens: runner.maxOutputTokens,
+        turnTimeoutMs: runner.turnTimeoutMs,
         abortController: runner.abortController,
         pathToClaudeCodeExecutable: runner.pathToClaudeCodeExecutable,
         prContext,

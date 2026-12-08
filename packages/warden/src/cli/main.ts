@@ -630,6 +630,8 @@ interface SkillToRun {
   model?: string;
   maxTurns?: number;
   effort?: SkillRunnerOptions['effort'];
+  maxOutputTokens?: number;
+  turnTimeoutMs?: number;
   runtime?: SkillRunnerOptions['runtime'];
   auxiliaryModel?: string;
   auxiliaryEffort?: SkillRunnerOptions['auxiliaryEffort'];
@@ -664,6 +666,8 @@ type SkillRunnerOptionOverrides = Pick<
   | 'model'
   | 'maxTurns'
   | 'effort'
+  | 'maxOutputTokens'
+  | 'turnTimeoutMs'
   | 'runtime'
   | 'auxiliaryModel'
   | 'auxiliaryEffort'
@@ -731,6 +735,8 @@ export function mergeSkillRunnerOptions(
   if (overrides.model !== undefined) merged.model = overrides.model;
   if (overrides.maxTurns !== undefined) merged.maxTurns = overrides.maxTurns;
   if (overrides.effort !== undefined) merged.effort = overrides.effort;
+  if (overrides.maxOutputTokens !== undefined) merged.maxOutputTokens = overrides.maxOutputTokens;
+  if (overrides.turnTimeoutMs !== undefined) merged.turnTimeoutMs = overrides.turnTimeoutMs;
   if (overrides.runtime !== undefined) merged.runtime = overrides.runtime;
   if (overrides.auxiliaryModel !== undefined) merged.auxiliaryModel = overrides.auxiliaryModel;
   if (overrides.auxiliaryEffort !== undefined) merged.auxiliaryEffort = overrides.auxiliaryEffort;
@@ -1321,6 +1327,8 @@ export async function runSkills(
       model: match?.model ?? defaultModel,
       maxTurns: match?.maxTurns ?? config?.defaults?.agent?.maxTurns ?? config?.defaults?.maxTurns,
       effort: options.effort ?? match?.effort ?? defaultEffort,
+      maxOutputTokens: match?.maxOutputTokens ?? config?.defaults?.agent?.maxOutputTokens,
+      turnTimeoutMs: match?.turnTimeoutMs ?? config?.defaults?.agent?.turnTimeoutMs,
       runtime: options.runtime ?? match?.runtime ?? config?.defaults?.runtime ?? 'pi',
       auxiliaryModel: match?.auxiliaryModel ?? defaultAuxiliaryModel,
       auxiliaryEffort: match?.auxiliaryEffort ?? config?.defaults?.auxiliary?.effort,
@@ -1354,6 +1362,8 @@ export async function runSkills(
         maxTurns: t.maxTurns,
         runtime: options.runtime ?? t.runtime,
         effort: options.effort ?? t.effort,
+        maxOutputTokens: t.maxOutputTokens,
+        turnTimeoutMs: t.turnTimeoutMs,
         auxiliaryModel: t.auxiliaryModel,
         auxiliaryEffort: t.auxiliaryEffort,
         synthesisModel: t.synthesisModel,
@@ -1423,6 +1433,8 @@ export async function runSkills(
     abortController,
     maxTurns: config?.defaults?.agent?.maxTurns ?? config?.defaults?.maxTurns,
     effort: defaultEffort,
+    maxOutputTokens: config?.defaults?.agent?.maxOutputTokens,
+    turnTimeoutMs: config?.defaults?.agent?.turnTimeoutMs,
     batchDelayMs: config?.defaults?.batchDelayMs,
     maxContextFiles: config?.defaults?.slicing?.maxContextFiles,
     ignore: config?.defaults?.ignore,
@@ -1811,6 +1823,8 @@ async function runConfigMode(options: CLIOptions, reporter: Reporter): Promise<n
       runtime: options.runtime ?? trigger.runtime,
       pathToClaudeCodeExecutable,
       effort: options.effort ?? trigger.effort,
+      maxOutputTokens: trigger.maxOutputTokens,
+      turnTimeoutMs: trigger.turnTimeoutMs,
       auxiliaryModel: trigger.auxiliaryModel,
       auxiliaryEffort: trigger.auxiliaryEffort,
       synthesisModel: trigger.synthesisModel,

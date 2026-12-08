@@ -2762,6 +2762,8 @@ async function executeTrigger(trigger, deps) {
                     model: trigger.model,
                     runtime: trigger.runtime,
                     effort: trigger.effort,
+                    maxOutputTokens: trigger.maxOutputTokens,
+                    turnTimeoutMs: trigger.turnTimeoutMs,
                     auxiliaryModel: trigger.auxiliaryModel,
                     auxiliaryEffort: trigger.auxiliaryEffort,
                     synthesisModel: trigger.synthesisModel,
@@ -5558,6 +5560,8 @@ async function runScheduleWorkflowInner(octokit, inputs, repoPath, workflowSpan)
                 model: resolved.model,
                 runtime: resolved.runtime,
                 effort: resolved.effort,
+                maxOutputTokens: resolved.maxOutputTokens,
+                turnTimeoutMs: resolved.turnTimeoutMs,
                 auxiliaryModel: resolved.auxiliaryModel,
                 auxiliaryEffort: resolved.auxiliaryEffort,
                 synthesisModel: resolved.synthesisModel,
@@ -9825,6 +9829,8 @@ function effectiveAgentDefaults(defaults) {
     const model = emptyToUndefined(defaults?.agent?.model) ?? emptyToUndefined(defaults?.model);
     const maxTurns = defaults?.agent?.maxTurns ?? defaults?.maxTurns;
     const effort = defaults?.agent?.effort;
+    const maxOutputTokens = defaults?.agent?.maxOutputTokens;
+    const turnTimeoutMs = defaults?.agent?.turnTimeoutMs;
     const effective = {};
     if (model !== undefined)
         effective.model = model;
@@ -9832,6 +9838,10 @@ function effectiveAgentDefaults(defaults) {
         effective.maxTurns = maxTurns;
     if (effort !== undefined)
         effective.effort = effort;
+    if (maxOutputTokens !== undefined)
+        effective.maxOutputTokens = maxOutputTokens;
+    if (turnTimeoutMs !== undefined)
+        effective.turnTimeoutMs = turnTimeoutMs;
     return Object.keys(effective).length > 0 ? effective : undefined;
 }
 function effectiveAuxiliaryDefaults(defaults) {
@@ -10130,6 +10140,8 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
         const effort = section?.agent?.effort ?? defaults?.agent?.effort;
         const lanes = {
             effort,
+            maxOutputTokens: section?.agent?.maxOutputTokens ?? defaults?.agent?.maxOutputTokens,
+            turnTimeoutMs: section?.agent?.turnTimeoutMs ?? defaults?.agent?.turnTimeoutMs,
             runtime,
             auxiliaryModel: emptyToUndefined(section?.auxiliary?.model) ?? auxiliaryModel,
             auxiliaryEffort: section?.auxiliary?.effort ?? auxiliaryEffort,
@@ -10329,6 +10341,10 @@ const AgentRuntimeConfigSchema = schemas/* object */.Ikc({
     maxTurns: schemas/* number */.aig().int().positive().optional(),
     /** Effort level to use for repo-aware skill execution. Uses runtime default when omitted. */
     effort: EffortSchema.optional(),
+    /** Output token cap for each model turn of repo-aware skill execution (Pi runtime). Default: 32000 */
+    maxOutputTokens: schemas/* number */.aig().int().positive().optional(),
+    /** Deadline for each model turn of repo-aware skill execution, in ms (Pi runtime). Default: 300000 */
+    turnTimeoutMs: schemas/* number */.aig().int().positive().optional(),
 }).strict();
 const AuxiliaryRuntimeConfigSchema = schemas/* object */.Ikc({
     /** Model for auxiliary structured model calls. Uses runtime default if omitted. */
@@ -14045,6 +14061,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
         let lastError;
         // Track accumulated usage across retry attempts for accurate cost reporting
         const accumulatedUsage = [];
+        let resampledOutputLimit = false;
         for (let attempt = 0; attempt <= retryConfig.maxRetries; attempt++) {
             const circuitReason = options.circuitBreaker?.reason;
             if (circuitReason) {
@@ -14096,6 +14113,8 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                         maxTurns: options.maxTurns,
                         model: options.model,
                         effort: options.effort,
+                        maxOutputTokens: options.maxOutputTokens,
+                        turnTimeoutMs: options.turnTimeoutMs,
                         abortController: options.abortController,
                     },
                     providerOptions: (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_8__/* .getRuntimeProviderOptions */ .g_)(runtimeName, {
@@ -14160,6 +14179,14 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                             ? 'provider_unavailable'
                             : 'sdk_error';
                     const failureMessage = `Runtime execution failed: ${errorSummary}`;
+                    // A response that runs to the output cap is usually a one-off runaway,
+                    // and a fresh sample of the same hunk finishes. Resample once.
+                    if (resultMessage.status === 'output_limit' && !resampledOutputLimit && attempt < retryConfig.maxRetries) {
+                        resampledOutputLimit = true;
+                        (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .emitRetryMetric */ .m0)(skill.name, attempt + 1);
+                        callbacks?.onRetry?.(callbacks.lineRange, attempt + 1, retryConfig.maxRetries, failureMessage, 0);
+                        continue;
+                    }
                     // Provider errors are often transient. Retry them like thrown API errors;
                     // the last attempt falls through and reports the failure.
                     if (failureCode === 'provider_unavailable' && attempt < retryConfig.maxRetries) {
@@ -15708,6 +15735,8 @@ async function postProcessFindings(findings, options) {
             runtime: options.runtime,
             model: options.auxiliaryModel,
             maxTurns: options.maxTurns,
+            maxOutputTokens: options.maxOutputTokens,
+            turnTimeoutMs: options.turnTimeoutMs,
             effort: options.auxiliaryEffort,
             abortController: options.abortController,
             pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
@@ -16897,6 +16926,8 @@ function createToolkit(input) {
                                 model: options.model ?? runner.model,
                                 maxTurns: capTurns(options.maxTurns, runner.maxTurns),
                                 effort: options.effort ?? runner.effort,
+                                maxOutputTokens: runner.maxOutputTokens,
+                                turnTimeoutMs: runner.turnTimeoutMs,
                                 abortController: runner.abortController,
                             },
                             providerOptions: (0,runtimes/* getRuntimeProviderOptions */.g_)(runtimeName, {
@@ -17067,6 +17098,8 @@ function createToolkit(input) {
                 auxiliaryMaxRetries: runner.auxiliaryMaxRetries,
                 verifyFindings: input.settings.verification.enabled,
                 maxTurns: runner.maxTurns,
+                maxOutputTokens: runner.maxOutputTokens,
+                turnTimeoutMs: runner.turnTimeoutMs,
                 abortController: runner.abortController,
                 pathToClaudeCodeExecutable: runner.pathToClaudeCodeExecutable,
                 prContext,
@@ -18697,6 +18730,8 @@ async function verifyFindings(findings, options) {
                         model: options.model,
                         maxTurns: options.maxTurns,
                         effort: options.effort,
+                        maxOutputTokens: options.maxOutputTokens,
+                        turnTimeoutMs: options.turnTimeoutMs,
                         abortController: options.abortController,
                     },
                     tools: options.skill.tools,

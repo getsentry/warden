@@ -74,6 +74,17 @@ const MUTATING_TOOLS: ToolName[] = ['Write', 'Edit', 'Bash'];
 const UNSUPPORTED_TOOLS: ToolName[] = ['WebFetch', 'WebSearch'];
 const DEFAULT_PI_PROVIDER_MAX_RETRIES = 2;
 const PI_SKILL_PROVIDER_MAX_RETRIES = 0;
+/**
+ * Default output cap for each skill model turn. Healthy turns stay far below
+ * it. Without a cap, Pi requests the model's whole output limit, so a
+ * reasoning runaway can spend hundreds of thousands of tokens on one hunk.
+ */
+const DEFAULT_PI_SKILL_MAX_OUTPUT_TOKENS = 32_000;
+/**
+ * Default deadline for one skill model turn. Some providers keep reasoning
+ * past the requested cap, so this bounds a runaway without trusting the provider.
+ */
+const DEFAULT_PI_SKILL_TURN_TIMEOUT_MS = 5 * 60_000;
 const PI_MODEL_REFRESH_TIMEOUT_MS = 15_000;
 /** Most turns of warning a skill run gets before its budget runs out. */
 const MAX_WRAP_UP_WARNING_TURNS = 5;
@@ -111,6 +122,8 @@ interface PiPromptResult {
   durationMs: number;
   numTurns: number;
   hitMaxTurns: boolean;
+  /** A model turn ran past `turnTimeout` and was aborted. */
+  turnTimedOut: boolean;
   wrapUp?: WrapUp;
   warnings: string[];
 }
@@ -133,7 +146,10 @@ interface PiPromptOptions {
   maxTokens?: number;
   effort?: Effort;
   maxRetries?: number;
+  /** Deadline for the whole prompt, across every turn. */
   timeout?: number;
+  /** Deadline for each model turn, from turn start to the assistant message end. */
+  turnTimeout?: number;
   abortController?: AbortController;
   toolDescriptions?: Record<string, string>;
   /** Parent `invoke_agent` span for model-call and tool-execution child spans. */
@@ -501,10 +517,20 @@ function normalizePiResult(run: PiPromptResult, maxTokens?: number): SkillRunRes
   }
 
   const errors = message.errorMessage ? [message.errorMessage] : [];
-  const status = statusFromPiMessage(message, run.hitMaxTurns);
+  let status = statusFromPiMessage(message, run.hitMaxTurns);
+  // Some providers report `stop` for a response that used the whole cap. Its
+  // text is whatever came before the cut, not an answer.
+  if (status === 'success' && maxTokens !== undefined && message.usage.output >= maxTokens) {
+    status = 'output_limit';
+  }
+  if (run.turnTimedOut) {
+    // Retried like other provider failures; the abort would otherwise look like a caller cancel.
+    status = 'provider_error';
+    errors.unshift('Pi model turn ran past its deadline and was stopped.');
+  }
   if (status === 'output_limit') {
     const details = [
-      'finish_reason=length',
+      `finish_reason=${message.stopReason}`,
       `model=${message.responseModel ?? message.model}`,
       ...(maxTokens !== undefined ? [`max_tokens=${maxTokens}`] : []),
       `output_tokens=${message.usage.output}`,
@@ -671,6 +697,8 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
   let lastAssistant: AssistantMessage | undefined;
   let numTurns = 0;
   let hitMaxTurns = false;
+  let turnTimedOut = false;
+  let turnTimer: NodeJS.Timeout | undefined;
   let wrapUp: WrapUp | undefined;
   const maxTurns = options.maxTurns;
   const startedAt = Date.now();
@@ -848,11 +876,20 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
       agent.steer({ role: 'user', content: [{ type: 'text', text }], timestamp: Date.now() });
     };
 
+    const turnTimeout = options.turnTimeout;
     const unsubscribe = session.subscribe((event: AgentSessionEvent) => {
       if (event.type === 'turn_start') {
         turnStartedAt = Date.now() / 1000;
         assistantEndedAt = undefined;
+        if (turnTimeout !== undefined) {
+          clearTimeout(turnTimer);
+          turnTimer = setTimeout(() => {
+            turnTimedOut = true;
+            void session?.abort();
+          }, turnTimeout);
+        }
       } else if (event.type === 'message_end' && isAssistantMessage(event.message)) {
+        clearTimeout(turnTimer);
         assistantEndedAt = Date.now() / 1000;
         if (
           hitMaxTurns
@@ -917,6 +954,7 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
         await promptWithTimeout(session, options.userPrompt, options.timeout);
       }
     } finally {
+      clearTimeout(turnTimer);
       abortSignal?.removeEventListener('abort', onAbort);
       unsubscribe();
     }
@@ -952,6 +990,7 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
     durationMs: Date.now() - startedAt,
     numTurns,
     hitMaxTurns,
+    turnTimedOut,
     ...(wrapUp ? { wrapUp } : {}),
     warnings,
   };
@@ -1140,7 +1179,14 @@ export const piRuntime: Runtime = {
       tools,
       allowMutatingTools,
     } = request;
-    const { maxTurns = 50, model, effort, abortController } = options;
+    const {
+      maxTurns = 50,
+      maxOutputTokens = DEFAULT_PI_SKILL_MAX_OUTPUT_TOKENS,
+      turnTimeoutMs = DEFAULT_PI_SKILL_TURN_TIMEOUT_MS,
+      model,
+      effort,
+      abortController,
+    } = options;
     const skillTools = resolvePiSkillTools(tools, allowMutatingTools);
 
     return startTracedSpan(
@@ -1153,6 +1199,7 @@ export const piRuntime: Runtime = {
           'gen_ai.provider.name': genAiProviderName('pi', model),
           'gen_ai.agent.name': skillName,
           ...(model ? { 'gen_ai.request.model': model } : {}),
+          'gen_ai.request.max_tokens': maxOutputTokens,
           'warden.request.max_turns': maxTurns,
         },
       },
@@ -1171,6 +1218,8 @@ export const piRuntime: Runtime = {
             legacyAnthropicApiKey: apiKey,
             toolNames: skillTools.toolNames,
             maxTurns,
+            maxTokens: maxOutputTokens,
+            turnTimeout: turnTimeoutMs,
             effort,
             maxRetries: PI_SKILL_PROVIDER_MAX_RETRIES,
             abortController,
@@ -1178,7 +1227,7 @@ export const piRuntime: Runtime = {
             traceRecorder: request.traceRecorder,
           });
           run.warnings.unshift(...skillTools.warnings);
-          const result = normalizePiResult(run);
+          const result = normalizePiResult(run, maxOutputTokens);
 
           if (result) {
             if (run.lastAssistant?.provider) {

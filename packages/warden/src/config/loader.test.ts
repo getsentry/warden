@@ -1093,7 +1093,7 @@ describe('resolveLayeredSkillConfigs', () => {
       defaults: {
         failOn: 'high',
         model: 'openrouter/moonshotai/kimi-k3',
-        agent: { maxTurns: 30, effort: 'max' },
+        agent: { maxTurns: 30, effort: 'max', maxOutputTokens: 16_000, turnTimeoutMs: 120_000 },
         auxiliary: {
           model: 'openrouter/openai/gpt-5.6-luna',
           effort: 'high',
@@ -1133,6 +1133,8 @@ describe('resolveLayeredSkillConfigs', () => {
     expect(resolved[1]?.model).toBe('openrouter/moonshotai/kimi-k3');
     expect(resolved[1]?.maxTurns).toBe(30);
     expect(resolved[1]?.effort).toBe('max');
+    expect(resolved[1]?.maxOutputTokens).toBe(16_000);
+    expect(resolved[1]?.turnTimeoutMs).toBe(120_000);
     expect(resolved[1]?.auxiliaryModel).toBe('openrouter/openai/gpt-5.6-luna');
     expect(resolved[1]?.auxiliaryEffort).toBe('high');
     expect(resolved[1]?.auxiliaryMaxRetries).toBe(5);

@@ -119,6 +119,10 @@ export interface SkillRunnerOptions {
   model?: string;
   /** Effort level to use for analysis. Uses the runtime-specific default if not specified. */
   effort?: Effort;
+  /** Output token cap for each model turn of skill execution. Uses the runtime default if not specified. */
+  maxOutputTokens?: number;
+  /** Deadline in ms for each model turn of skill execution. Uses the runtime default if not specified. */
+  turnTimeoutMs?: number;
   /** Runtime backend for all model-backed execution. Defaults to Pi. */
   runtime?: RuntimeName;
   /** Model to use for auxiliary structured model calls. Uses runtime default if not specified. */

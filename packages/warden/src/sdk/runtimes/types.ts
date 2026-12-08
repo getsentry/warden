@@ -48,6 +48,10 @@ export interface SkillRunOptions {
   maxTurns?: number;
   model?: string;
   effort?: Effort;
+  /** Output token cap for each model turn. */
+  maxOutputTokens?: number;
+  /** Deadline in ms for each model turn. */
+  turnTimeoutMs?: number;
   abortController?: AbortController;
 }
 

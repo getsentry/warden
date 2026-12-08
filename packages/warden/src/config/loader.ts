@@ -222,11 +222,15 @@ function effectiveAgentDefaults(defaults?: Defaults): AgentRuntimeConfig | undef
   const model = emptyToUndefined(defaults?.agent?.model) ?? emptyToUndefined(defaults?.model);
   const maxTurns = defaults?.agent?.maxTurns ?? defaults?.maxTurns;
   const effort = defaults?.agent?.effort;
+  const maxOutputTokens = defaults?.agent?.maxOutputTokens;
+  const turnTimeoutMs = defaults?.agent?.turnTimeoutMs;
   const effective: AgentRuntimeConfig = {};
 
   if (model !== undefined) effective.model = model;
   if (maxTurns !== undefined) effective.maxTurns = maxTurns;
   if (effort !== undefined) effective.effort = effort;
+  if (maxOutputTokens !== undefined) effective.maxOutputTokens = maxOutputTokens;
+  if (turnTimeoutMs !== undefined) effective.turnTimeoutMs = turnTimeoutMs;
 
   return Object.keys(effective).length > 0 ? effective : undefined;
 }
@@ -545,6 +549,10 @@ export interface ResolvedTrigger {
   maxTurns?: number;
   /** Effort level for repo-aware skill execution. */
   effort?: AgentRuntimeConfig['effort'];
+  /** Output token cap for each model turn of repo-aware skill execution. */
+  maxOutputTokens?: number;
+  /** Deadline in ms for each model turn of repo-aware skill execution. */
+  turnTimeoutMs?: number;
   /** Runtime backend for all model-backed execution. */
   runtime?: RuntimeName;
   /** Model for auxiliary structured model calls. */
@@ -722,6 +730,8 @@ export function resolveSkillConfigs(
     const effort = section?.agent?.effort ?? defaults?.agent?.effort;
     const lanes = {
       effort,
+      maxOutputTokens: section?.agent?.maxOutputTokens ?? defaults?.agent?.maxOutputTokens,
+      turnTimeoutMs: section?.agent?.turnTimeoutMs ?? defaults?.agent?.turnTimeoutMs,
       runtime,
       auxiliaryModel: emptyToUndefined(section?.auxiliary?.model) ?? auxiliaryModel,
       auxiliaryEffort: section?.auxiliary?.effort ?? auxiliaryEffort,

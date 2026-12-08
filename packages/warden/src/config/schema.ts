@@ -58,6 +58,10 @@ export const AgentRuntimeConfigSchema = z.object({
   maxTurns: z.number().int().positive().optional(),
   /** Effort level to use for repo-aware skill execution. Uses runtime default when omitted. */
   effort: EffortSchema.optional(),
+  /** Output token cap for each model turn of repo-aware skill execution (Pi runtime). Default: 32000 */
+  maxOutputTokens: z.number().int().positive().optional(),
+  /** Deadline for each model turn of repo-aware skill execution, in ms (Pi runtime). Default: 300000 */
+  turnTimeoutMs: z.number().int().positive().optional(),
 }).strict();
 export type AgentRuntimeConfig = z.infer<typeof AgentRuntimeConfigSchema>;
 

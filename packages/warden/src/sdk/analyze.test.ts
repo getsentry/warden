@@ -590,6 +590,46 @@ describe('reviewing one file', () => {
     expect(result.hunkFailures).toEqual([]);
   });
 
+  it.each([
+    { second: 'success' as const, failedHunks: 0 },
+    { second: 'output_limit' as const, failedHunks: 1 },
+  ])('resamples a hunk once when the response hits the output cap, then gets $second', async ({ second, failedHunks }) => {
+    const outputLimit = {
+      result: { status: 'output_limit', text: '', errors: ['Pi response reached the output token limit'], usage: makeUsage() },
+    };
+    const runSkill = vi.fn()
+      .mockResolvedValueOnce(outputLimit)
+      .mockResolvedValueOnce(second === 'success'
+        ? { result: { status: 'success', text: '{"findings":[]}', errors: [], usage: makeUsage() } }
+        : outputLimit);
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    const onRetry = vi.fn();
+
+    const result = await reviewPreparedFile(
+      {
+        name: 'security-review',
+        description: 'Security review.',
+        prompt: 'Return findings as JSON.',
+      },
+      makePreparedFile(1),
+      '/tmp/repo',
+      {
+        concurrency: 1,
+        retry: { maxRetries: 3, initialDelayMs: 1, backoffMultiplier: 1, maxDelayMs: 1 },
+      },
+      { onRetry },
+    );
+
+    expect(runSkill).toHaveBeenCalledTimes(2);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(result.failedHunks).toBe(failedHunks);
+  });
+
   it('preserves the response model when the circuit opens on an SDK-reported provider error', async () => {
     const controller = new AbortController();
     const circuitBreaker = new ProviderFailureCircuitBreaker({
