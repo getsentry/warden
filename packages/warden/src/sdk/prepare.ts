@@ -12,9 +12,9 @@ import type { PreparedFile, PrepareFilesOptions, PrepareFilesResult } from './ty
 import { applyScanPolicy } from './scan-policy.js';
 import { applyIntegrityGate, integrityGateAlwaysScans } from './integrity-gate.js';
 
-function matchingChunkingSkipPattern(
+function matchingSlicingSkipPattern(
   filename: string,
-  patterns: NonNullable<PrepareFilesOptions['chunking']>['filePatterns']
+  patterns: NonNullable<PrepareFilesOptions['slicing']>['filePatterns']
 ): string | undefined {
   return patterns?.find((pattern) => classifyFile(filename, [pattern]) === 'skip')?.pattern;
 }
@@ -45,7 +45,7 @@ export function prepareFiles(
   context: EventContext,
   options: PrepareFilesOptions = {}
 ): PrepareFilesResult {
-  const { contextLines = 20, chunking } = options;
+  const { contextLines = 20, slicing } = options;
 
   if (!context.pullRequest) {
     return { files: [], skippedFiles: [] };
@@ -67,12 +67,12 @@ export function prepareFiles(
   skippedFiles.push(...scanPolicy.skippedFiles);
 
   for (const file of scanPolicy.files) {
-    const mode = classifyFile(file.filename, chunking?.filePatterns);
+    const mode = classifyFile(file.filename, slicing?.filePatterns);
     if (mode === 'skip') {
       skippedFiles.push({
         filename: file.filename,
         reason: 'pattern',
-        pattern: matchingChunkingSkipPattern(file.filename, chunking?.filePatterns),
+        pattern: matchingSlicingSkipPattern(file.filename, slicing?.filePatterns),
       });
       continue;
     }
@@ -109,15 +109,15 @@ export function prepareFiles(
 
     // Split large hunks first (handles large files becoming single hunks)
     const splitHunks = splitLargeHunks(rawHunks, {
-      maxChunkSize: chunking?.coalesce?.maxChunkSize,
+      maxSliceSize: slicing?.coalesce?.maxSliceSize,
     });
 
     // Then coalesce nearby small ones if enabled (default: enabled)
-    const coalesceEnabled = chunking?.coalesce?.enabled !== false;
+    const coalesceEnabled = slicing?.coalesce?.enabled !== false;
     const hunks = coalesceEnabled
       ? coalesceHunks(splitHunks, {
-          maxGapLines: chunking?.coalesce?.maxGapLines,
-          maxChunkSize: chunking?.coalesce?.maxChunkSize,
+          maxGapLines: slicing?.coalesce?.maxGapLines,
+          maxSliceSize: slicing?.coalesce?.maxSliceSize,
         })
       : splitHunks;
 

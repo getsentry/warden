@@ -9,6 +9,7 @@ import {
   resolveLayeredSkillConfigs,
   buildSkillRootsByName,
   loadLayeredWardenConfig,
+  loadWardenConfig,
 } from './loader.js';
 import { WardenConfigSchema, type SkillConfig, type WardenConfig } from './schema.js';
 
@@ -685,9 +686,9 @@ describe('mergeWardenConfigs', () => {
         ignorePaths: ['dist/**'],
         ignore: { paths: ['**/vendor/**'] },
         scan: { maxFiles: 100, maxFileBytes: 1000 },
-        chunking: {
+        slicing: {
           filePatterns: [{ pattern: '**/*.lock', mode: 'skip' }],
-          coalesce: { enabled: true, maxGapLines: 20, maxChunkSize: 4000 },
+          coalesce: { enabled: true, maxGapLines: 20, maxSliceSize: 4000 },
           maxContextFiles: 25,
         },
       },
@@ -704,9 +705,9 @@ describe('mergeWardenConfigs', () => {
         ignorePaths: ['coverage/**'],
         ignore: { paths: ['!**/vendor/kept.ts', '**/fixtures/**'] },
         scan: { maxFiles: 50, maxChangedLines: 2000 },
-        chunking: {
+        slicing: {
           filePatterns: [{ pattern: '**/*.snap', mode: 'skip' }],
-          coalesce: { maxGapLines: 5, maxChunkSize: 2000, enabled: true },
+          coalesce: { maxGapLines: 5, maxSliceSize: 2000, enabled: true },
           maxContextFiles: 10,
         },
       },
@@ -730,12 +731,12 @@ describe('mergeWardenConfigs', () => {
         maxFileBytes: 1000,
         maxChangedLines: 2000,
       },
-      chunking: {
+      slicing: {
         filePatterns: [
           { pattern: '**/*.lock', mode: 'skip' },
           { pattern: '**/*.snap', mode: 'skip' },
         ],
-        coalesce: { enabled: true, maxGapLines: 5, maxChunkSize: 2000 },
+        coalesce: { enabled: true, maxGapLines: 5, maxSliceSize: 2000 },
         maxContextFiles: 10,
       },
     });
@@ -932,7 +933,7 @@ describe('resolveLayeredSkillConfigs', () => {
         failOn: 'high',
         batchDelayMs: 1000,
         auxiliaryMaxRetries: 7,
-        chunking: { maxContextFiles: 25 },
+        slicing: { maxContextFiles: 25 },
       },
       skills: [{
         name: 'org-skill',
@@ -946,7 +947,7 @@ describe('resolveLayeredSkillConfigs', () => {
         failOn: 'low',
         batchDelayMs: 10,
         auxiliaryMaxRetries: 1,
-        chunking: { maxContextFiles: 5 },
+        slicing: { maxContextFiles: 5 },
       },
       skills: [{
         name: 'repo-skill',
@@ -1102,7 +1103,7 @@ describe('resolveLayeredSkillConfigs', () => {
         ignorePaths: ['base/**'],
         runtime: 'pi',
         verification: { enabled: false },
-        chunking: { maxContextFiles: 25 },
+        slicing: { maxContextFiles: 25 },
       },
       skills: [{
         name: 'org-skill',
@@ -1325,6 +1326,35 @@ describe('loadLayeredWardenConfig', () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('renamed slicing config', () => {
+  function load(toml: string) {
+    const tempDir = mkdtempSync(join(tmpdir(), 'warden-config-'));
+    try {
+      writeFileSync(join(tempDir, 'warden.toml'), toml);
+      return loadWardenConfig(tempDir);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
+
+  it('says [defaults.chunking] and maxChunkSize were renamed', () => {
+    const toml = 'version = 1\n[defaults.chunking.coalesce]\nmaxChunkSize = 4000\n';
+    expect(() => load(toml)).toThrow(ConfigLoadError);
+    expect(() => load(toml)).toThrow('[defaults.chunking] was renamed to [defaults.slicing]');
+    expect(() => load(toml)).toThrow('coalesce.maxChunkSize was renamed to coalesce.maxSliceSize');
+  });
+
+  it('says maxChunkSize was renamed under [defaults.slicing]', () => {
+    const toml = 'version = 1\n[defaults.slicing.coalesce]\nmaxChunkSize = 4000\n';
+    expect(() => load(toml)).toThrow('coalesce.maxChunkSize was renamed to coalesce.maxSliceSize');
+  });
+
+  it('loads the new keys', () => {
+    const config = load('version = 1\n[defaults.slicing.coalesce]\nmaxSliceSize = 4000\n');
+    expect(config.defaults?.slicing?.coalesce?.maxSliceSize).toBe(4000);
   });
 });
 

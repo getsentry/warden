@@ -1,20 +1,27 @@
 ---
-title: Chunking
+title: Slicing
 description: Configure how files are split for analysis.
 editUrl: false
 ---
 
-By default, Warden analyzes each diff hunk separately. Chunking lets you skip
+By default, Warden analyzes each diff hunk separately. Slicing lets you skip
 files, review whole files, or merge nearby hunks for more context. The global
-scan policy runs before chunking; use `defaults.ignore.paths` to re-include
-built-in ignored files before assigning them a chunking mode.
+scan policy runs before slicing; use `defaults.ignore.paths` to re-include
+built-in ignored files before assigning them a slicing mode.
+
+A hunk is what git gives you: one `@@` block of a diff. A slice is what Warden
+reviews in one go: one hunk, part of a big one, or nearby hunks joined
+together.
+
+This section used to be `[defaults.chunking]`, and `maxSliceSize` used to be
+`maxChunkSize`. Warden refuses to load a config that still uses the old names.
 
 ## File Pattern Modes
 
 | Mode | Behavior |
 | --- | --- |
 | `per-hunk` | Analyze each diff hunk separately. |
-| `whole-file` | Analyze the entire file as one chunk. |
+| `whole-file` | Analyze the entire file as one slice. |
 | `skip` | Skip the file entirely. |
 
 ## Coalescing
@@ -36,26 +43,26 @@ built-in ignored files before assigning them a chunking mode.
   </div>
   <div>
     <dt>
-      <code>maxChunkSize</code>
+      <code>maxSliceSize</code>
       <span class="sentry-property-meta">number</span>
     </dt>
-    <dd>Target max chunk size in characters. Default: <code>8000</code>.</dd>
+    <dd>Target max slice size in characters. Default: <code>8000</code>.</dd>
   </div>
 </dl>
 
 ```toml title="warden.toml"
-[defaults.chunking]
+[defaults.slicing]
 
-[[defaults.chunking.filePatterns]]
+[[defaults.slicing.filePatterns]]
 pattern = "**/migrations/*.sql"
 mode = "whole-file"
 
-[[defaults.chunking.filePatterns]]
+[[defaults.slicing.filePatterns]]
 pattern = "**/snapshots/*.snap"
 mode = "whole-file"
 
-[defaults.chunking.coalesce]
+[defaults.slicing.coalesce]
 enabled = true
 maxGapLines = 50
-maxChunkSize = 10000
+maxSliceSize = 10000
 ```

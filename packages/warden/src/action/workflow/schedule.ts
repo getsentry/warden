@@ -311,7 +311,7 @@ async function runScheduleWorkflowInner(
         maxContextFiles: resolved.maxContextFiles,
         ignore: resolved.ignore,
         scan: resolved.scan,
-        chunking: resolved.chunking,
+        slicing: resolved.slicing,
         auxiliaryMaxRetries: resolved.auxiliaryMaxRetries,
         verifyFindings: resolved.verifyFindings,
         triggerName: resolved.name,

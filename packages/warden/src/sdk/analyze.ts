@@ -1071,7 +1071,7 @@ async function runSkillAnalysis(
     contextLines: options.contextLines,
     ignore: options.ignore,
     scan: options.scan,
-    chunking: options.chunking,
+    slicing: options.slicing,
     skipHunks: options.skipHunks,
   });
 

@@ -35,8 +35,8 @@ The review pipeline is:
 
 1. Changed code becomes an event context.
 2. Config and triggers decide which skills run and which files they see.
-3. Matched triggers become skill tasks with model, runtime, chunking, verification, and output settings.
-4. Warden prepares diffs by parsing patches, applying chunking rules, coalescing nearby hunks, expanding context, and grouping hunks by file.
+3. Matched triggers become skill tasks with model, runtime, slicing, verification, and output settings.
+4. Warden prepares diffs by parsing patches, applying slicing rules, coalescing nearby hunks, expanding context, and grouping hunks by file.
 5. Main analysis agents run the resolved `SKILL.md` prompt against prepared hunks.
 6. Post-processing agents extract and validate findings, verify candidates, merge same-root-cause findings, and check suggested fixes.
 7. Reports render to terminal output, JSONL logs, GitHub Checks, and GitHub review comments.
@@ -366,14 +366,14 @@ Effort is separate from model selection. For local runs, `--effort` overrides `d
 
 Generated skill commands (`warden build` and `warden improve`) use the synthesis lane. Their model fallback order is `defaults.synthesis.model` > `defaults.auxiliary.model` > CLI flag (`-m`) > env var (`WARDEN_MODEL`) > SDK/runtime default.
 
-### Chunking
+### Slicing
 
 Control how files are split for analysis.
 
 File pattern modes:
 
 - `per-hunk` - Analyze each diff hunk separately (default)
-- `whole-file` - Analyze entire file as one chunk
+- `whole-file` - Analyze entire file as one slice
 - `skip` - Skip the file entirely
 
 Coalescing (merge nearby hunks for better context):
@@ -382,23 +382,23 @@ Coalescing (merge nearby hunks for better context):
 |-------|---------|-------------|
 | `enabled` | `true` | Enable hunk coalescing |
 | `maxGapLines` | `30` | Max lines between hunks to merge |
-| `maxChunkSize` | `8000` | Target max chunk size in characters |
+| `maxSliceSize` | `8000` | Target max slice size in characters |
 
 ```toml
-[defaults.chunking]
+[defaults.slicing]
 
-[[defaults.chunking.filePatterns]]
+[[defaults.slicing.filePatterns]]
 pattern = "**/pnpm-lock.yaml"
 mode = "skip"
 
-[[defaults.chunking.filePatterns]]
+[[defaults.slicing.filePatterns]]
 pattern = "**/migrations/*.sql"
 mode = "whole-file"
 
-[defaults.chunking.coalesce]
+[defaults.slicing.coalesce]
 enabled = true
 maxGapLines = 50
-maxChunkSize = 10000
+maxSliceSize = 10000
 ```
 
 ### Schedule Triggers

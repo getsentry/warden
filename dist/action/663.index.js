@@ -3229,7 +3229,7 @@ const UsageAttributionSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ik
 // Auxiliary usage from non-SDK LLM calls (extraction repair, semantic dedup, etc.)
 const AuxiliaryUsageMapSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .record */ .g1P(zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(), UsageStatsSchema);
 const AuxiliaryUsageAttributionMapSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .record */ .g1P(zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(), UsageAttributionSchema);
-// Skipped file info for scan policy, ignore policy, and chunking.
+// Skipped file info for scan policy, ignore policy, and slicing.
 const SkippedFileSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
     filename: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(),
     reason: zod__WEBPACK_IMPORTED_MODULE_0__/* ["enum"] */ .k5n([
@@ -3406,7 +3406,7 @@ const SkillReportSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
     metadata: zod__WEBPACK_IMPORTED_MODULE_0__/* .record */ .g1P(zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(), zod__WEBPACK_IMPORTED_MODULE_0__/* .unknown */ .L5J()).optional(),
     durationMs: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().nonnegative().optional(),
     usage: UsageStatsSchema.optional(),
-    /** Files that were skipped due to chunking patterns */
+    /** Files that were skipped due to slicing patterns */
     skippedFiles: zod__WEBPACK_IMPORTED_MODULE_0__/* .array */ .YOg(SkippedFileSchema).optional(),
     /** Hunks a skill's deterministic gate kept from the model. */
     hunkGate: HunkGateSchema.optional(),
