@@ -45,7 +45,7 @@
 
 6. Shape the skill like `security-review`, with a bounded investigation.
    - Reason: `code-review` used about twice the agent turns per hunk of `security-review`. Its "extremely adversarial, every reachable angle" framing had no stop point, and long runs often ended on bugs unrelated to the change.
-   - Decision: start from what the change does differently, check the code that depends on it, and stop once a bug is shown or the direct dependents check out.
+   - Decision: start from what the change does differently, check each direct dependent of it, and stop once every dependent is checked. A first bug does not end the check, since stopping there dropped a second, expected bug in eval runs.
 7. Use the exclusions external reviewers share.
    - Reason: the Anthropic, Qodo, Pullfrog, and CodeRabbit prompts and docs agree on excluding pre-existing issues, intended behavior, speculation, linter output, and duplicates.
    - Decision: list each in "What Not To Report", and add "incomplete changes" as its own category, since a contract updated on one side only is a common missed-bug shape.

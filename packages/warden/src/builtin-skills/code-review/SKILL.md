@@ -42,9 +42,9 @@ Load only matching references:
 
 ## When To Stop
 
-- Stop when you have shown a bug with its trigger, expectation, and impact, or when you have checked the direct dependents of the changed behavior and none of them break.
+- Stop when you have checked each direct dependent of the changed behavior. Finding one bug does not end the check.
 - Stay inside the change's reach: the hunk, its direct callers and callees, and the counterparts from step 3. Go further only when a concrete lead points there.
-- Do not audit unchanged code elsewhere in the file, and do not re-read files you have already read.
+- Do not audit code that neither calls nor is called by the changed code. Reading another section of a file you already opened is fine.
 - If one more read would not change whether you can prove the bug, stop and report what you have proven, or nothing.
 
 ## What To Report
