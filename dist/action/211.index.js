@@ -5307,7 +5307,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _config_loader_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77695);
 /* harmony import */ var _event_schedule_context_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(65997);
 /* harmony import */ var _sdk_runner_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(45452);
-/* harmony import */ var _sdk_reviewer_run_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(17042);
+/* harmony import */ var _sdk_reviewer_run_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(11450);
 /* harmony import */ var _plugins_loader_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(67869);
 /* harmony import */ var _sdk_runtimes_model_selectors_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(85286);
 /* harmony import */ var _sdk_offline_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(8695);
@@ -8788,7 +8788,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(45452);
 /* harmony import */ var _sdk_circuit_breaker_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(71794);
 /* harmony import */ var _sdk_types_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(88973);
-/* harmony import */ var _sdk_reviewer_run_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(17042);
+/* harmony import */ var _sdk_reviewer_run_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(11450);
 /* harmony import */ var chalk__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(39559);
 /* harmony import */ var figures__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(58653);
 /* harmony import */ var _verbosity_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(21307);
@@ -15555,7 +15555,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _reviewer_skill_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(62363);
 /* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(98229);
 /* harmony import */ var _verify_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(69835);
-/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(17042);
+/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(11450);
 var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_cli_context_js__WEBPACK_IMPORTED_MODULE_2__]);
 _cli_context_js__WEBPACK_IMPORTED_MODULE_2__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
 
@@ -16171,7 +16171,7 @@ async function sleep(ms, abortSignal) {
 
 /***/ }),
 
-/***/ 17042:
+/***/ 11450:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
 
@@ -16406,9 +16406,150 @@ var extract = __webpack_require__(29709);
 var sdk_retry = __webpack_require__(2022);
 // EXTERNAL MODULE: ./src/sdk/runtimes/index.ts + 1 modules
 var runtimes = __webpack_require__(23473);
+// EXTERNAL MODULE: ./src/sdk/runtimes/model-selectors.ts
+var model_selectors = __webpack_require__(85286);
 // EXTERNAL MODULE: ./src/sdk/types.ts
 var sdk_types = __webpack_require__(88973);
+;// CONCATENATED MODULE: ./src/sdk/reviewer/decide.ts
+
+/** The options a question gives probabilities for: labels for a choice, level numbers for a score. */
+function optionKeys(question) {
+    if (question.type === 'choice')
+        return Object.keys(question.criteria);
+    if (question.type === 'score')
+        return question.criteria.map((_, level) => String(level));
+    return [];
+}
+/**
+ * Check a `warden.decide` request before any model call. A bad request is a
+ * bug in the plugin, so it throws instead of turning into the fallback.
+ */
+function validateDecision(questions, fallback) {
+    const entries = Object.entries(questions);
+    if (entries.length === 0)
+        throw new Error('warden.decide needs at least one question');
+    for (const [name, question] of entries) {
+        if (!question.instructions.trim())
+            throw new Error(`warden.decide question "${name}" has no instructions`);
+        if (question.type !== 'noul' && optionKeys(question).length < 2) {
+            throw new Error(`warden.decide question "${name}" needs at least two ${question.type === 'choice' ? 'labels' : 'levels'}`);
+        }
+        if (fallback === undefined)
+            continue;
+        const value = fallback[name];
+        const valid = question.type === 'choice'
+            ? typeof value === 'string' && Object.hasOwn(question.criteria, value)
+            : question.type === 'score'
+                ? Number.isInteger(value) && value >= 0 && value < question.criteria.length
+                : typeof value === 'number' && value >= 0 && value <= 1;
+        if (!valid)
+            throw new Error(`warden.decide fallback for "${name}" is not a valid ${question.type} answer`);
+    }
+}
+/** The prompt for one decision: the state once, then every question. */
+function decisionPrompt(state, questions) {
+    const body = typeof state === 'string' ? state : JSON.stringify(state, null, 2);
+    const lines = [
+        'Answer each question below about the state. Judge each question on its own.',
+        'For each option, give the probability that it is the right answer. The probabilities for one question add up to 1.',
+        'For a true-or-false statement, give the probability that it is true.',
+        '',
+        '<state>',
+        body,
+        '</state>',
+        '',
+        'Questions:',
+    ];
+    for (const [name, question] of Object.entries(questions)) {
+        if (question.type === 'noul') {
+            lines.push(`- ${name}: How likely is this to be true? ${question.instructions}`);
+            continue;
+        }
+        lines.push(`- ${name}: ${question.instructions}`);
+        if (question.type === 'choice') {
+            for (const [label, meaning] of Object.entries(question.criteria))
+                lines.push(`  - ${label}: ${meaning}`);
+        }
+        else {
+            question.criteria.forEach((meaning, level) => lines.push(`  - ${level}: ${meaning}`));
+        }
+    }
+    // Not every runtime shows the model the schema, so spell out the JSON here.
+    const shape = Object.fromEntries(Object.entries(questions).map(([name, question]) => [
+        name,
+        question.type === 'noul' ? { probability: 0 } : { probabilities: Object.fromEntries(optionKeys(question).map((key) => [key, 0])) },
+    ]));
+    lines.push('', 'Return only JSON in this shape, with your probabilities in place of the zeros:', JSON.stringify(shape, null, 2));
+    return lines.join('\n');
+}
+/** The JSON the model fills in: probabilities per option, or one probability per statement. */
+function decisionSchema(questions) {
+    const shape = {};
+    for (const [name, question] of Object.entries(questions)) {
+        shape[name] =
+            question.type === 'noul'
+                ? schemas/* object */.Ikc({ probability: schemas/* number */.aig() })
+                : schemas/* object */.Ikc({ probabilities: schemas/* object */.Ikc(Object.fromEntries(optionKeys(question).map((key) => [key, schemas/* number */.aig()]))) });
+    }
+    return schemas/* object */.Ikc(shape);
+}
+/** Scale probabilities to add up to 1. Negative or missing values count as 0; all zeros become even odds. */
+function normalize(keys, raw) {
+    const weights = keys.map((key) => {
+        const value = raw[key];
+        return [key, typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0];
+    });
+    const total = weights.reduce((sum, [, weight]) => sum + weight, 0);
+    return Object.fromEntries(weights.map(([key, weight]) => [key, total > 0 ? weight / total : 1 / keys.length]));
+}
+/** The most likely option. Ties go to the first one listed. */
+function mostLikely(probabilities) {
+    return Object.entries(probabilities).reduce((best, entry) => (entry[1] > best[1] ? entry : best));
+}
+function answerFromProbabilities(question, probabilities, confidence) {
+    const [top, topProbability] = mostLikely(probabilities);
+    if (question.type === 'choice') {
+        return { type: 'choice', choice: top, probabilities, confidence: confidence ?? topProbability };
+    }
+    const expected = Object.entries(probabilities).reduce((sum, [level, probability]) => sum + Number(level) * probability, 0);
+    return { type: 'score', score: expected, probabilities, confidence: confidence ?? topProbability };
+}
+/** Turn the model's raw probabilities into answers. */
+function decisionAnswers(questions, data) {
+    const answers = {};
+    for (const [name, question] of Object.entries(questions)) {
+        const raw = data[name] ?? {};
+        if (question.type === 'noul') {
+            const probability = raw.probability ?? 0;
+            answers[name] = { type: 'noul', noul: Number.isFinite(probability) ? Math.min(1, Math.max(0, probability)) : 0 };
+        }
+        else {
+            answers[name] = answerFromProbabilities(question, normalize(optionKeys(question), raw.probabilities ?? {}));
+        }
+    }
+    return answers;
+}
+/** Answers that put all the weight on the fallback, with confidence 0 since no model judged them. */
+function fallbackAnswers(questions, fallback) {
+    const answers = {};
+    for (const [name, question] of Object.entries(questions)) {
+        // `validateDecision` already checked that every question has a fitting fallback.
+        const value = fallback[name];
+        if (question.type === 'noul') {
+            answers[name] = { type: 'noul', noul: value };
+        }
+        else {
+            const chosen = String(value);
+            const probabilities = Object.fromEntries(optionKeys(question).map((key) => [key, key === chosen ? 1 : 0]));
+            answers[name] = answerFromProbabilities(question, probabilities, 0);
+        }
+    }
+    return answers;
+}
+
 ;// CONCATENATED MODULE: ./src/sdk/reviewer/toolkit.ts
+
+
 
 
 
@@ -16452,6 +16593,8 @@ const AGENT_STATUS_CODES = {
     auth_error: 'auth_failed',
     aborted: 'aborted',
 };
+/** Errors that end the whole run, so `warden.decide` throws them even with a fallback. */
+const STOP_CODES = new Set(['auth_failed', 'invalid_model_selector']);
 const MAX_SEARCH_MATCHES = 200;
 const MAX_READ_BYTES = 1_048_576;
 const SEARCH_MAX_BUFFER = 16 * 1024 * 1024;
@@ -16595,6 +16738,76 @@ function createToolkit(input) {
         if (runner.abortController?.signal.aborted)
             throw new errors/* SkillRunnerError */.cy('Review aborted', { code: 'aborted' });
     };
+    /**
+     * One structured call to the auxiliary model, shared by `ask` and `decide`.
+     * Throws when the call fails, the same way for both.
+     */
+    const auxiliary = (request) => recordingProviderFailures(async () => {
+        const model = request.model ?? runner.auxiliaryModel;
+        // Preflight checks the configured models, not a plugin's own `model`. Check it here, so a bad
+        // name stops the run as `invalid_model_selector` instead of turning into a fallback.
+        if (runtimeName === 'pi' && request.model && !(0,model_selectors/* isPiModelSelector */.E_)(request.model)) {
+            throw new model_selectors/* InvalidPiModelSelectorError */.n1({ specName: plugin.name, option: 'auxiliaryModel', model: request.model });
+        }
+        const result = await queued(async () => {
+            // Check again once a slot opens: the run may have stopped while this call waited.
+            throwIfStopped();
+            return (0,runtimes/* getRuntime */.fr)(runtimeName).runAuxiliary({
+                task: request.task,
+                agentName: plugin.name,
+                apiKey: runner.apiKey,
+                prompt: request.prompt,
+                schema: request.schema,
+                model,
+                effort: request.effort ?? runner.auxiliaryEffort,
+                maxRetries: runner.auxiliaryMaxRetries,
+            });
+        });
+        ledger.auxiliaryUsage.push({ agent: request.agent, usage: result.usage, model, runtime: runtimeName });
+        if (!result.success) {
+            if ((0,errors/* isAuthenticationErrorMessage */.Ip)(result.error)) {
+                throw new errors/* WardenAuthenticationError */.Aq(undefined, { runtime: runtimeName });
+            }
+            const code = (0,errors/* isProviderUnavailableMessage */.B6)(result.error) ? 'provider_unavailable' : 'sdk_error';
+            throw new errors/* SkillRunnerError */.cy(`warden.${request.agent} failed: ${result.error}`, { code });
+        }
+        // The provider answered, so earlier outages are no longer consecutive.
+        runner.circuitBreaker?.recordSuccess();
+        return result.data;
+    });
+    const decide = (async (request) => {
+        const { questions, fallback, kind = 'decide' } = request;
+        validateDecision(questions, fallback);
+        const attributes = {
+            'warden.plugin.name': plugin.name,
+            'warden.decide.kind': kind,
+            'warden.decide.questions': Object.keys(questions).length,
+        };
+        return sentry/* Sentry.startSpan */.sQ.startSpan({ op: 'reviewer.decide', name: `decide ${kind}`, attributes }, async (span) => {
+            try {
+                const schema = decisionSchema(questions);
+                const data = await auxiliary({
+                    task: 'reviewer_decide',
+                    agent: 'decide',
+                    prompt: decisionPrompt(request.state, questions),
+                    schema,
+                    model: request.model,
+                    effort: request.effort,
+                });
+                // Not every runtime checks the answer against the schema, so check it here.
+                return { answers: decisionAnswers(questions, schema.parse(data)), fallback: false };
+            }
+            catch (error) {
+                const { code, message } = (0,errors/* classifyError */.fe)(error);
+                const stopped = STOP_CODES.has(code) || runner.circuitBreaker?.reason || runner.abortController?.signal.aborted;
+                if (fallback === undefined || stopped)
+                    throw error;
+                sentry/* logger */.vF.warn(`warden.decide (${kind}) for ${plugin.name} returned its fallback: ${(0,errors/* sanitizeErrorMessage */.$w)(message)}`);
+                span.setAttribute('warden.decide.fallback', true);
+                return { answers: fallbackAnswers(questions, fallback), fallback: true };
+            }
+        });
+    });
     return {
         options: input.options,
         models,
@@ -16659,34 +16872,11 @@ function createToolkit(input) {
             }
             return { matches, truncated };
         },
-        ask(question, options = {}) {
-            return recordingProviderFailures(async () => {
-                const model = options.model ?? runner.auxiliaryModel;
-                const result = await queued(async () => {
-                    // Check again once a slot opens: the run may have stopped while this call waited.
-                    throwIfStopped();
-                    return (0,runtimes/* getRuntime */.fr)(runtimeName).runAuxiliary({
-                        task: 'reviewer_ask',
-                        agentName: plugin.name,
-                        apiKey: runner.apiKey,
-                        prompt: question,
-                        schema: AnswerSchema,
-                        model,
-                        effort: options.effort ?? runner.auxiliaryEffort,
-                        maxRetries: runner.auxiliaryMaxRetries,
-                    });
-                });
-                ledger.auxiliaryUsage.push({ agent: 'ask', usage: result.usage, model, runtime: runtimeName });
-                if (!result.success) {
-                    if ((0,errors/* isAuthenticationErrorMessage */.Ip)(result.error)) {
-                        throw new errors/* WardenAuthenticationError */.Aq(undefined, { runtime: runtimeName });
-                    }
-                    const code = (0,errors/* isProviderUnavailableMessage */.B6)(result.error) ? 'provider_unavailable' : 'sdk_error';
-                    throw new errors/* SkillRunnerError */.cy(`warden.ask failed: ${result.error}`, { code });
-                }
-                return result.data.answer;
-            });
+        async ask(question, options = {}) {
+            const data = await auxiliary({ task: 'reviewer_ask', agent: 'ask', prompt: question, schema: AnswerSchema, model: options.model, effort: options.effort });
+            return data.answer;
         },
+        decide,
         async runAgent(prompt, options = {}) {
             return sentry/* Sentry.startSpan */.sQ.startSpan({ op: 'reviewer.run_agent', name: `run agent ${plugin.name}`, attributes: { 'warden.plugin.name': plugin.name } }, () => queued(() => recordingProviderFailures(async () => {
                 const runtime = (0,runtimes/* getRuntime */.fr)(runtimeName);
@@ -17174,7 +17364,7 @@ async function runReviewer(plugin, context, options = {}) {
 /* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(97712);
 /* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(98229);
 /* harmony import */ var _integrity_gate_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(46967);
-/* harmony import */ var _run_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(17042);
+/* harmony import */ var _run_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(11450);
 
 
 
@@ -17250,7 +17440,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _post_process_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(10048);
 /* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(97712);
 /* harmony import */ var _reviewer_skill_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(62363);
-/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(17042);
+/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(11450);
 /* harmony import */ var _local_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(55623);
 /* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(23473);
 var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_local_js__WEBPACK_IMPORTED_MODULE_14__]);
@@ -19757,6 +19947,8 @@ __webpack_require__.d(__webpack_exports__, {
   SW: () => (/* binding */ parseWardenPluginOptions)
 });
 
+// UNUSED EXPORTS: choice, noul, score
+
 // EXTERNAL MODULE: external "node:fs"
 var external_node_fs_ = __webpack_require__(73024);
 // EXTERNAL MODULE: external "node:path"
@@ -19806,6 +19998,7 @@ const defaultHooks = {
  * the hooks it wants to change. Plugins depend on this package, never on
  * `@sentry/warden`, and this package depends on nothing.
  */
+
 
 
 

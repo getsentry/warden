@@ -4,6 +4,10 @@ import { join, relative, resolve } from 'node:path';
 import { inspect } from 'node:util';
 import { z } from 'zod';
 import type {
+  DecideRequest,
+  Decision,
+  DecisionQuestions,
+  Effort,
   ReviewSlice,
   ReviewFile,
   ReviewFinding,
@@ -33,9 +37,11 @@ import { generateShortId } from '../extract.js';
 import { DEFAULT_RETRY_CONFIG, calculateRetryDelay, sleep } from '../retry.js';
 import { aggregateUsage } from '../usage.js';
 import { getRuntime, getRuntimeProviderOptions } from '../runtimes/index.js';
+import { InvalidPiModelSelectorError, isPiModelSelector } from '../runtimes/model-selectors.js';
 import type { SkillRunStatus } from '../runtimes/types.js';
 import { isIgnoredPath } from '../scan-policy.js';
 import { DEFAULT_ANALYSIS_CONCURRENCY, type AuxiliaryUsageEntry, type HunkAnalysisResult, type SkillRunnerOptions } from '../types.js';
+import { decisionAnswers, decisionPrompt, decisionSchema, fallbackAnswers, validateDecision } from './decide.js';
 import type { HunkOrigin } from './pull-request.js';
 
 /** One slice a skill's agent reviewed through `warden.runSkill`. */
@@ -53,7 +59,7 @@ export interface SliceRecord {
 export interface ReviewerLedger {
   /** Usage from `runAgent`, which counts as the reviewer's main model use. */
   agentUsage: UsageStats[];
-  /** Usage from `ask`, `verify`, and extraction repair. */
+  /** Usage from `ask`, `decide`, `verify`, and extraction repair. */
   auxiliaryUsage: AuxiliaryUsageEntry[];
   /** Slices reviewed with `runSkill`. Aborted slices are left out. */
   slices: SliceRecord[];
@@ -109,6 +115,8 @@ const AGENT_STATUS_CODES: Partial<Record<SkillRunStatus, ErrorCode>> = {
   auth_error: 'auth_failed',
   aborted: 'aborted',
 };
+/** Errors that end the whole run, so `warden.decide` throws them even with a fallback. */
+const STOP_CODES: ReadonlySet<ErrorCode> = new Set(['auth_failed', 'invalid_model_selector']);
 const MAX_SEARCH_MATCHES = 200;
 const MAX_READ_BYTES = 1_048_576;
 const SEARCH_MAX_BUFFER = 16 * 1024 * 1024;
@@ -277,6 +285,77 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
     if (runner.abortController?.signal.aborted) throw new SkillRunnerError('Review aborted', { code: 'aborted' });
   };
 
+  /**
+   * One structured call to the auxiliary model, shared by `ask` and `decide`.
+   * Throws when the call fails, the same way for both.
+   */
+  const auxiliary = <T>(request: { task: 'reviewer_ask' | 'reviewer_decide'; agent: 'ask' | 'decide'; prompt: string; schema: z.ZodType<T>; model?: string; effort?: Effort }): Promise<T> =>
+    recordingProviderFailures(async () => {
+      const model = request.model ?? runner.auxiliaryModel;
+      // Preflight checks the configured models, not a plugin's own `model`. Check it here, so a bad
+      // name stops the run as `invalid_model_selector` instead of turning into a fallback.
+      if (runtimeName === 'pi' && request.model && !isPiModelSelector(request.model)) {
+        throw new InvalidPiModelSelectorError({ specName: plugin.name, option: 'auxiliaryModel', model: request.model });
+      }
+      const result = await queued(async () => {
+        // Check again once a slot opens: the run may have stopped while this call waited.
+        throwIfStopped();
+        return getRuntime(runtimeName).runAuxiliary({
+          task: request.task,
+          agentName: plugin.name,
+          apiKey: runner.apiKey,
+          prompt: request.prompt,
+          schema: request.schema,
+          model,
+          effort: request.effort ?? runner.auxiliaryEffort,
+          maxRetries: runner.auxiliaryMaxRetries,
+        });
+      });
+      ledger.auxiliaryUsage.push({ agent: request.agent, usage: result.usage, model, runtime: runtimeName });
+      if (!result.success) {
+        if (isAuthenticationErrorMessage(result.error)) {
+          throw new WardenAuthenticationError(undefined, { runtime: runtimeName });
+        }
+        const code = isProviderUnavailableMessage(result.error) ? 'provider_unavailable' : 'sdk_error';
+        throw new SkillRunnerError(`warden.${request.agent} failed: ${result.error}`, { code });
+      }
+      // The provider answered, so earlier outages are no longer consecutive.
+      runner.circuitBreaker?.recordSuccess();
+      return result.data;
+    });
+
+  const decide = (async <Questions extends DecisionQuestions>(request: DecideRequest<Questions>): Promise<Decision<Questions>> => {
+    const { questions, fallback, kind = 'decide' } = request;
+    validateDecision(questions, fallback);
+    const attributes = {
+      'warden.plugin.name': plugin.name,
+      'warden.decide.kind': kind,
+      'warden.decide.questions': Object.keys(questions).length,
+    };
+    return Sentry.startSpan({ op: 'reviewer.decide', name: `decide ${kind}`, attributes }, async (span) => {
+      try {
+        const schema = decisionSchema(questions);
+        const data = await auxiliary({
+          task: 'reviewer_decide',
+          agent: 'decide',
+          prompt: decisionPrompt(request.state, questions),
+          schema,
+          model: request.model,
+          effort: request.effort,
+        });
+        // Not every runtime checks the answer against the schema, so check it here.
+        return { answers: decisionAnswers(questions, schema.parse(data)), fallback: false };
+      } catch (error) {
+        const { code, message } = classifyError(error);
+        const stopped = STOP_CODES.has(code) || runner.circuitBreaker?.reason || runner.abortController?.signal.aborted;
+        if (fallback === undefined || stopped) throw error;
+        logger.warn(`warden.decide (${kind}) for ${plugin.name} returned its fallback: ${sanitizeErrorMessage(message)}`);
+        span.setAttribute('warden.decide.fallback', true);
+        return { answers: fallbackAnswers(questions, fallback), fallback: true };
+      }
+    });
+  }) as WardenToolkit<unknown>['decide'];
+
   return {
     options: input.options,
     models,
@@ -329,34 +408,12 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
       return { matches, truncated };
     },
 
-    ask(question, options = {}) {
-      return recordingProviderFailures(async () => {
-        const model = options.model ?? runner.auxiliaryModel;
-        const result = await queued(async () => {
-          // Check again once a slot opens: the run may have stopped while this call waited.
-          throwIfStopped();
-          return getRuntime(runtimeName).runAuxiliary({
-            task: 'reviewer_ask',
-            agentName: plugin.name,
-            apiKey: runner.apiKey,
-            prompt: question,
-            schema: AnswerSchema,
-            model,
-            effort: options.effort ?? runner.auxiliaryEffort,
-            maxRetries: runner.auxiliaryMaxRetries,
-          });
-        });
-        ledger.auxiliaryUsage.push({ agent: 'ask', usage: result.usage, model, runtime: runtimeName });
-        if (!result.success) {
-          if (isAuthenticationErrorMessage(result.error)) {
-            throw new WardenAuthenticationError(undefined, { runtime: runtimeName });
-          }
-          const code = isProviderUnavailableMessage(result.error) ? 'provider_unavailable' : 'sdk_error';
-          throw new SkillRunnerError(`warden.ask failed: ${result.error}`, { code });
-        }
-        return result.data.answer;
-      });
+    async ask(question, options = {}) {
+      const data = await auxiliary({ task: 'reviewer_ask', agent: 'ask', prompt: question, schema: AnswerSchema, model: options.model, effort: options.effort });
+      return data.answer;
     },
+
+    decide,
 
     async runAgent(prompt, options = {}) {
       return Sentry.startSpan(

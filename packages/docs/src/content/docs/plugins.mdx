@@ -54,7 +54,7 @@ A test keeps this copy the same as the code. `warden.verify` merges duplicate fi
 This plugin runs the `security-review` skill and changes one step: it skips test files.
 
 ```ts
-import { defineWardenPlugin } from '@sentry/warden-plugin-api';
+import { defineWardenPlugin, noul } from '@sentry/warden-plugin-api';
 
 export default defineWardenPlugin({
   name: 'security',
@@ -72,7 +72,7 @@ export default defineWardenPlugin({
 A plugin that needs its own flow writes `review`. It can still call the other hooks through `this`, so the flow stays easy to follow:
 
 ```ts
-import { defineWardenPlugin } from '@sentry/warden-plugin-api';
+import { defineWardenPlugin, noul } from '@sentry/warden-plugin-api';
 import { z } from 'zod';
 
 export default defineWardenPlugin({
@@ -87,8 +87,13 @@ export default defineWardenPlugin({
     const findings = [];
     for (const file of pr.files) {
       if (warden.options.quickCheck) {
-        const answer = await warden.ask(`Could ${file.path} have a security bug? Answer yes or no.`);
-        if (!answer.toLowerCase().startsWith('yes')) continue;
+        const { answers } = await warden.decide({
+          state: { path: file.path, diff: file.hunks.map((hunk) => hunk.lines.join('\n')).join('\n') },
+          questions: { risky: noul('The changes to this file could introduce a security bug') },
+          // What to use when the model fails or its answer does not parse.
+          fallback: { risky: 1 },
+        });
+        if (answers.risky.noul < 0.1) continue;
       }
       const hunks = file.hunks.filter((hunk) => !hunk.reviewedBefore && this.select(hunk, file));
       for (const slice of await this.slice(file, hunks, warden)) {
@@ -119,7 +124,8 @@ Write hooks as methods, not arrow functions, so `this` is the plugin. A plugin d
 | Member | Does |
 | --- | --- |
 | `readFile(path)`, `search(text)` | read the repo at the head commit, within the ignore rules |
-| `ask(question)` | ask a model one question, with no tools |
+| `ask(question)` | ask a model one question, with no tools, and get text back |
+| `decide({ state, questions })` | ask a decision model typed questions about one state, in one call, and get an answer with probabilities for each |
 | `runAgent(prompt)` | run a prompt as an agent that can read the repo |
 | `slice(file, hunks)` | the default `slice` |
 | `runSkill(skill, slice)` | the default `reviewSlice`: review one slice with a skill, and say whether it was `reviewed`, `skipped`, or `failed` |
@@ -130,6 +136,35 @@ Write hooks as methods, not arrow functions, so `this` is the plugin. A plugin d
 | `models`, `settings` | the model and shared settings that apply to this reviewer |
 
 A plugin returns `{ findings }`, in the same shape skills produce.
+
+## Decisions
+
+`decide` is for questions a plugin acts on, such as whether to review a file. It takes one `state`, text or an object, and named questions of three types:
+
+| Question | Asks | Answer |
+| --- | --- | --- |
+| `choice(instructions, criteria)` | which label fits, with `criteria` mapping each label to its meaning | `choice`, `probabilities` per label, `confidence` |
+| `score(instructions, criteria)` | where the state sits on a rubric, with `criteria` listing the levels from 0 up | `score`, the expected level, `probabilities` per level, `confidence` |
+| `noul(instructions)` | how likely a statement is to be true | `noul`, from 0 to 1 |
+
+```ts
+const { answers } = await warden.decide({
+  state: { path: file.path, diff },
+  questions: {
+    kind: choice('What kind of file is this?', { source: 'Hand-written code', generated: 'Tool output', vendored: 'A third-party copy' }),
+    risky: noul('The changes could introduce a security bug'),
+  },
+  fallback: { kind: 'source', risky: 1 },
+  kind: 'file_check',
+});
+if (answers.kind.choice === 'generated' && answers.kind.confidence > 0.95) continue;
+```
+
+- All the questions go in one call, so the state is sent once. To decide about many files, call `decide` once per file. Calls run at the same time, up to the run's limit.
+- Answers come back under the names you gave the questions, and a choice's label is typed from its `criteria`. Act on the probabilities, not only the top answer, so the plugin does something only when the model is sure.
+- `fallback` gives the safe answer to each question: a label, a level, or a probability. `decide` returns it, with `fallback: true` and `confidence: 0`, when the model call fails or the answer does not parse. It still throws when the whole run must stop, such as on a wrong model login.
+- A request with no questions, fewer than two labels or levels, or a fallback that does not fit its question throws before any model call.
+- `decide` uses the model from `warden.models.auxiliary` unless `model` says otherwise. `kind` names the decision in traces.
 
 ## Budgets
 

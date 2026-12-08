@@ -9,8 +9,26 @@
 import { existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { DecideRequest, Decision, DecisionQuestions } from './decide.js';
 import { defaultHooks } from './review.js';
 
+export { choice, noul, score } from './decide.js';
+export type {
+  ChoiceAnswer,
+  ChoiceQuestion,
+  DecideRequest,
+  Decision,
+  DecisionAnswer,
+  DecisionAnswers,
+  DecisionFallback,
+  DecisionQuestion,
+  DecisionQuestions,
+  DecisionState,
+  NoulAnswer,
+  NoulQuestion,
+  ScoreAnswer,
+  ScoreQuestion,
+} from './decide.js';
 export { defaultHooks } from './review.js';
 
 /** How bad a finding is. */
@@ -204,6 +222,13 @@ export interface WardenToolkit<Options = undefined> {
   search(text: string): Promise<SearchResult>;
   /** Ask a model one question with no tools, and get its answer as text. */
   ask(question: string, options?: AskOptions): Promise<string>;
+  /**
+   * Ask a decision model typed questions about one state, all in one call,
+   * and get one answer per question with its probabilities. Throws when the
+   * call fails or the answer does not parse, unless `fallback` is set. Always
+   * throws when the whole run must stop, such as when the model login is wrong.
+   */
+  decide<const Questions extends DecisionQuestions>(request: DecideRequest<Questions>): Promise<Decision<Questions>>;
   /** Run a prompt as an agent that can read the repo, and get its final answer as text. */
   runAgent(prompt: string, options?: AgentOptions): Promise<string>;
   /**
@@ -231,7 +256,7 @@ export interface WardenToolkit<Options = undefined> {
   /** Add a line to the reviewer's trace. */
   log(...parts: unknown[]): void;
   /**
-   * What this reviewer has spent on models so far, across `ask`, `runAgent`,
+   * What this reviewer has spent on models so far, across `ask`, `decide`, `runAgent`,
    * `runSkill`, and `verify`. A plugin with its own cost limit checks this
    * before its next model call.
    */

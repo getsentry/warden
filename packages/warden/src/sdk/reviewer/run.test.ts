@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { defineWardenPlugin, type ReviewFile, type RunSkillResult, type WardenToolkit } from '@sentry/warden-plugin-api';
+import { z } from 'zod';
+import { choice, defineWardenPlugin, noul, score, type ReviewFile, type RunSkillResult, type WardenToolkit } from '@sentry/warden-plugin-api';
 import type { EventContext, FileChange } from '../../types/index.js';
 import type { HunkWithContext } from '../../diff/index.js';
 import type { HunkAnalysisResult } from '../types.js';
@@ -11,6 +12,7 @@ import { clearFileCache } from '../../diff/index.js';
 import { incompleteReason } from '../../action/incremental.js';
 import type { Runtime } from '../runtimes/index.js';
 import { reviewWith, runReviewer } from './run.js';
+import { ProviderFailureCircuitBreaker } from '../circuit-breaker.js';
 
 const analyzeHunkMock = vi.hoisted(() => vi.fn());
 const runtimeMock = vi.hoisted(() => ({ runSkill: vi.fn(), runAuxiliary: vi.fn(), runSynthesis: vi.fn() }));
@@ -374,6 +376,138 @@ describe('runReviewer', () => {
     expect(lines).toEqual(['checked { files: 2 }']);
   });
 
+  it('asks typed questions about one state in one call and returns answers with probabilities', async () => {
+    runtimeMock.runAuxiliary.mockResolvedValueOnce({
+      success: true,
+      data: {
+        kind: { probabilities: { source: 2, generated: 6, vendored: -1 } },
+        risk: { probabilities: { 0: 0.2, 1: 0.8 } },
+        risky: { probability: 1.2 },
+      },
+      usage: usage(0.01),
+    });
+    let decision: unknown;
+    let chosen: 'source' | 'generated' | 'vendored' | undefined;
+    const plugin = defineWardenPlugin({
+      name: 'decider',
+      async review(_pr, warden) {
+        const result = await warden.decide({
+          state: { path: 'src/client.ts', diff: '+export const x = 1;' },
+          questions: {
+            kind: choice('What kind of file is this?', { source: 'Hand-written code', generated: 'Tool output', vendored: 'A third-party copy' }),
+            risk: score('How risky is the change?', ['Harmless', 'Could break something']),
+            risky: noul('The change could introduce a security bug'),
+          },
+          kind: 'file_kind',
+        });
+        // The label type comes from the question's criteria.
+        chosen = result.answers.kind.choice;
+        decision = result;
+        return { findings: [] };
+      },
+    });
+
+    const report = await runReviewer(plugin, context, { auxiliaryModel: 'm-aux', verifyFindings: false });
+
+    expect(chosen).toBe('generated');
+    expect(decision).toEqual({
+      fallback: false,
+      answers: {
+        kind: { type: 'choice', choice: 'generated', probabilities: { source: 0.25, generated: 0.75, vendored: 0 }, confidence: 0.75 },
+        risk: { type: 'score', score: 0.8, probabilities: { 0: 0.2, 1: 0.8 }, confidence: 0.8 },
+        risky: { type: 'noul', noul: 1 },
+      },
+    });
+    const call = runtimeMock.runAuxiliary.mock.calls[0]![0];
+    expect(call).toMatchObject({ task: 'reviewer_decide', agentName: 'decider', model: 'm-aux' });
+    // The state goes in once, followed by every question and its options.
+    expect(call.prompt).toContain('"path": "src/client.ts"');
+    expect(call.prompt).toContain('- kind: What kind of file is this?\n  - source: Hand-written code');
+    expect(call.prompt).toContain('- risk: How risky is the change?\n  - 0: Harmless\n  - 1: Could break something');
+    expect(call.prompt).toContain('- risky: How likely is this to be true? The change could introduce a security bug');
+    expect(z.toJSONSchema(call.schema)).toMatchObject({ required: ['kind', 'risk', 'risky'] });
+    // The prompt spells out the JSON, since the Claude runtime does not show the model the schema.
+    const shape = call.prompt.slice(call.prompt.indexOf('{', call.prompt.indexOf('Return only JSON')));
+    expect(JSON.parse(shape)).toEqual({
+      kind: { probabilities: { source: 0, generated: 0, vendored: 0 } },
+      risk: { probabilities: { 0: 0, 1: 0 } },
+      risky: { probability: 0 },
+    });
+    expect(report.auxiliaryUsage?.['decide']?.costUSD).toBeCloseTo(0.01);
+  });
+
+  it('returns the fallback instead of throwing when a decision fails or its answer does not parse', async () => {
+    runtimeMock.runAuxiliary
+      .mockResolvedValueOnce({ success: false, error: 'No JSON found in response', usage: usage(0.01) })
+      .mockResolvedValueOnce({ success: true, data: { kind: { probabilities: { source: 'high' } } }, usage: usage(0.01) })
+      .mockRejectedValueOnce(new Error('socket hang up'))
+      .mockResolvedValueOnce({ success: false, error: 'No JSON found in response', usage: usage(0.01) });
+    const questions = { kind: choice('What kind of file is this?', { source: 'Hand-written code', generated: 'Tool output' }) };
+    const decisions: unknown[] = [];
+    const plugin = defineWardenPlugin({
+      name: 'decider',
+      async review(_pr, warden) {
+        for (let i = 0; i < 3; i++) decisions.push(await warden.decide({ state: 'a.ts', questions, fallback: { kind: 'source' } }));
+        await expect(warden.decide({ state: 'a.ts', questions })).rejects.toThrow('warden.decide failed');
+        return { findings: [] };
+      },
+    });
+
+    await runReviewer(plugin, context, { parallel: false, verifyFindings: false });
+
+    const fallback = {
+      fallback: true,
+      answers: { kind: { type: 'choice', choice: 'source', probabilities: { source: 1, generated: 0 }, confidence: 0 } },
+    };
+    expect(decisions).toEqual([fallback, fallback, fallback]);
+  });
+
+  it('rejects a malformed decision before calling the model', async () => {
+    const plugin = defineWardenPlugin({
+      name: 'decider',
+      async review(_pr, warden) {
+        await expect(warden.decide({ state: 'a.ts', questions: {} })).rejects.toThrow('at least one question');
+        await expect(
+          warden.decide({ state: 'a.ts', questions: { kind: choice('Which?', { only: 'One label' }) }, fallback: { kind: 'only' } })
+        ).rejects.toThrow('at least two labels');
+        await expect(
+          warden.decide({ state: 'a.ts', questions: { risky: noul('Risky') }, fallback: { risky: 2 } })
+        ).rejects.toThrow('fallback for "risky"');
+        return { findings: [] };
+      },
+    });
+
+    await runReviewer(plugin, context, { verifyFindings: false });
+
+    expect(runtimeMock.runAuxiliary).not.toHaveBeenCalled();
+  });
+
+  it('stops the run when a decision fails on the model login, even with a fallback', async () => {
+    runtimeMock.runAuxiliary.mockResolvedValue({ success: false, error: 'invalid x-api-key', usage: usage(0) });
+    const plugin = defineWardenPlugin({
+      name: 'decider',
+      async review(_pr, warden) {
+        await warden.decide({ state: 'a.ts', questions: { risky: noul('Risky') }, fallback: { risky: 1 } });
+        return { findings: [] };
+      },
+    });
+
+    await expect(runReviewer(plugin, context)).rejects.toThrow('Authentication');
+  });
+
+  it('stops the run when a plugin uses a malformed model name, even with a fallback', async () => {
+    const plugin = defineWardenPlugin({
+      name: 'decider',
+      async review(_pr, warden) {
+        await warden.decide({ state: 'a.ts', questions: { risky: noul('Risky') }, fallback: { risky: 1 }, model: 'not-a-selector' });
+        return { findings: [] };
+      },
+    });
+
+    await expect(runReviewer(plugin, context)).rejects.toMatchObject({ name: 'InvalidPiModelSelectorError' });
+    expect(runtimeMock.runAuxiliary).not.toHaveBeenCalled();
+  });
+
   it('caps agent turns at the configured limit and reports what the reviewer spent', async () => {
     runtimeMock.runAuxiliary.mockResolvedValue({ success: true, data: { answer: 'yes' }, usage: usage(0.01) });
     runtimeMock.runSkill.mockResolvedValue({
@@ -531,6 +665,31 @@ describe('runReviewer', () => {
     expect(codes).toEqual(['provider_unavailable', 'aborted']);
     expect(circuitBreaker.recordFailure).toHaveBeenCalledWith('provider_unavailable', expect.stringContaining('overloaded'));
     expect(runtimeMock.runAuxiliary).toHaveBeenCalledTimes(2);
+  });
+
+  it('resets the stop switch count when an auxiliary call succeeds between provider outages', async () => {
+    const circuitBreaker = new ProviderFailureCircuitBreaker({ maxConsecutiveProviderFailures: 2 });
+    const outage = { success: false, error: '529 overloaded_error', usage: usage(0) };
+    runtimeMock.runAuxiliary
+      .mockResolvedValueOnce(outage)
+      .mockResolvedValueOnce({ success: true, data: { answer: 'yes' }, usage: usage(0) })
+      .mockResolvedValueOnce(outage);
+    const results: unknown[] = [];
+    const plugin = defineWardenPlugin({
+      name: 'decider',
+      async review(_pr, warden) {
+        const request = { state: 'a.ts', questions: { risky: noul('Risky') }, fallback: { risky: 1 } };
+        results.push((await warden.decide(request)).fallback);
+        results.push(await warden.ask('Worth a look?'));
+        results.push((await warden.decide(request)).fallback);
+        return { findings: [] };
+      },
+    });
+
+    await runReviewer(plugin, context, { parallel: false, circuitBreaker });
+
+    expect(results).toEqual([true, 'yes', true]);
+    expect(circuitBreaker.reason).toBeUndefined();
   });
 
   it('reports agent failures with their real cause and trips the stop switch', async () => {
