@@ -16380,6 +16380,8 @@ var external_node_path_ = __webpack_require__(76760);
 var external_node_util_ = __webpack_require__(57975);
 // EXTERNAL MODULE: ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/schemas.js + 7 modules
 var schemas = __webpack_require__(51737);
+// EXTERNAL MODULE: ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/core/json-schema-processors.js
+var json_schema_processors = __webpack_require__(9214);
 // EXTERNAL MODULE: ./src/skills/loader.ts
 var loader = __webpack_require__(34691);
 // EXTERNAL MODULE: ./src/triggers/matcher.ts
@@ -16400,9 +16402,12 @@ var extract = __webpack_require__(29709);
 var sdk_retry = __webpack_require__(2022);
 // EXTERNAL MODULE: ./src/sdk/runtimes/index.ts + 1 modules
 var runtimes = __webpack_require__(23473);
+// EXTERNAL MODULE: ./src/sdk/runtimes/model-selectors.ts
+var model_selectors = __webpack_require__(85286);
 // EXTERNAL MODULE: ./src/sdk/types.ts
 var sdk_types = __webpack_require__(88973);
 ;// CONCATENATED MODULE: ./src/sdk/reviewer/toolkit.ts
+
 
 
 
@@ -16439,6 +16444,19 @@ function emptyLedger() {
     };
 }
 const AnswerSchema = schemas/* object */.Ikc({ answer: schemas/* string */.YjP() });
+/**
+ * The schema the runtime asks with for a structured `warden.ask`. It accepts
+ * any JSON, since the caller's `parse` checks the answer. A zod schema, from
+ * any copy of zod 4, is shown to the model as JSON Schema.
+ */
+function questionSchema(schema) {
+    try {
+        return schemas/* unknown */.L5J().meta(json_schema_processors/* toJSONSchema */.bl(schema));
+    }
+    catch {
+        return schemas/* unknown */.L5J();
+    }
+}
 /** Error codes for agent runs that did not succeed. Other statuses are `sdk_error`. */
 const AGENT_STATUS_CODES = {
     turn_limit: 'max_turns',
@@ -16446,6 +16464,8 @@ const AGENT_STATUS_CODES = {
     auth_error: 'auth_failed',
     aborted: 'aborted',
 };
+/** Errors that end the whole run, so `warden.ask` throws them even with a fallback. */
+const STOP_CODES = new Set(['auth_failed', 'invalid_model_selector']);
 const MAX_SEARCH_MATCHES = 200;
 const MAX_READ_BYTES = 1_048_576;
 const SEARCH_MAX_BUFFER = 16 * 1024 * 1024;
@@ -16589,6 +16609,57 @@ function createToolkit(input) {
         if (runner.abortController?.signal.aborted)
             throw new errors/* SkillRunnerError */.cy('Review aborted', { code: 'aborted' });
     };
+    const ask = ((question, options = {}) => {
+        const { schema, fallback, kind = 'ask' } = options;
+        const attributes = { 'warden.plugin.name': plugin.name, 'warden.ask.kind': kind, 'warden.ask.structured': schema !== undefined };
+        return sentry/* Sentry.startSpan */.sQ.startSpan({ op: 'reviewer.ask', name: `ask ${kind}`, attributes }, async (span) => {
+            try {
+                const data = await recordingProviderFailures(async () => {
+                    const model = options.model ?? runner.auxiliaryModel;
+                    // Preflight checks the configured models, not a plugin's own `model`. Check it here, so a bad
+                    // name stops the run as `invalid_model_selector` instead of turning into the fallback.
+                    if (runtimeName === 'pi' && options.model && !(0,model_selectors/* isPiModelSelector */.E_)(options.model)) {
+                        throw new model_selectors/* InvalidPiModelSelectorError */.n1({ specName: plugin.name, option: 'auxiliaryModel', model: options.model });
+                    }
+                    const result = await queued(async () => {
+                        // Check again once a slot opens: the run may have stopped while this call waited.
+                        throwIfStopped();
+                        return (0,runtimes/* getRuntime */.fr)(runtimeName).runAuxiliary({
+                            task: 'reviewer_ask',
+                            agentName: plugin.name,
+                            apiKey: runner.apiKey,
+                            prompt: question,
+                            schema: schema ? questionSchema(schema) : AnswerSchema,
+                            model,
+                            effort: options.effort ?? runner.auxiliaryEffort,
+                            maxRetries: runner.auxiliaryMaxRetries,
+                        });
+                    });
+                    ledger.auxiliaryUsage.push({ agent: 'ask', usage: result.usage, model, runtime: runtimeName });
+                    if (!result.success) {
+                        if ((0,errors/* isAuthenticationErrorMessage */.Ip)(result.error)) {
+                            throw new errors/* WardenAuthenticationError */.Aq(undefined, { runtime: runtimeName });
+                        }
+                        const code = (0,errors/* isProviderUnavailableMessage */.B6)(result.error) ? 'provider_unavailable' : 'sdk_error';
+                        throw new errors/* SkillRunnerError */.cy(`warden.ask failed: ${result.error}`, { code });
+                    }
+                    // The provider answered, so earlier outages are no longer consecutive.
+                    runner.circuitBreaker?.recordSuccess();
+                    return result.data;
+                });
+                return schema ? schema.parse(data) : data.answer;
+            }
+            catch (error) {
+                const { code, message } = (0,errors/* classifyError */.fe)(error);
+                const stopped = STOP_CODES.has(code) || runner.circuitBreaker?.reason || runner.abortController?.signal.aborted;
+                if (fallback === undefined || stopped)
+                    throw error;
+                sentry/* logger */.vF.warn(`warden.ask (${kind}) for ${plugin.name} returned its fallback: ${(0,errors/* sanitizeErrorMessage */.$w)(message)}`);
+                span.setAttribute('warden.ask.fallback', true);
+                return fallback;
+            }
+        });
+    });
     return {
         options: input.options,
         models,
@@ -16653,34 +16724,7 @@ function createToolkit(input) {
             }
             return { matches, truncated };
         },
-        ask(question, options = {}) {
-            return recordingProviderFailures(async () => {
-                const model = options.model ?? runner.auxiliaryModel;
-                const result = await queued(async () => {
-                    // Check again once a slot opens: the run may have stopped while this call waited.
-                    throwIfStopped();
-                    return (0,runtimes/* getRuntime */.fr)(runtimeName).runAuxiliary({
-                        task: 'reviewer_ask',
-                        agentName: plugin.name,
-                        apiKey: runner.apiKey,
-                        prompt: question,
-                        schema: AnswerSchema,
-                        model,
-                        effort: options.effort ?? runner.auxiliaryEffort,
-                        maxRetries: runner.auxiliaryMaxRetries,
-                    });
-                });
-                ledger.auxiliaryUsage.push({ agent: 'ask', usage: result.usage, model, runtime: runtimeName });
-                if (!result.success) {
-                    if ((0,errors/* isAuthenticationErrorMessage */.Ip)(result.error)) {
-                        throw new errors/* WardenAuthenticationError */.Aq(undefined, { runtime: runtimeName });
-                    }
-                    const code = (0,errors/* isProviderUnavailableMessage */.B6)(result.error) ? 'provider_unavailable' : 'sdk_error';
-                    throw new errors/* SkillRunnerError */.cy(`warden.ask failed: ${result.error}`, { code });
-                }
-                return result.data.answer;
-            });
-        },
+        ask,
         async runAgent(prompt, options = {}) {
             return sentry/* Sentry.startSpan */.sQ.startSpan({ op: 'reviewer.run_agent', name: `run agent ${plugin.name}`, attributes: { 'warden.plugin.name': plugin.name } }, () => queued(() => recordingProviderFailures(async () => {
                 const runtime = (0,runtimes/* getRuntime */.fr)(runtimeName);

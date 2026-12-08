@@ -41,6 +41,10 @@ experiments are not built yet.
 - Budgets belong where model calls happen, not on the plugin as a whole. See
   [Budgets](#budgets).
 - Plugins run on schedule triggers. See [Schedule runs](#schedule-runs).
+- There is one way to ask the auxiliary model a question: `warden.ask`.
+  With a `schema` it returns a parsed answer, and with a `fallback` it
+  returns that instead of throwing. Questions about many things, such as
+  every file, go in one call.
 
 ## Naming
 
@@ -94,8 +98,12 @@ export default defineWardenPlugin({
     const findings = [];
     for (const file of pr.files) {
       if (warden.options.quickCheck) {
-        const answer = await warden.ask(`Could ${file.path} have a security bug? Answer yes or no.`);
-        if (!answer.toLowerCase().startsWith('yes')) continue;
+        const { risky } = await warden.ask(`Could the changes to ${file.path} have a security bug?`, {
+          schema: z.object({ risky: z.boolean() }),
+          // What to use when the model fails or its answer does not parse.
+          fallback: { risky: true },
+        });
+        if (!risky) continue;
       }
       const hunks = file.hunks.filter((hunk) => !hunk.reviewedBefore && this.select(hunk, file));
       for (const slice of await this.slice(file, hunks, warden)) {
@@ -173,7 +181,7 @@ every hunk and decides for itself.
 |--------|------|
 | `warden.readFile(path)` | reads a file at the head commit: `{ ok: true, text }`, or `{ ok: false, reason }` when it is missing, ignored, outside the repo, or too large |
 | `warden.search(text)` | finds lines with `text` at the head commit, within the ignore rules: `{ matches, truncated }` |
-| `warden.ask(question, options)` | asks a model one question, with no tools |
+| `warden.ask(question, options)` | asks a model one question, with no tools, and returns its answer as text, or parsed with `options.schema` |
 | `warden.runAgent(prompt, options)` | runs a prompt as an agent that can read the repo |
 | `warden.slice(file, hunks)` | splits big hunks and joins nearby small ones, the way Warden does for skills |
 | `warden.runSkill(skill, slice)` | reviews one slice with a skill's agent, the way Warden does for skills, and says whether it was `reviewed`, `skipped`, or `failed` |
@@ -209,6 +217,26 @@ every hunk and decides for itself.
   the agent's final answer as text. Both throw when the model call fails,
   after Warden's retries. Auth and provider failures also count toward the
   run's stop switch, the same as for skills.
+- `warden.ask` takes optional `model`, `effort`, `schema`, `fallback`, and
+  `kind`:
+  - With `schema`, anything with a `parse` method, the model answers in
+    JSON and `ask` returns what `parse` returns. A zod 4 schema is shown to
+    the model as JSON Schema. For any other schema, the question describes
+    the shape.
+  - With `fallback`, `ask` returns it instead of throwing when the call
+    fails or the answer does not parse. It still throws when the whole run
+    must stop: a wrong model login, a bad model name, an abort, or the stop
+    switch. A plugin's own `model` is checked when it asks, since preflight
+    checks only the configured models.
+  - A successful call resets the stop switch's count of provider failures
+    in a row, the same as an agent run.
+  - Each call gets a `reviewer.ask` span with `warden.ask.kind` (from
+    `kind`, default `ask`) and `warden.ask.structured`, plus
+    `warden.ask.fallback` when it fell back. Its cost goes to `spent()` and
+    the report under `ask`.
+  - There is no separate call for many questions. A plugin that asks about
+    many things puts them in one question, with a schema that returns one
+    entry each.
 - Errors are loud. A tool returns a result with a reason for normal outcomes,
   such as a missing file, and throws for real failures, such as git failing
   or hunks that did not come from `pr.files`. Warden logs findings it drops
@@ -329,6 +357,8 @@ reviewer's findings before Warden sees them:
 5. **Docs** (getsentry/warden#629): the plugins page on the docs site.
 6. **Experiments.** Each is a variant of one of those reviewers (see
    [Planned experiments](#planned-experiments)).
+7. **Structured answers** (getsentry/warden#634). `schema`, `fallback`, and
+   `kind` for `warden.ask`. No change in how reviews run.
 
 ## Configuration
 

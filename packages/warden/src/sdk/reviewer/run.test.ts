@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { defineWardenPlugin, type ReviewFile, type RunSkillResult, type WardenToolkit } from '@sentry/warden-plugin-api';
 import type { EventContext, FileChange } from '../../types/index.js';
 import type { HunkWithContext } from '../../diff/index.js';
@@ -11,6 +12,7 @@ import { clearFileCache } from '../../diff/index.js';
 import { incompleteReason } from '../../action/incremental.js';
 import type { Runtime } from '../runtimes/index.js';
 import { reviewWith, runReviewer } from './run.js';
+import { ProviderFailureCircuitBreaker } from '../circuit-breaker.js';
 
 const analyzeHunkMock = vi.hoisted(() => vi.fn());
 const runtimeMock = vi.hoisted(() => ({ runSkill: vi.fn(), runAuxiliary: vi.fn(), runSynthesis: vi.fn() }));
@@ -374,6 +376,64 @@ describe('runReviewer', () => {
     expect(lines).toEqual(['checked { files: 2 }']);
   });
 
+  it('parses a structured answer, and returns the fallback instead of throwing when the call fails or the answer does not parse', async () => {
+    runtimeMock.runAuxiliary
+      .mockResolvedValueOnce({ success: true, data: { score: 3 }, usage: usage(0.01) })
+      .mockResolvedValueOnce({ success: true, data: { score: 'high' }, usage: usage(0.01) })
+      .mockResolvedValueOnce({ success: false, error: 'No JSON found in response', usage: usage(0.02) })
+      .mockRejectedValueOnce(new Error('socket hang up'))
+      .mockResolvedValueOnce({ success: true, data: { score: 'high' }, usage: usage(0.01) })
+      .mockResolvedValueOnce({ success: true, data: { yes: true }, usage: usage(0.01) });
+    const Score = z.object({ score: z.number() });
+    const answers: unknown[] = [];
+    const plugin = defineWardenPlugin({
+      name: 'scorer',
+      async review(_pr, warden) {
+        for (let i = 0; i < 4; i++) answers.push(await warden.ask('Score this.', { schema: Score, fallback: { score: 0 }, kind: 'probe' }));
+        await expect(warden.ask('Score this.', { schema: Score })).rejects.toThrow();
+        // Any object with `parse` works; the question has to describe the shape.
+        answers.push(await warden.ask('Answer {"yes": boolean}.', { schema: { parse: (value) => (value as { yes: boolean }).yes } }));
+        return { findings: [] };
+      },
+    });
+
+    const report = await runReviewer(plugin, context, { auxiliaryModel: 'm-aux', verifyFindings: false });
+
+    expect(answers).toEqual([{ score: 3 }, { score: 0 }, { score: 0 }, { score: 0 }, true]);
+    const calls = runtimeMock.runAuxiliary.mock.calls.map((call) => call[0]);
+    expect(calls[0]).toMatchObject({ task: 'reviewer_ask', agentName: 'scorer', model: 'm-aux', prompt: 'Score this.' });
+    // The model sees a zod schema as JSON Schema.
+    expect(z.toJSONSchema(calls[0].schema)).toMatchObject({ properties: { score: { type: 'number' } }, required: ['score'] });
+    expect(z.toJSONSchema(calls[5].schema)).not.toHaveProperty('properties');
+    expect(report.auxiliaryUsage?.['ask']?.costUSD).toBeCloseTo(0.06);
+  });
+
+  it('stops the run when ask fails on the model login, even with a fallback', async () => {
+    runtimeMock.runAuxiliary.mockResolvedValue({ success: false, error: 'invalid x-api-key', usage: usage(0) });
+    const plugin = defineWardenPlugin({
+      name: 'scorer',
+      async review(_pr, warden) {
+        await warden.ask('Worth a look?', { fallback: 'yes' });
+        return { findings: [] };
+      },
+    });
+
+    await expect(runReviewer(plugin, context)).rejects.toThrow('Authentication');
+  });
+
+  it('stops the run when a plugin asks with a malformed model name, even with a fallback', async () => {
+    const plugin = defineWardenPlugin({
+      name: 'scorer',
+      async review(_pr, warden) {
+        await warden.ask('Worth a look?', { model: 'not-a-selector', fallback: 'yes' });
+        return { findings: [] };
+      },
+    });
+
+    await expect(runReviewer(plugin, context)).rejects.toMatchObject({ name: 'InvalidPiModelSelectorError' });
+    expect(runtimeMock.runAuxiliary).not.toHaveBeenCalled();
+  });
+
   it('caps agent turns at the configured limit and reports what the reviewer spent', async () => {
     runtimeMock.runAuxiliary.mockResolvedValue({ success: true, data: { answer: 'yes' }, usage: usage(0.01) });
     runtimeMock.runSkill.mockResolvedValue({
@@ -531,6 +591,28 @@ describe('runReviewer', () => {
     expect(codes).toEqual(['provider_unavailable', 'aborted']);
     expect(circuitBreaker.recordFailure).toHaveBeenCalledWith('provider_unavailable', expect.stringContaining('overloaded'));
     expect(runtimeMock.runAuxiliary).toHaveBeenCalledTimes(2);
+  });
+
+  it('resets the stop switch count when an ask succeeds between provider outages', async () => {
+    const circuitBreaker = new ProviderFailureCircuitBreaker({ maxConsecutiveProviderFailures: 2 });
+    const outage = { success: false, error: '529 overloaded_error', usage: usage(0) };
+    runtimeMock.runAuxiliary
+      .mockResolvedValueOnce(outage)
+      .mockResolvedValueOnce({ success: true, data: { answer: 'yes' }, usage: usage(0) })
+      .mockResolvedValueOnce(outage);
+    const answers: string[] = [];
+    const plugin = defineWardenPlugin({
+      name: 'asker',
+      async review(_pr, warden) {
+        for (let i = 0; i < 3; i++) answers.push(await warden.ask('Worth a look?', { fallback: 'fallback' }));
+        return { findings: [] };
+      },
+    });
+
+    await runReviewer(plugin, context, { parallel: false, circuitBreaker });
+
+    expect(answers).toEqual(['fallback', 'yes', 'fallback']);
+    expect(circuitBreaker.reason).toBeUndefined();
   });
 
   it('reports agent failures with their real cause and trips the stop switch', async () => {

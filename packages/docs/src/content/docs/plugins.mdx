@@ -87,8 +87,12 @@ export default defineWardenPlugin({
     const findings = [];
     for (const file of pr.files) {
       if (warden.options.quickCheck) {
-        const answer = await warden.ask(`Could ${file.path} have a security bug? Answer yes or no.`);
-        if (!answer.toLowerCase().startsWith('yes')) continue;
+        const { risky } = await warden.ask(`Could the changes to ${file.path} have a security bug?`, {
+          schema: z.object({ risky: z.boolean() }),
+          // What to use when the model fails or its answer does not parse.
+          fallback: { risky: true },
+        });
+        if (!risky) continue;
       }
       const hunks = file.hunks.filter((hunk) => !hunk.reviewedBefore && this.select(hunk, file));
       for (const slice of await this.slice(file, hunks, warden)) {
@@ -119,7 +123,7 @@ Write hooks as methods, not arrow functions, so `this` is the plugin. A plugin d
 | Member | Does |
 | --- | --- |
 | `readFile(path)`, `search(text)` | read the repo at the head commit, within the ignore rules |
-| `ask(question)` | ask a model one question, with no tools |
+| `ask(question, options)` | ask a model one question, with no tools, and get text or a parsed answer back |
 | `runAgent(prompt)` | run a prompt as an agent that can read the repo |
 | `slice(file, hunks)` | the default `slice` |
 | `runSkill(skill, slice)` | the default `reviewSlice`: review one slice with a skill, and say whether it was `reviewed`, `skipped`, or `failed` |
@@ -130,6 +134,14 @@ Write hooks as methods, not arrow functions, so `this` is the plugin. A plugin d
 | `models`, `settings` | the model and shared settings that apply to this reviewer |
 
 A plugin returns `{ findings }`, in the same shape skills produce.
+
+`ask` uses the cheaper model from `warden.models.auxiliary` unless `model` says otherwise. Its options:
+
+- `schema` asks for a JSON answer, and `ask` returns what `schema.parse` returns. A zod schema is shown to the model as JSON Schema. With any other object that has `parse`, describe the JSON shape in the question.
+- `fallback` is what `ask` returns when the model call fails or the answer does not parse, instead of throwing. Pick the safe answer. `ask` still throws when the whole run must stop, such as a wrong model login.
+- `kind` names the question in traces.
+
+To ask about many things, such as every file, put them in one question and have the schema return one entry each. That is one call instead of many.
 
 ## Budgets
 

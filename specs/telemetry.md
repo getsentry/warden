@@ -249,6 +249,19 @@ A plugin reviewer gets one `skill.run` span named after the plugin. Each
 `warden.runAgent` call adds a `reviewer.run_agent` span. Skill metrics are
 emitted once, for the reviewer, so its cost is not counted twice.
 
+### `reviewer.ask`
+
+One span per `warden.ask` call, named `ask <kind>`. Its model call is a
+child `gen_ai.invoke_agent` span with `warden.ai.task` set to
+`reviewer_ask`.
+
+| Attribute | Type | When set |
+|-----------|------|----------|
+| `warden.plugin.name` | string | Creation |
+| `warden.ask.kind` | string | Creation. The plugin's `kind`, or `ask` |
+| `warden.ask.structured` | boolean | Creation. True when the call passed a `schema` |
+| `warden.ask.fallback` | boolean | When the call failed or the answer did not parse, and `ask` returned the plugin's `fallback` |
+
 ### `skill.analyze_file`
 
 The parent `skill.run` span carries `gen_ai.agent.name` for every run and

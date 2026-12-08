@@ -156,10 +156,23 @@ export interface ReviewSlice {
   lines: readonly string[];
 }
 
-/** Model settings for `warden.ask`. Unset fields use `warden.models.auxiliary`. */
-export interface AskOptions {
+/** Settings for `warden.ask`. Unset model fields use `warden.models.auxiliary`. */
+export interface AskOptions<Answer = string> {
   model?: string;
   effort?: Effort;
+  /**
+   * Ask for a JSON answer and return what `schema.parse` returns, instead of
+   * text. Warden shows the model a zod schema as JSON Schema. For any other
+   * schema, describe the JSON shape in the question.
+   */
+  schema?: OptionsSchema<Answer>;
+  /**
+   * Returned instead of throwing when the model call fails or its answer does
+   * not parse. `ask` still throws when the whole run must stop.
+   */
+  fallback?: Answer;
+  /** Short name for the question in traces, such as `quick_check`. */
+  kind?: string;
 }
 
 /** Model settings for `warden.runAgent`. Unset fields use `warden.models.agent`. */
@@ -202,8 +215,14 @@ export interface WardenToolkit<Options = undefined> {
   readFile(path: string): Promise<ReadFileResult>;
   /** Find lines that contain `text` at the head commit, skipping ignored files. Throws when git fails. */
   search(text: string): Promise<SearchResult>;
-  /** Ask a model one question with no tools, and get its answer as text. */
-  ask(question: string, options?: AskOptions): Promise<string>;
+  /**
+   * Ask a model one question with no tools. Returns the answer as text, or,
+   * with `schema`, the parsed answer. Throws when the call fails or the answer
+   * does not parse, unless `fallback` is set. Always throws when the whole run
+   * must stop, such as when the model login is wrong or the run was aborted.
+   */
+  ask(question: string, options?: Omit<AskOptions, 'schema'>): Promise<string>;
+  ask<Answer>(question: string, options: AskOptions<Answer> & { schema: OptionsSchema<Answer> }): Promise<Answer>;
   /** Run a prompt as an agent that can read the repo, and get its final answer as text. */
   runAgent(prompt: string, options?: AgentOptions): Promise<string>;
   /**
@@ -253,7 +272,7 @@ export interface ReviewResult {
   covered?: readonly ReviewFile[];
 }
 
-/** Anything with a `parse` method, such as a zod schema. */
+/** Anything with a `parse` method, such as a zod schema. Checks plugin options and `warden.ask` answers. */
 export interface OptionsSchema<Options> {
   parse(input: unknown): Options;
 }
