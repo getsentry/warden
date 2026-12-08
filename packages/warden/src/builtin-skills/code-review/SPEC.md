@@ -2,7 +2,7 @@
 
 ## Intent
 
-The `code-review` skill is Warden's broad default correctness reviewer. It gives teams a highly adversarial bug-finding pass for code changes without turning into style, architecture, security, or best-practice commentary.
+The `code-review` skill is Warden's broad default correctness reviewer. It gives teams a focused bug-finding pass for code changes without turning into style, architecture, security, or best-practice commentary. It follows the same shape as `security-review`: categories, a finding bar, a bounded investigation with a stop rule, and an explicit list of what not to report.
 
 It should catch real regressions and production defects while preferring no finding over speculative review feedback.
 
@@ -71,7 +71,7 @@ Data that must not be stored:
 
 ## Reference Architecture
 
-- `SKILL.md` contains the runtime contract, adversarial review loop, category table, severity rubric, exclusions, and reference routing.
+- `SKILL.md` contains the finding requirements, investigation process, stop rule, category table, severity rubric, exclusions, and reference routing.
 - `SOURCES.md` contains synthesis notes, coverage status, and maintenance gaps.
 - `references/` contains language and workflow-specific correctness notes with false-positive controls.
 - `references/evidence/` is unused until concrete positive and negative review examples are collected.
@@ -92,7 +92,8 @@ Data that must not be stored:
   - A test or golden fixture that locks in broken shipped behavior should be scored by the shipped behavior's blast radius, not by the file type.
   - A type-safe or schema-validated path should not be reported as a runtime bug.
 - Acceptance gates:
-  - Findings require trigger, expected behavior, actual behavior, and impact.
+  - Findings require the changed behavior, a trigger, the broken expectation, and impact.
+  - The investigation stays within the change's reach and stops once the direct dependents are checked.
   - `SKILL.md` stays concise enough to scan.
   - Language-specific examples stay in references.
   - Security and style findings stay out of scope.
