@@ -463,6 +463,9 @@ export async function analyzeHunk(
           // Extract usage from the result, regardless of success/error status
           const usage = resultMessage.usage;
           accumulatedUsage.push(usage);
+          if (resultMessage.numTurns !== undefined) {
+            span.setAttribute('warden.sdk.num_turns', resultMessage.numTurns);
+          }
 
           // Shows how often a run limit, not the agent, ended a review.
           const wrapUp = resultMessage.status === 'turn_limit' ? 'exhausted' : resultMessage.wrapUp?.stage;

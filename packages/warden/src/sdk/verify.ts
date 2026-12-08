@@ -19,6 +19,7 @@ import {
 } from './runtimes/index.js';
 import type { FindingProcessingEvent } from './types.js';
 import { runPool } from '../utils/index.js';
+import { Sentry } from '../sentry.js';
 import {
   buildChangedFilesSection,
   buildJsonOutputSection,
@@ -271,61 +272,77 @@ export async function verifyFindings(
         return keepFindingAfterInterruptedVerification(finding);
       }
 
-      try {
-        const { result, authError } = await runtime.runSkill({
-          apiKey: options.apiKey,
-          systemPrompt,
-          userPrompt: buildVerificationUserPrompt(finding, options.prContext),
-          repoPath: options.repoPath,
-          skillName: `${options.skill.name}:verification`,
-          skillRoot: options.skill.rootDir,
-          options: {
-            model: options.model,
-            maxTurns: options.maxTurns,
-            effort: options.effort,
-            abortController: options.abortController,
-          },
-          tools: options.skill.tools,
-          providerOptions: getRuntimeProviderOptions(runtimeName, {
-            pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
-          }),
-        });
+      // The finding id joins this span to `fix_eval.evaluate`; path and line
+      // join it to the `skill.analyze_hunk` that produced the candidate.
+      return Sentry.startSpan({
+        op: 'skill.verify_finding',
+        name: `verify finding ${finding.id}`,
+        attributes: {
+          'gen_ai.agent.name': options.skill.name,
+          'warden.finding.id': finding.id,
+          ...(finding.location
+            ? { 'code.file.path': finding.location.path, 'code.line.number': finding.location.startLine }
+            : {}),
+        },
+      }, async (span) => {
+        try {
+          const { result, authError } = await runtime.runSkill({
+            apiKey: options.apiKey,
+            systemPrompt,
+            userPrompt: buildVerificationUserPrompt(finding, options.prContext),
+            repoPath: options.repoPath,
+            skillName: `${options.skill.name}:verification`,
+            skillRoot: options.skill.rootDir,
+            options: {
+              model: options.model,
+              maxTurns: options.maxTurns,
+              effort: options.effort,
+              abortController: options.abortController,
+            },
+            tools: options.skill.tools,
+            providerOptions: getRuntimeProviderOptions(runtimeName, {
+              pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
+            }),
+          });
 
-        throwIfAuthenticationFailure(authError, result, runtimeName);
+          throwIfAuthenticationFailure(authError, result, runtimeName);
 
-        const verdict = result?.status === 'success'
-          ? parseVerificationVerdict(result.text)
-          : null;
-        const next = applyVerdict(finding, verdict);
-        notifyVerdict(options, finding, verdict, next);
-        const rejectionReason = verdict?.verdict === 'reject'
-          ? (verdict.reason ?? 'No reason provided').slice(0, MAX_REJECTION_REASON_LENGTH)
-          : undefined;
-        return { finding: next ?? undefined, usage: result?.usage, rejectionReason };
-      } catch (error) {
-        if (isAbortRequested(error, options.abortController)) {
-          return keepFindingAfterInterruptedVerification(finding);
+          const verdict = result?.status === 'success'
+            ? parseVerificationVerdict(result.text)
+            : null;
+          span.setAttribute('warden.verification.verdict', verdict?.verdict ?? 'none');
+          const next = applyVerdict(finding, verdict);
+          notifyVerdict(options, finding, verdict, next);
+          const rejectionReason = verdict?.verdict === 'reject'
+            ? (verdict.reason ?? 'No reason provided').slice(0, MAX_REJECTION_REASON_LENGTH)
+            : undefined;
+          return { finding: next ?? undefined, usage: result?.usage, rejectionReason };
+        } catch (error) {
+          if (isAbortRequested(error, options.abortController)) {
+            return keepFindingAfterInterruptedVerification(finding);
+          }
+
+          if (error instanceof WardenAuthenticationError) {
+            throw error;
+          }
+
+          if (isSubprocessError(error)) {
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            throw new WardenAuthenticationError(
+              `Claude Code subprocess failed (${errorMessage}).\n` +
+              `This usually means the claude CLI cannot run in this environment.`,
+              { cause: error }
+            );
+          }
+
+          if (isAuthenticationError(error)) {
+            throw new WardenAuthenticationError(undefined, { runtime: runtimeName, cause: error });
+          }
+
+          span.setAttribute('warden.verification.verdict', 'error');
+          return { finding };
         }
-
-        if (error instanceof WardenAuthenticationError) {
-          throw error;
-        }
-
-        if (isSubprocessError(error)) {
-          const errorMessage = error instanceof Error ? error.message : String(error);
-          throw new WardenAuthenticationError(
-            `Claude Code subprocess failed (${errorMessage}).\n` +
-            `This usually means the claude CLI cannot run in this environment.`,
-            { cause: error }
-          );
-        }
-
-        if (isAuthenticationError(error)) {
-          throw new WardenAuthenticationError(undefined, { runtime: runtimeName, cause: error });
-        }
-
-        return { finding };
-      }
+      });
     }
   );
 
