@@ -2196,6 +2196,57 @@ describe('plugins config', () => {
     expect(result.error?.issues.map((issue) => issue.message).join('\n')).toContain(message);
   });
 
+  it('uses a base config plugin over a repo skill of the same name', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'warden-config-'));
+    const warnings: string[] = [];
+
+    try {
+      mkdirSync(join(tempDir, '.warden-org'));
+      writeFileSync(
+        join(tempDir, '.warden-org', 'warden.toml'),
+        [
+          'version = 1',
+          '',
+          '[plugins.security-review]',
+          '',
+          '[[plugins.security-review.triggers]]',
+          'type = "pull_request"',
+          'actions = ["opened"]',
+          '',
+        ].join('\n')
+      );
+      writeFileSync(
+        join(tempDir, 'warden.toml'),
+        [
+          'version = 1',
+          '',
+          '[[skills]]',
+          'name = "security-review"',
+          'paths = ["src/**"]',
+          '',
+          '[[skills]]',
+          'name = "repo-only"',
+          '',
+        ].join('\n')
+      );
+
+      const layered = loadLayeredWardenConfig(tempDir, {
+        baseConfigPath: '.warden-org/warden.toml',
+        configPath: 'warden.toml',
+        onWarning: (message) => warnings.push(message),
+      });
+
+      expect(Object.keys(layered.config.plugins ?? {})).toEqual(['security-review']);
+      expect(layered.config.skills.map((skill) => skill.name)).toEqual(['repo-only']);
+      expect(warnings).toEqual([
+        'Skill "security-review" is defined in both .warden-org/warden.toml and warden.toml. ' +
+        'Using the base config plugin and ignoring the repo config duplicate.',
+      ]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it('runs only plugins the base config names when a base config is in use', () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'warden-config-'));
     const warnings: string[] = [];
