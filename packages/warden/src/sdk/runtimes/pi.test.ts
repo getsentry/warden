@@ -7,7 +7,9 @@ import {
   SettingsManager,
   createAgentSession,
 } from '@earendil-works/pi-coding-agent';
+import { defineWardenPlugin } from '@sentry/warden-plugin-api';
 import { piRuntime } from './pi.js';
+import { runReviewer } from '../reviewer/run.js';
 import { mergeCrossLocationFindings } from '../extract.js';
 import { consolidateBatchFindings, deduplicateFindings, findingToExistingComment } from '../../output/dedup.js';
 import { FindingSchema } from '../../types/index.js';
@@ -19,7 +21,7 @@ import {
 } from '../offline.js';
 import { Sentry } from '../../sentry.js';
 import { startTraceRecorder, withTraceRecorder } from '../../sentry-trace.js';
-import type { TraceSpan } from '../../types/index.js';
+import type { EventContext, TraceSpan } from '../../types/index.js';
 
 const piMocks = vi.hoisted(() => {
   const model: {
@@ -616,6 +618,68 @@ describe('piRuntime.runSkill', () => {
         wrapUp: { stage: 'final_turn', limit: 'turns' },
         numTurns: 3,
       });
+    });
+
+    it("gives a plugin's runAgent the final answer turn at its maxTurns", async () => {
+      piMocks.session.prompt.mockImplementation(async () => {
+        emitTurn(toolUseMessage);
+        emitTurn(toolUseMessage);
+        emitTurn(assistantMessage({ content: [{ type: 'text', text: 'the auth check is missing' }] }));
+        piMocks.listeners[0]?.({ type: 'agent_end', messages: [] });
+      });
+      const answers: string[] = [];
+      const plugin = defineWardenPlugin({
+        name: 'explorer',
+        async review(_pr, warden) {
+          answers.push(await warden.runAgent('Look around', { maxTurns: 2 }));
+          return { findings: [] };
+        },
+      });
+      const context: EventContext = {
+        eventType: 'pull_request',
+        action: 'opened',
+        repository: { owner: 'o', name: 'r', fullName: 'o/r', defaultBranch: 'main' },
+        repoPath: '/repo',
+        pullRequest: {
+          number: 1,
+          title: 'Test PR',
+          body: '',
+          author: 'test',
+          baseBranch: 'main',
+          headBranch: 'feature',
+          headSha: 'head',
+          baseSha: 'base',
+          files: [{ filename: 'src/app.ts', status: 'modified', additions: 1, deletions: 0, patch: '@@ -1,0 +1,1 @@\n+export const a = 1;' }],
+        },
+      };
+
+      await runReviewer(plugin, context, { runtime: 'pi', model: 'openai/gpt-test', verifyFindings: false });
+
+      expect(answers).toEqual(['the auth check is missing']);
+      expect(steeredText().at(-1)).toContain('You have reached your 2-turn budget. Do not call any more tools.');
+      expect(piMocks.session.abort).not.toHaveBeenCalled();
+    });
+
+    it('gives an auxiliary tool loop the final answer turn at maxIterations', async () => {
+      piMocks.session.prompt.mockImplementation(async () => {
+        emitTurn(toolUseMessage);
+        emitTurn(assistantMessage({ content: [{ type: 'text', text: '{"ok": true}' }] }));
+        piMocks.listeners[0]?.({ type: 'agent_end', messages: [] });
+      });
+
+      const result = await piRuntime.runAuxiliary({
+        task: 'fix_evaluation',
+        prompt: 'Return {"ok": true}',
+        schema: z.object({ ok: z.boolean() }),
+        model: 'openai/gpt-test',
+        tools: [{ name: 'fetch_file', description: 'Fetch a file', inputSchema: { type: 'object', properties: {} } }],
+        executeTool: vi.fn(async () => 'file contents'),
+        maxIterations: 1,
+      });
+
+      expect(result).toMatchObject({ success: true, data: { ok: true } });
+      expect(steeredText().at(-1)).toContain('You have reached your 1-turn budget. Do not call any more tools.');
+      expect(piMocks.session.abort).not.toHaveBeenCalled();
     });
 
     it('fails with turn_limit when the final turn returns no text', async () => {

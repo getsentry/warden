@@ -125,12 +125,11 @@ interface PiPromptOptions {
   legacyAnthropicApiKey?: string;
   toolNames: string[];
   customTools?: ToolDefinition[];
-  maxTurns?: number;
   /**
-   * Warn the agent as it nears a limit and, at the limit, give it one extra
-   * turn without tools to return its answer instead of aborting the session.
+   * Turn limit. Every run wraps up near it: the agent is warned as it nears the
+   * limit and, at the limit, gets one extra turn without tools to answer.
    */
-  wrapUpAtLimits?: boolean;
+  maxTurns?: number;
   maxTokens?: number;
   effort?: Effort;
   maxRetries?: number;
@@ -883,13 +882,10 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
           return;
         }
         // The final turn already ran and still called tools: hard stop.
-        if (wrapUp?.stage === 'final_turn' || (!options.wrapUpAtLimits && numTurns >= maxTurns)) {
+        if (wrapUp?.stage === 'final_turn') {
           hitMaxTurns = true;
           lastAssistant = event.message;
           void session?.abort();
-          return;
-        }
-        if (!options.wrapUpAtLimits) {
           return;
         }
         const headroom = limitHeadroom(numTurns, maxTurns);
@@ -1012,6 +1008,14 @@ function toolDescriptionsByName(tools: AuxiliaryTool[] | undefined): Record<stri
   return Object.keys(descriptions).length > 0 ? descriptions : undefined;
 }
 
+/** Record which limit, if any, made a run wrap up. */
+function setWrapUpAttrs(span: Span, wrapUp: WrapUp | undefined): void {
+  if (wrapUp) {
+    span.setAttribute('warden.sdk.wrap_up', wrapUp.stage);
+    span.setAttribute('warden.sdk.wrap_up.limit', wrapUp.limit);
+  }
+}
+
 async function runStructured<T>(
   request: {
     kind: 'auxiliary' | 'synthesis';
@@ -1089,6 +1093,7 @@ async function runStructured<T>(
         }
         span.setAttribute('gen_ai.response.finish_reasons', [run.lastAssistant?.stopReason ?? result.status]);
         setGenAiOutputMessagesAttr(span, result.text, run.lastAssistant?.stopReason ?? result.status);
+        setWrapUpAttrs(span, result.wrapUp);
 
         if (result.status !== 'success') {
           span.setAttribute('error.type', result.status);
@@ -1166,7 +1171,6 @@ export const piRuntime: Runtime = {
             legacyAnthropicApiKey: apiKey,
             toolNames: skillTools.toolNames,
             maxTurns,
-            wrapUpAtLimits: true,
             effort,
             maxRetries: PI_SKILL_PROVIDER_MAX_RETRIES,
             abortController,
@@ -1204,10 +1208,7 @@ export const piRuntime: Runtime = {
             if (result.numTurns !== undefined) {
               span.setAttribute('warden.sdk.num_turns', result.numTurns);
             }
-            if (result.wrapUp) {
-              span.setAttribute('warden.sdk.wrap_up', result.wrapUp.stage);
-              span.setAttribute('warden.sdk.wrap_up.limit', result.wrapUp.limit);
-            }
+            setWrapUpAttrs(span, result.wrapUp);
           }
 
           return {

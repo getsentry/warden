@@ -2009,13 +2009,10 @@ async function runPiPrompt(options) {
                     return;
                 }
                 // The final turn already ran and still called tools: hard stop.
-                if (wrapUp?.stage === 'final_turn' || (!options.wrapUpAtLimits && numTurns >= maxTurns)) {
+                if (wrapUp?.stage === 'final_turn') {
                     hitMaxTurns = true;
                     lastAssistant = event.message;
                     void session?.abort();
-                    return;
-                }
-                if (!options.wrapUpAtLimits) {
                     return;
                 }
                 const headroom = limitHeadroom(numTurns, maxTurns);
@@ -2118,6 +2115,13 @@ function toolDescriptionsByName(tools) {
         .map((tool) => [tool.name, tool.description]));
     return Object.keys(descriptions).length > 0 ? descriptions : undefined;
 }
+/** Record which limit, if any, made a run wrap up. */
+function setWrapUpAttrs(span, wrapUp) {
+    if (wrapUp) {
+        span.setAttribute('warden.sdk.wrap_up', wrapUp.stage);
+        span.setAttribute('warden.sdk.wrap_up.limit', wrapUp.limit);
+    }
+}
 async function runStructured(request) {
     const customTools = toPiCustomTools(request.tools, request.executeTool);
     const systemPrompt = toStructuredPrompt(request.kind, request.task, request.schema);
@@ -2173,6 +2177,7 @@ async function runStructured(request) {
             }
             span.setAttribute('gen_ai.response.finish_reasons', [run.lastAssistant?.stopReason ?? result.status]);
             (0,otel/* setGenAiOutputMessagesAttr */.hX)(span, result.text, run.lastAssistant?.stopReason ?? result.status);
+            setWrapUpAttrs(span, result.wrapUp);
             if (result.status !== 'success') {
                 span.setAttribute('error.type', result.status);
                 return {
@@ -2231,7 +2236,6 @@ const piRuntime = {
                     legacyAnthropicApiKey: apiKey,
                     toolNames: skillTools.toolNames,
                     maxTurns,
-                    wrapUpAtLimits: true,
                     effort,
                     maxRetries: PI_SKILL_PROVIDER_MAX_RETRIES,
                     abortController,
@@ -2268,10 +2272,7 @@ const piRuntime = {
                     if (result.numTurns !== undefined) {
                         span.setAttribute('warden.sdk.num_turns', result.numTurns);
                     }
-                    if (result.wrapUp) {
-                        span.setAttribute('warden.sdk.wrap_up', result.wrapUp.stage);
-                        span.setAttribute('warden.sdk.wrap_up.limit', result.wrapUp.limit);
-                    }
+                    setWrapUpAttrs(span, result.wrapUp);
                 }
                 return {
                     result,
