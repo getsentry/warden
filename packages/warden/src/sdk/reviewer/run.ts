@@ -17,8 +17,11 @@ export interface ReviewerRunOptions extends SkillRunnerOptions {
   pluginOptions?: unknown;
   /** Plugin package version, recorded on the trace for third-party plugins. */
   pluginVersion?: string;
-  /** Shared settings handed to the reviewer as `warden.settings`. `verification` follows `verifyFindings`. */
-  settings?: Omit<ReviewerSettings, 'verification'>;
+  /**
+   * Shared settings handed to the reviewer as `warden.settings`. `verification`
+   * follows `verifyFindings`, and `skipFileKinds` falls back to the plugin's own.
+   */
+  settings?: Omit<ReviewerSettings, 'verification' | 'skipFileKinds'> & { skipFileKinds?: ReviewerSettings['skipFileKinds'] };
   /** Trigger path filters already applied to `context`. `readFile` and `search` skip `ignorePaths`. */
   filters?: { paths?: string[]; ignorePaths?: string[] };
   /** Skills already loaded by name, such as the skill a built-in skill reviewer runs. */
@@ -185,7 +188,11 @@ export async function reviewWith(
         alwaysScan: options.alwaysScan,
       });
       const { pr } = prepared;
-      const settings: ReviewerSettings = { ...options.settings, verification: { enabled: options.verifyFindings !== false } };
+      const settings: ReviewerSettings = {
+        ...options.settings,
+        verification: { enabled: options.verifyFindings !== false },
+        skipFileKinds: options.settings?.skipFileKinds ?? plugin.skipFileKinds ?? [],
+      };
       const ledger = emptyLedger();
       const runtime = options.runtime ?? 'pi';
       const pluginBlock = (dropped: number, uncovered: number): Pick<SkillReport, 'plugin'> => options.skillReviewer

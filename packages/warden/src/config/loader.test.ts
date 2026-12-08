@@ -12,6 +12,8 @@ import {
   loadWardenConfig,
 } from './loader.js';
 import { WardenConfigSchema, type SkillConfig, type WardenConfig } from './schema.js';
+import { incrementalExternalId } from '../action/incremental.js';
+import { pluginReviewerTask } from '../plugins/loader.js';
 
 describe('resolveSkillConfigs', () => {
   const baseSkill: SkillConfig = {
@@ -2143,6 +2145,23 @@ describe('plugins config', () => {
       version: '1.4.2',
       options: { team: 'core' },
     });
+  });
+
+  it('keeps skipFileKinds on the plugin, so changing it changes the trigger and incremental keys', () => {
+    const resolve = (section: Record<string, unknown>) =>
+      resolveSkillConfigs(WardenConfigSchema.parse({ version: 1, skills: [], plugins: { 'security-review': section } }))[0];
+
+    const off = resolve({ skipFileKinds: [] });
+    const unset = resolve({});
+
+    expect(off?.plugin).toEqual({ package: '@sentry/warden-plugin-security-review', skipFileKinds: [] });
+    expect(unset?.plugin).toEqual({ package: '@sentry/warden-plugin-security-review' });
+    expect(off?.id).not.toBe(unset?.id);
+    const skill = { name: 'security-review', prompt: '' };
+    expect(incrementalExternalId(off!, skill, {}, 'main')).not.toBe(incrementalExternalId(unset!, skill, {}, 'main'));
+    expect(pluginReviewerTask({ ...off!, plugin: off!.plugin! }, { repoPath: '.' }).settings?.skipFileKinds).toEqual([]);
+    expect(pluginReviewerTask({ ...unset!, plugin: unset!.plugin! }, { repoPath: '.' }).settings?.skipFileKinds).toBeUndefined();
+    expect(() => resolve({ skipFileKinds: ['images'] })).toThrow();
   });
 
   it.each([

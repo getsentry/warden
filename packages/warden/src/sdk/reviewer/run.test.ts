@@ -350,7 +350,7 @@ describe('runReviewer', () => {
       name: 'asker',
       async review(_pr, warden) {
         expect(warden.models.agent.model).toBe('m-agent');
-        expect(warden.settings).toEqual({ failOn: 'high', verification: { enabled: false } });
+        expect(warden.settings).toEqual({ failOn: 'high', verification: { enabled: false }, skipFileKinds: [] });
         expect(await warden.ask('Could this matter?')).toBe('no');
         expect(await warden.runAgent('Look around', { system: 'Be brief.' })).toBe('looked');
         warden.log('checked', { files: 2 });
@@ -432,6 +432,53 @@ describe('runReviewer', () => {
 
     await expect(runReviewer(plugin, context)).rejects.toMatchObject({ name: 'InvalidPiModelSelectorError' });
     expect(runtimeMock.runAuxiliary).not.toHaveBeenCalled();
+  });
+
+  it('classifies the files no rule settles in one model batch, skips the kinds the plugin lists, and counts them as covered', async () => {
+    runtimeMock.runAuxiliary.mockResolvedValue({
+      success: true,
+      data: { files: [{ path: 'src/other.ts', kind: 'generated', reason: 'API client output.' }, { path: 'src/app.ts', kind: 'source', reason: 'App code.' }] },
+      usage: usage(0.01),
+    });
+    analyzeHunkMock.mockResolvedValue(hunkResult());
+    const plugin = defineWardenPlugin({ name: 'security', skill: 'security-review', skipFileKinds: ['generated'] });
+    const lines: string[] = [];
+
+    const report = await runReviewer(plugin, context, { verifyFindings: false, onLog: (line) => lines.push(line) });
+
+    expect(runtimeMock.runAuxiliary).toHaveBeenCalledTimes(1);
+    const prompt = runtimeMock.runAuxiliary.mock.calls[0]?.[0].prompt as string;
+    expect(prompt).toContain('<file path="src/app.ts"');
+    expect(prompt).toContain('<file path="src/other.ts"');
+    const reviewedFiles = new Set(analyzeHunkMock.mock.calls.map((call) => (call[1] as HunkWithContext).filename));
+    expect(reviewedFiles).toEqual(new Set(['src/app.ts']));
+    expect(lines).toContain('Classified 2 files: 0 by rules, 2 by the model in batches of 2 (source 1, generated 1)');
+    expect(lines).toContain('Skipped src/other.ts (generated, by model): API client output.');
+    expect(report.plugin?.uncoveredHunks).toBe(0);
+    expect(incompleteReason(report)).toBeUndefined();
+    expect(report.auxiliaryUsage?.['ask']?.costUSD).toBeCloseTo(0.01);
+  });
+
+  it('reviews every file when the classification call fails', async () => {
+    runtimeMock.runAuxiliary.mockResolvedValue({ success: false, error: 'No JSON found in response', usage: usage(0.01) });
+    analyzeHunkMock.mockResolvedValue(hunkResult());
+    const plugin = defineWardenPlugin({ name: 'security', skill: 'security-review', skipFileKinds: ['generated'] });
+
+    await runReviewer(plugin, context, { verifyFindings: false });
+
+    const reviewedFiles = new Set(analyzeHunkMock.mock.calls.map((call) => (call[1] as HunkWithContext).filename));
+    expect(reviewedFiles).toEqual(new Set(['src/app.ts', 'src/other.ts']));
+  });
+
+  it('lets warden.toml turn file skipping off for a plugin that skips some kinds', async () => {
+    analyzeHunkMock.mockResolvedValue(hunkResult());
+    const plugin = defineWardenPlugin({ name: 'security', skill: 'security-review', skipFileKinds: ['generated'] });
+
+    await runReviewer(plugin, context, { verifyFindings: false, settings: { skipFileKinds: [] } });
+
+    expect(runtimeMock.runAuxiliary).not.toHaveBeenCalled();
+    const reviewedFiles = new Set(analyzeHunkMock.mock.calls.map((call) => (call[1] as HunkWithContext).filename));
+    expect(reviewedFiles.has('src/other.ts')).toBe(true);
   });
 
   it('caps agent turns at the configured limit and reports what the reviewer spent', async () => {

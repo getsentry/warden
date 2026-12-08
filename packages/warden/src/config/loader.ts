@@ -26,6 +26,7 @@ import {
   type AuxiliaryRuntimeConfig,
 } from './schema.js';
 import type { SeverityThreshold, ConfidenceThreshold } from '../types/index.js';
+import type { FileKind } from '@sentry/warden-plugin-api';
 
 export class ConfigLoadError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
@@ -583,6 +584,8 @@ export interface ResolvedPlugin {
   version?: string;
   /** Raw `[plugins.<name>.options]`, checked by the plugin's schema when it loads. */
   options?: Record<string, unknown>;
+  /** `skipFileKinds` from the section, when set. Unset means the plugin's own list. */
+  skipFileKinds?: FileKind[];
 }
 
 /** `id` is a verbose JSON blob, too unwieldy for a repeated cross-artifact join key. */
@@ -647,7 +650,7 @@ function resolveSkillSource(
  * `maxTurns` keys, which are the names skills use.
  */
 function pluginAsSkill(name: string, section: PluginConfig): SkillConfig {
-  const { package: _package, version: _version, agent, auxiliary: _auxiliary, options: _options, ...shared } = section;
+  const { package: _package, version: _version, agent, auxiliary: _auxiliary, options: _options, skipFileKinds: _skip, ...shared } = section;
   return {
     ...shared,
     name,
@@ -705,6 +708,7 @@ export function resolveSkillConfigs(
         package: pluginPackageName(name, section),
         ...(section.version && { version: section.version }),
         ...(section.options && { options: section.options }),
+        ...(section.skipFileKinds !== undefined && { skipFileKinds: section.skipFileKinds }),
       },
       section,
     })),

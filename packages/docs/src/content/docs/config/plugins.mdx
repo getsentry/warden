@@ -38,6 +38,13 @@ actions = ["opened", "synchronize"]
   </div>
   <div>
     <dt>
+      <code>skipFileKinds</code>
+      <span class="sentry-property-meta">string[]</span>
+    </dt>
+    <dd>File kinds the plugin skips, such as <code>generated</code> or <code>docs</code>. Replaces the plugin's own list. Set <code>[]</code> to review every file. See <a href="/plugins/#skipping-files-by-kind">Skipping files by kind</a>.</dd>
+  </div>
+  <div>
+    <dt>
       <code>options</code>
       <span class="sentry-property-meta">table</span>
     </dt>
@@ -51,8 +58,10 @@ Everything else means what it means on a [skill entry](/config/skills/): `paths`
 
 | Section | Runs |
 |---------|------|
-| `[plugins.security-review]` | the `security-review` skill, on the same hunks as the built-in skill |
-| `[plugins.code-review]` | the `code-review` skill, on the same hunks as the built-in skill |
+| `[plugins.security-review]` | the `security-review` skill, on the same hunks as the built-in skill, minus generated, vendored, minified, lockfile, binary, snapshot, and docs files |
+| `[plugins.code-review]` | the `code-review` skill, on the same hunks as the built-in skill, minus generated, vendored, minified, lockfile, binary, and snapshot files |
+
+Set `skipFileKinds` in the section to change the list, or `skipFileKinds = []` to review every file.
 
 Each bundled plugin has the name of the skill it runs, so its check run and findings keep their names. Use it in place of a `[[skills]]` entry for that skill, not next to one.
 

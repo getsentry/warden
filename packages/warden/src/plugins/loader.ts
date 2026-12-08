@@ -200,6 +200,7 @@ export function pluginReviewerTask(
       minConfidence: trigger.minConfidence,
       maxFindings: trigger.maxFindings,
       incremental: trigger.incremental,
+      skipFileKinds: trigger.plugin.skipFileKinds,
     },
   };
 }

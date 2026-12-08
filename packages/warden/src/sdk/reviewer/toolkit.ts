@@ -39,6 +39,7 @@ import { InvalidPiModelSelectorError, isPiModelSelector } from '../runtimes/mode
 import type { SkillRunStatus } from '../runtimes/types.js';
 import { isIgnoredPath } from '../scan-policy.js';
 import { DEFAULT_ANALYSIS_CONCURRENCY, type AuxiliaryUsageEntry, type HunkAnalysisResult, type SkillRunnerOptions } from '../types.js';
+import { classifyFiles } from './classify.js';
 import type { HunkOrigin } from './pull-request.js';
 
 /** One slice a skill's agent reviewed through `warden.runSkill`. */
@@ -345,6 +346,12 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
     });
   }) as WardenToolkit<unknown>['ask'];
 
+  const log = (...parts: unknown[]): void => {
+    const line = parts.map(formatLogPart).join(' ');
+    logger.info(line, { 'warden.plugin.name': plugin.name });
+    input.onLog?.(line);
+  };
+
   return {
     options: input.options,
     models,
@@ -398,6 +405,26 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
     },
 
     ask,
+
+    classifyFiles(files) {
+      const attributes = { 'warden.plugin.name': plugin.name, 'warden.classify.files': files.length };
+      return Sentry.startSpan({ op: 'reviewer.classify_files', name: 'classify files', attributes }, async (span) => {
+        const result = await classifyFiles(files, ask);
+        const byModel = result.files.filter((file) => file.by === 'model').length;
+        const counts = new Map<string, number>();
+        for (const file of result.files) counts.set(file.kind, (counts.get(file.kind) ?? 0) + 1);
+        span.setAttributes({
+          'warden.classify.by_rule': result.files.length - byModel,
+          'warden.classify.by_model': byModel,
+          'warden.classify.batches': result.batches.length,
+          ...Object.fromEntries([...counts].map(([kind, count]) => [`warden.classify.kind.${kind}`, count])),
+        });
+        const kinds = [...counts].map(([kind, count]) => `${kind} ${count}`).join(', ');
+        const batches = result.batches.length > 0 ? ` in batches of ${result.batches.join(', ')}` : '';
+        log(`Classified ${files.length} files: ${files.length - byModel} by rules, ${byModel} by the model${batches} (${kinds})`);
+        return result.files;
+      });
+    },
 
     async runAgent(prompt, options = {}) {
       return Sentry.startSpan(
@@ -592,11 +619,7 @@ export function createToolkit(input: ToolkitOptions): WardenToolkit<unknown> {
       return processed.findings;
     },
 
-    log(...parts) {
-      const line = parts.map(formatLogPart).join(' ');
-      logger.info(line, { 'warden.plugin.name': plugin.name });
-      input.onLog?.(line);
-    },
+    log,
 
     spent() {
       const { inputTokens, outputTokens, costUSD } = ledgerUsage(ledger);

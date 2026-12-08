@@ -253,7 +253,8 @@ emitted once, for the reviewer, so its cost is not counted twice.
 
 One span per `warden.ask` call, named `ask <kind>`. Its model call is a
 child `gen_ai.invoke_agent` span with `warden.ai.task` set to
-`reviewer_ask`.
+`reviewer_ask`. `warden.classifyFiles` uses the kind `file_kind`, one call
+per batch of files no rule settles.
 
 | Attribute | Type | When set |
 |-----------|------|----------|
@@ -261,6 +262,20 @@ child `gen_ai.invoke_agent` span with `warden.ai.task` set to
 | `warden.ask.kind` | string | Creation. The plugin's `kind`, or `ask` |
 | `warden.ask.structured` | boolean | Creation. True when the call passed a `schema` |
 | `warden.ask.fallback` | boolean | When the call failed or the answer did not parse, and `ask` returned the plugin's `fallback` |
+
+### `reviewer.classify_files`
+
+One span per `warden.classifyFiles` call, named `classify files`. Its model
+calls are child `reviewer.ask` spans with the kind `file_kind`.
+
+| Attribute | Type | When set |
+|-----------|------|----------|
+| `warden.plugin.name` | string | Creation |
+| `warden.classify.files` | number | Creation. Files asked about |
+| `warden.classify.by_rule` | number | End. Files a path rule or generator header settled |
+| `warden.classify.by_model` | number | End. Files the model settled, including fallbacks to `source` |
+| `warden.classify.batches` | number | End. Model calls |
+| `warden.classify.kind.<kind>` | number | End. Files of each kind found, such as `warden.classify.kind.generated` |
 
 ### `skill.analyze_file`
 
