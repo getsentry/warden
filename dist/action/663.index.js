@@ -1281,7 +1281,7 @@ function checkoutPathError(requestedPath, checkoutPath) {
 async function resolveAllowedPath(checkoutPath, requestedPath, skillRoot) {
     const checkout = (0,external_node_path_.resolve)(checkoutPath);
     const target = (0,external_node_path_.resolve)(checkout, requestedPath);
-    const resourceRoot = skillRoot ? resources/* SKILL_RESOURCE_DIRECTORIES */.j
+    const resourceRoot = skillRoot ? resources/* SKILL_RESOURCE_DIRECTORIES */.jK
         .map((dir) => (0,external_node_path_.resolve)(skillRoot, dir))
         .find((root) => isWithinPath(root, target)) : undefined;
     const withinCheckout = isWithinPath(checkout, target);
@@ -3170,10 +3170,99 @@ async function flushSentry(timeoutMs = 30_000) {
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   j: () => (/* binding */ SKILL_RESOURCE_DIRECTORIES)
+/* harmony export */   Jf: () => (/* binding */ hashFileTree),
+/* harmony export */   jK: () => (/* binding */ SKILL_RESOURCE_DIRECTORIES)
 /* harmony export */ });
+/* unused harmony exports MAX_HASHED_FILE_BYTES, MAX_HASHED_TREE_BYTES, MAX_HASHED_FILES, FileTreeHashError */
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77598);
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(73024);
+/* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(node_fs__WEBPACK_IMPORTED_MODULE_1__);
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(76760);
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_2___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_2__);
+
+
+
 /** Resource directories exposed by a resolved skill, excluding neighboring files. */
 const SKILL_RESOURCE_DIRECTORIES = ['scripts', 'references', 'assets'];
+/** Largest file `hashFileTree` reads. */
+const MAX_HASHED_FILE_BYTES = 1024 * 1024;
+/** Most bytes `hashFileTree` reads in total. */
+const MAX_HASHED_TREE_BYTES = 16 * 1024 * 1024;
+/** Most files `hashFileTree` reads. */
+const MAX_HASHED_FILES = 2000;
+/** A tree too large to hash, or a file in it that cannot be read. */
+class FileTreeHashError extends Error {
+}
+/**
+ * Hash the relative paths and contents of every file under `dirs` of `root`,
+ * in a stable order. Missing directories count as empty. Symlinks are
+ * followed, since the reviewer reads through them; a dangling link hashes its
+ * target path, and a directory already visited is not entered again. Only
+ * regular files are read, so a link to a device or pipe hashes its target
+ * path instead of blocking on it.
+ *
+ * Throws `FileTreeHashError` past the size limits, so a caller that needs
+ * the hash to be complete can give up rather than hash part of the tree.
+ */
+function hashFileTree(root, dirs) {
+    const hash = (0,node_crypto__WEBPACK_IMPORTED_MODULE_0__.createHash)('sha256');
+    const seen = new Set();
+    let files = 0;
+    let bytes = 0;
+    const addFile = (path, content) => {
+        hash.update((0,node_path__WEBPACK_IMPORTED_MODULE_2__.relative)(root, path)).update('\0').update(content).update('\0');
+    };
+    const readFile = (path, size) => {
+        files++;
+        bytes += size;
+        if (size > MAX_HASHED_FILE_BYTES || bytes > MAX_HASHED_TREE_BYTES || files > MAX_HASHED_FILES) {
+            throw new FileTreeHashError(`${(0,node_path__WEBPACK_IMPORTED_MODULE_2__.relative)(root, path)} is past the limit for hashing skill files`);
+        }
+        addFile(path, (0,node_fs__WEBPACK_IMPORTED_MODULE_1__.readFileSync)(path));
+    };
+    const visit = (dir) => {
+        let entries;
+        try {
+            const real = (0,node_fs__WEBPACK_IMPORTED_MODULE_1__.realpathSync)(dir);
+            if (seen.has(real))
+                return;
+            seen.add(real);
+            entries = (0,node_fs__WEBPACK_IMPORTED_MODULE_1__.readdirSync)(dir, { withFileTypes: true });
+        }
+        catch {
+            return;
+        }
+        for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+            const path = (0,node_path__WEBPACK_IMPORTED_MODULE_2__.join)(dir, entry.name);
+            if (entry.isSymbolicLink()) {
+                let target;
+                try {
+                    target = (0,node_fs__WEBPACK_IMPORTED_MODULE_1__.statSync)(path);
+                }
+                catch {
+                    addFile(path, `symlink:${(0,node_fs__WEBPACK_IMPORTED_MODULE_1__.readlinkSync)(path)}`);
+                    continue;
+                }
+                if (target.isDirectory())
+                    visit(path);
+                else if (target.isFile())
+                    readFile(path, target.size);
+                else
+                    addFile(path, `symlink:${(0,node_fs__WEBPACK_IMPORTED_MODULE_1__.readlinkSync)(path)}`);
+            }
+            else if (entry.isDirectory()) {
+                visit(path);
+            }
+            else if (entry.isFile()) {
+                readFile(path, (0,node_fs__WEBPACK_IMPORTED_MODULE_1__.statSync)(path).size);
+            }
+        }
+    };
+    for (const dir of dirs)
+        visit((0,node_path__WEBPACK_IMPORTED_MODULE_2__.join)(root, dir));
+    return hash.digest('hex');
+}
 
 
 /***/ }),
@@ -3519,6 +3608,11 @@ const PluginRunSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
     droppedFindings: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().int().nonnegative(),
     /** Hunks the reviewer left out of `covered`. Any of them keeps the run from being recorded for the next push. */
     uncoveredHunks: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().int().nonnegative(),
+    /**
+     * Set when the plugin has its own `review` or `reviewSlice`, so a finding
+     * can point at any changed file, not the one whose hunk produced it.
+     */
+    customReview: zod__WEBPACK_IMPORTED_MODULE_0__/* .boolean */ .zMY().optional(),
 });
 /** New-side line range of a hunk that incremental review carried forward unchanged. */
 const CarriedHunkRangeSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
@@ -3536,6 +3630,10 @@ const IncrementalReviewSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .I
     carriedRanges: zod__WEBPACK_IMPORTED_MODULE_0__/* .array */ .YOg(CarriedHunkRangeSchema),
     /** Whether every hunk given to the skill was reviewed, so this run can serve as a baseline. */
     complete: zod__WEBPACK_IMPORTED_MODULE_0__/* .boolean */ .zMY(),
+    /** Stable code for why an incomplete run is no baseline, such as `file_skipped`. */
+    incompleteReason: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP().optional(),
+    /** Files a complete run did not review, left out of the baseline so the next push reviews them. */
+    uncoveredFiles: zod__WEBPACK_IMPORTED_MODULE_0__/* .array */ .YOg(zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP()).optional(),
 });
 /**
  * Gate coverage for one run of a skill whose hunk gate is scoped to recent
@@ -3614,6 +3712,11 @@ const FileChangeSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
     deletions: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().int().nonnegative(),
     patch: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP().optional(),
     chunks: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().int().nonnegative().optional(),
+    /**
+     * Git blob of the file at the PR head, or null when the PR deletes it.
+     * Incremental review matches files on it; unknown files are never carried.
+     */
+    headBlob: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP().nullable().optional(),
 });
 // Source used to read surrounding file context for diff hunks.
 const DiffContextSourceSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .discriminatedUnion */ .gMt('type', [

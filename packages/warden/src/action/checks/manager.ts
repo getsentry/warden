@@ -36,6 +36,7 @@ export type {
   CreateCheckResult,
   CoreCheckSummaryData,
   CheckConclusion,
+  CheckRunOutput,
 } from '../../output/github-checks.js';
 
 // -----------------------------------------------------------------------------

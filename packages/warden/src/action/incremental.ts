@@ -3,11 +3,13 @@
  *
  * A skill check that completes cleanly records a fingerprint of the skill and
  * its effective config in the check run `external_id`. On a later push, Warden
- * finds the newest earlier PR commit with a matching check, rebuilds that
- * commit's PR diff, and skips current hunks whose content was already
- * reviewed there. Hunks match on file path plus hunk body, not line numbers,
- * so rebases and merges from the base branch do not trigger re-review of
- * code the PR did not change. Only checks written by the GitHub App named in
+ * finds the newest earlier head with a matching check, rebuilds that head's PR
+ * diff, and skips the hunks of files whose whole change was already reviewed
+ * there. `check-history.ts` does the lookup, cheapest first. A file matches
+ * only when its path, its content at the head, and its patch are all the
+ * same (see `fileFingerprint`), so a file is reviewed again whenever
+ * anything the reviewer is shown from it changed, including a base branch
+ * change a rebase brought in. Only checks written by the GitHub App named in
  * `incrementalApp` count, so look-alike checks from other apps cannot skip review.
  *
  * Every lookup fails open: if the baseline cannot be found or read, the skill
@@ -21,7 +23,8 @@
  */
 
 import { createHash } from 'node:crypto';
-import type { Octokit } from '@octokit/rest';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ResolvedTrigger } from '../config/loader.js';
 import type { SkillDefinition } from '../config/schema.js';
 import { parsePatch } from '../diff/index.js';
@@ -29,17 +32,55 @@ import type { ExistingComment } from '../output/dedup.js';
 import type { FindingObservation, SkippedReason } from '../reporting/outcomes.js';
 import type { CarriedHunkRange, FileChange, PullRequestContext, SkillReport } from '../types/index.js';
 import type { SkipHunks } from '../sdk/types.js';
-import { fetchPushChanges } from '../event/context.js';
-import { getVersion } from '../utils/version.js';
+import { hashFileTree, SKILL_RESOURCE_DIRECTORIES } from '../skills/resources.js';
+import { REVIEW_SOURCES_HASH } from './review-sources.js';
+import { logger } from '../sentry.js';
 
-const EXTERNAL_ID_PREFIX = 'warden-incremental:v1:';
-const SCOPE_ID_PREFIX = 'warden-scope:v1:';
+/** Prefix of the check `external_id` that marks a run as an incremental baseline. */
+export const EXTERNAL_ID_PREFIX = 'warden-incremental:v1:';
+/** Prefix of the check `external_id` that marks a run's gate as covering its push. */
+export const SCOPE_ID_PREFIX = 'warden-scope:v1:';
 
-/** Earlier PR commits searched for a baseline check, newest first. */
-const MAX_BASELINE_COMMITS = 10;
+/**
+ * GitHub Apps that cannot vouch for a review: any workflow on the PR,
+ * including one its author adds, can write checks as them.
+ */
+const UNTRUSTABLE_APPS: ReadonlySet<string> = new Set(['github-actions']);
 
-/** Content fingerprints of reviewed hunks, with a count for repeated identical hunks. */
-export type ReviewedHunkIndex = ReadonlyMap<string, number>;
+/** Whether checks from `app` can mark hunks as reviewed. */
+export function isTrustableApp(app: string): boolean {
+  return !UNTRUSTABLE_APPS.has(app);
+}
+
+/**
+ * The `external_id` a run writes on its check: its fingerprint id plus the
+ * base SHA its PR diff was taken against. The fingerprint has only the base
+ * branch name, and that branch can move or be force-pushed (a stacked PR's
+ * base, for example), so a later run must rebuild the baseline's diff
+ * against the base it was reviewed against, not the current one.
+ */
+export function recordedCheckId(id: string, baseSha: string): string {
+  return `${id}@${baseSha}`;
+}
+
+/** Split a recorded check id. Ids without a base SHA are not baselines. */
+export function parseRecordedCheckId(raw: string): { id: string; baseSha: string } | undefined {
+  const at = raw.lastIndexOf('@');
+  if (at <= 0 || at === raw.length - 1) return undefined;
+  return { id: raw.slice(0, at), baseSha: raw.slice(at + 1) };
+}
+
+/**
+ * Bump to make every PR get one full review again. Changes under
+ * `REVIEW_SOURCE_PATHS` (prompts, analysis, verification, built-in ignore
+ * lists, runtime defaults, bundled plugins) already do that through
+ * `REVIEW_SOURCES_HASH`. Bump this for review changes outside them, such as
+ * how hunks are fingerprinted or baselines are recorded.
+ */
+const REVIEW_EPOCH = 2;
+
+/** Fingerprints of files whose whole PR change a run reviewed. See `fileFingerprint`. */
+export type ReviewedFileIndex = ReadonlyMap<string, number>;
 
 /** Reporting policy that changes what a carried-forward finding means. */
 export interface IncrementalPolicy {
@@ -55,13 +96,45 @@ export interface IncrementalPolicy {
 export interface IncrementalPlan {
   skipHunks: SkipHunks;
   carriedRanges: CarriedHunkRange[];
+  /** Hunks in the current PR diff, carried or not. */
+  hunkCount: number;
 }
 
-/** A baseline commit and the hunks its PR diff contained. */
+/** A baseline commit and the files of its PR diff that its run reviewed. */
 export interface IncrementalBaseline {
   sha: string;
-  reviewed: ReviewedHunkIndex;
+  reviewed: ReviewedFileIndex;
 }
+
+/** A baseline, or a short code for why there is none. */
+export type IncrementalBaselineLookup = (
+  | { baseline: IncrementalBaseline; reason?: undefined }
+  | { baseline?: undefined; reason: NoBaselineReason }
+) & { stats?: BaselineLookupStats };
+
+/**
+ * How a baseline lookup ran. `fast` found it on the head the push replaced,
+ * `slow` walked the PR's earlier commits and force-pushed heads, and `none`
+ * means the run had no earlier head to look at.
+ */
+export type BaselineLookupPath = 'fast' | 'slow' | 'none';
+
+/** Cost of a baseline lookup, for the incremental review log line. */
+export interface BaselineLookupStats {
+  path: BaselineLookupPath;
+  /**
+   * GitHub API calls the run's check history has made so far. Lookups share
+   * one history per run, so the largest value in a run is its total.
+   */
+  githubCalls: number;
+  /** How the baseline's PR diff was rebuilt: local `git`, or the compare `api`. */
+  diffSource?: 'git' | 'api';
+  /** Why a cheaper step was passed over, such as `git_base_moved` or `before_unreadable`. */
+  fallbacks?: string[];
+}
+
+/** Why no baseline was found: no matching check, or a GitHub read failed. */
+export type NoBaselineReason = 'no_matching_check' | 'checks_unreadable' | 'diff_unreadable';
 
 /** Looks up baselines for the current pull request. */
 export interface IncrementalBaselineSource {
@@ -69,7 +142,7 @@ export interface IncrementalBaselineSource {
    * Newest baseline whose check has this `external_id` and was written by
    * `trustedApp`. Other apps can create look-alike checks.
    */
-  baselineFor(externalId: string, trustedApp: string): Promise<IncrementalBaseline | undefined>;
+  baselineFor(externalId: string, trustedApp: string): Promise<IncrementalBaselineLookup>;
 }
 
 /** Looks up the last commit a push-scoped gate covered on the current pull request. */
@@ -87,96 +160,188 @@ export interface GateScopeSource {
 /** Check history for one pull request, shared by incremental review and gate scoping. */
 export type PullRequestCheckHistory = IncrementalBaselineSource & GateScopeSource;
 
+/** Outcome of one incremental review step for one trigger. */
+export type IncrementalOutcome = 'disabled' | 'no_baseline' | 'matched' | 'saved' | 'not_saved';
+
+/** Fields of one incremental review log line. */
+export interface IncrementalLogFields {
+  trigger: string;
+  skill: string;
+  outcome: IncrementalOutcome;
+  /** Short stable code, such as `no_matching_check` or `file_skipped`. */
+  reason?: string;
+  baselineSha?: string;
+  hunkCount?: number;
+  carriedHunkCount?: number;
+  /** Files a saved baseline left out because the run did not review them. */
+  uncoveredFileCount?: number;
+  lookupPath?: BaselineLookupPath;
+  githubCalls?: number;
+  diffSource?: 'git' | 'api';
+  fallbacks?: readonly string[];
+}
+
+/**
+ * Log an incremental review outcome to the Action log and to Sentry Logs.
+ * Sentry captures only console warnings and errors, so the plain Action line
+ * never reaches it; the structured log does, with attributes that let a
+ * query count outcomes and reasons per skill.
+ */
+export function logIncremental(message: string, fields: IncrementalLogFields): void {
+  console.log(`Incremental review: ${fields.trigger}: ${message}`);
+  logger.info('Incremental review', {
+    'warden.trigger.name': fields.trigger,
+    'gen_ai.agent.name': fields.skill,
+    'warden.incremental.outcome': fields.outcome,
+    ...(fields.reason !== undefined && { 'warden.incremental.reason': fields.reason }),
+    ...(fields.baselineSha !== undefined && { 'warden.incremental.baseline_sha': fields.baselineSha }),
+    ...(fields.hunkCount !== undefined && { 'warden.incremental.hunk_count': fields.hunkCount }),
+    ...(fields.carriedHunkCount !== undefined && {
+      'warden.incremental.carried_hunk_count': fields.carriedHunkCount,
+    }),
+    ...(fields.uncoveredFileCount !== undefined && {
+      'warden.incremental.uncovered_file_count': fields.uncoveredFileCount,
+    }),
+    ...(fields.lookupPath !== undefined && { 'warden.incremental.lookup_path': fields.lookupPath }),
+    ...(fields.githubCalls !== undefined && { 'warden.incremental.github_calls': fields.githubCalls }),
+    ...(fields.diffSource !== undefined && { 'warden.incremental.diff_source': fields.diffSource }),
+    ...(fields.fallbacks !== undefined && fields.fallbacks.length > 0 && { 'warden.incremental.fallbacks': fields.fallbacks.join(',') }),
+  });
+}
+
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
-/** Fingerprint a hunk by path and body. Line numbers in the @@ header are ignored. */
-export function hunkFingerprint(filename: string, lines: readonly string[]): string {
-  let end = lines.length;
-  while (end > 0 && lines[end - 1] === '') end--;
-  return sha256(`${filename}\0${lines.slice(0, end).join('\n')}`);
+/** A hunk header with the function name git or GitHub appends removed. */
+const HUNK_HEADER_SUFFIX = /^(@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@).*$/gm;
+
+/**
+ * Fingerprint one file's whole PR change: its path, its blob at the PR head
+ * (`null` when the PR deletes it), and its patch. The head blob fixes every
+ * line the reviewer can be shown from the file, including the context window
+ * around each hunk and code the hunk moved away from; with it, the patch
+ * fixes the base side too. Undefined when the file has no patch or its head
+ * blob is unknown, so it cannot be matched.
+ *
+ * Hunk headers keep their line numbers but drop the function name after
+ * them, which git and GitHub do not always agree on and which the blob
+ * already fixes.
+ */
+export function fileFingerprint(file: Pick<FileChange, 'filename' | 'patch' | 'headBlob'>): string | undefined {
+  if (!file.patch || file.headBlob === undefined) return undefined;
+  const patch = file.patch.replace(HUNK_HEADER_SUFFIX, '$1').replace(/\n+$/, '');
+  return sha256(`${file.filename}\0${file.headBlob ?? 'deleted'}\0${patch}`);
 }
 
-/** Index every hunk in a set of file patches. */
-export function buildReviewedHunkIndex(
-  files: readonly Pick<FileChange, 'filename' | 'patch'>[]
-): ReviewedHunkIndex {
+/** Index the files of a PR diff a run reviewed, leaving out files it did not cover. */
+export function buildReviewedFileIndex(
+  files: readonly Pick<FileChange, 'filename' | 'patch' | 'headBlob'>[],
+  uncovered: ReadonlySet<string> = new Set()
+): ReviewedFileIndex {
   const index = new Map<string, number>();
   for (const file of files) {
-    if (!file.patch) continue;
-    for (const hunk of parsePatch(file.patch)) {
-      const key = hunkFingerprint(file.filename, hunk.lines);
-      index.set(key, (index.get(key) ?? 0) + 1);
-    }
+    if (uncovered.has(file.filename)) continue;
+    const key = fileFingerprint(file);
+    if (key) index.set(key, (index.get(key) ?? 0) + 1);
   }
   return index;
 }
 
 /**
- * Decide which current hunks were already reviewed.
- * Each baseline hunk covers at most one current hunk with the same content.
+ * Decide which current hunks were already reviewed. A file is carried whole
+ * when a baseline file has the same fingerprint, and reviewed whole
+ * otherwise: any change to the file since the baseline, even far from a
+ * hunk, can change what the reviewer is shown for it.
  */
 export function planIncrementalReview(
-  files: readonly Pick<FileChange, 'filename' | 'patch'>[],
-  reviewed: ReviewedHunkIndex
+  files: readonly Pick<FileChange, 'filename' | 'patch' | 'headBlob'>[],
+  reviewed: ReviewedFileIndex
 ): IncrementalPlan {
   const remaining = new Map(reviewed);
   const skipHunks = new Map<string, Set<number>>();
   const carriedRanges: CarriedHunkRange[] = [];
+  let hunkCount = 0;
 
   for (const file of files) {
     if (!file.patch) continue;
-    parsePatch(file.patch).forEach((hunk, index) => {
-      const key = hunkFingerprint(file.filename, hunk.lines);
-      const available = remaining.get(key) ?? 0;
-      if (available === 0) return;
-      remaining.set(key, available - 1);
-
-      let skipped = skipHunks.get(file.filename);
-      if (!skipped) {
-        skipped = new Set();
-        skipHunks.set(file.filename, skipped);
-      }
-      skipped.add(index);
+    const hunks = parsePatch(file.patch);
+    hunkCount += hunks.length;
+    const key = fileFingerprint(file);
+    const available = key ? remaining.get(key) ?? 0 : 0;
+    if (!key || available === 0 || hunks.length === 0) continue;
+    remaining.set(key, available - 1);
+    skipHunks.set(file.filename, new Set(hunks.map((_, index) => index)));
+    for (const hunk of hunks) {
       carriedRanges.push({
         path: file.filename,
         startLine: hunk.newStart,
         endLine: hunk.newStart + Math.max(hunk.newCount, 1) - 1,
       });
-    });
+    }
   }
 
-  return { skipHunks, carriedRanges };
+  return { skipHunks, carriedRanges, hunkCount };
 }
 
+/** The skill fields that go into a run fingerprint. */
+export type FingerprintSkill = Pick<SkillDefinition, 'name' | 'prompt' | 'rootDir'>
+  & Partial<Pick<SkillDefinition, 'description' | 'tools'>>;
+
 /**
- * Fingerprint a skill run's config.
- * Any change to the skill prompt, the plugin package, version, or options,
- * the Warden version, or settings that affect what gets analyzed or reported
- * yields a new fingerprint, which forces a full review. The base branch is included because baselines are rebuilt
- * against the current base: after a retarget, an old baseline would describe
- * a diff that was never reviewed.
+ * Hash of the files a skill can read while it reviews, so editing them
+ * starts a new baseline the way editing the prompt does. A `SKILL.md`
+ * directory is one skill, so its whole tree counts, frontmatter included. A
+ * flat skill file shares its directory with other skills, so only the
+ * resource directories next to it count. Null when the skill has no
+ * directory.
+ */
+function skillResourcesHash(rootDir: string | undefined): string | null {
+  if (!rootDir) return null;
+  return existsSync(join(rootDir, 'SKILL.md'))
+    ? hashFileTree(rootDir, ['.'])
+    : hashFileTree(rootDir, SKILL_RESOURCE_DIRECTORIES);
+}
+
+/** The pull request fields that scope a run fingerprint. */
+export type FingerprintPullRequest = Pick<PullRequestContext, 'number' | 'baseBranch'>;
+
+/**
+ * Fingerprint a skill run's config. Any change to the skill (prompt,
+ * frontmatter, files it can read), the plugin package, version, or options,
+ * the review source (`REVIEW_SOURCES_HASH`), `REVIEW_EPOCH`, or settings that
+ * affect what gets analyzed or reported yields a new fingerprint, which
+ * forces a full review. The Warden version alone is left out, so a release
+ * that does not touch review source keeps earlier baselines. The base branch
+ * is included because baselines are rebuilt against the current base: after
+ * a retarget, an old baseline would describe a diff that was never reviewed.
+ * The PR number is included for the same reason: a commit merged in from a
+ * stacked PR carries that PR's checks, which reviewed a different diff.
+ *
+ * Throws when a skill file cannot be hashed; callers then review the full PR.
  */
 function runFingerprint(
   trigger: ResolvedTrigger,
-  skill: Pick<SkillDefinition, 'name' | 'prompt'>,
+  skill: FingerprintSkill,
   policy: IncrementalPolicy,
-  baseBranch: string
+  pr: FingerprintPullRequest
 ): string {
   const payload = JSON.stringify({
-    warden: getVersion(),
-    base: baseBranch,
+    pr: pr.number,
+    epoch: REVIEW_EPOCH,
+    sources: REVIEW_SOURCES_HASH,
+    base: pr.baseBranch,
     skill: skill.name,
+    description: skill.description ?? null,
+    tools: skill.tools ?? null,
     prompt: sha256(skill.prompt),
-    // Added only for plugins, so existing skill fingerprints stay the same.
-    ...(trigger.plugin && { plugin: trigger.plugin }),
+    resources: skillResourcesHash(skill.rootDir),
+    plugin: trigger.plugin ?? null,
     remote: trigger.remote ?? null,
     filters: trigger.filters,
     ignore: trigger.ignore ?? null,
     scan: trigger.scan ?? null,
-    // Keeps its pre-rename name, so baselines recorded before the rename stay valid.
-    chunking: trigger.slicing ?? null,
+    slicing: trigger.slicing ?? null,
     model: trigger.model ?? null,
     auxiliaryModel: trigger.auxiliaryModel ?? null,
     auxiliaryEffort: trigger.auxiliaryEffort ?? null,
@@ -185,6 +350,9 @@ function runFingerprint(
     runtime: trigger.runtime ?? null,
     effort: trigger.effort ?? null,
     maxTurns: trigger.maxTurns ?? null,
+    maxOutputTokens: trigger.maxOutputTokens ?? null,
+    turnTimeoutMs: trigger.turnTimeoutMs ?? null,
+    auxiliaryMaxRetries: trigger.auxiliaryMaxRetries ?? null,
     verifyFindings: trigger.verifyFindings ?? null,
     failOn: policy.failOn ?? null,
     reportOn: policy.reportOn ?? null,
@@ -199,11 +367,11 @@ function runFingerprint(
 /** Build the check run external_id that marks a run as an incremental baseline. */
 export function incrementalExternalId(
   trigger: ResolvedTrigger,
-  skill: Pick<SkillDefinition, 'name' | 'prompt'>,
+  skill: FingerprintSkill,
   policy: IncrementalPolicy,
-  baseBranch: string
+  pr: FingerprintPullRequest
 ): string {
-  return `${EXTERNAL_ID_PREFIX}${runFingerprint(trigger, skill, policy, baseBranch)}`;
+  return `${EXTERNAL_ID_PREFIX}${runFingerprint(trigger, skill, policy, pr)}`;
 }
 
 /**
@@ -213,22 +381,36 @@ export function incrementalExternalId(
  */
 export function gateScopeMarker(
   trigger: ResolvedTrigger,
-  skill: Pick<SkillDefinition, 'name' | 'prompt'>,
+  skill: FingerprintSkill,
   policy: IncrementalPolicy,
-  baseBranch: string
+  pr: FingerprintPullRequest
 ): string {
-  return `${SCOPE_ID_PREFIX}${runFingerprint(trigger, skill, policy, baseBranch)}`;
+  return `${SCOPE_ID_PREFIX}${runFingerprint(trigger, skill, policy, pr)}`;
 }
 
 /**
- * Skip reasons decided by path alone. Paths are part of the hunk fingerprint
- * and ignore config is part of the external_id, so these files stay skipped
- * for as long as a baseline matches.
+ * Skip reasons decided by path alone. Paths are part of the file fingerprint,
+ * ignore config is part of the external_id, and the built-in ignore list is
+ * review source (`REVIEW_SOURCES_HASH`), so these files stay skipped for as
+ * long as a baseline matches.
  */
 const PATH_ONLY_SKIPS: ReadonlySet<string> = new Set(['ignored:builtin', 'ignored:user']);
 
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/** Why a run cannot be reused: a stable `code` for queries and a `message` for people. */
+export interface IncompleteReason {
+  code:
+    | 'run_failed'
+    | 'run_stopped'
+    | 'hunks_failed'
+    | 'extractions_failed'
+    | 'file_skipped'
+    | 'gate_skipped_hunks'
+    | 'uncovered_hunks';
+  message: string;
 }
 
 /**
@@ -237,14 +419,21 @@ function plural(count: number, noun: string): string {
  * Content-based skips such as generated files also count: the file can stop
  * looking generated later, and nothing would bring its earlier hunks back.
  */
-export function gateIncompleteReason(report: SkillReport): string | undefined {
-  if (report.error) return 'the run failed';
-  if ((report.failedHunks ?? 0) > 0) return `${plural(report.failedHunks ?? 0, 'hunk')} failed to analyze`;
+export function gateIncompleteReason(report: SkillReport): IncompleteReason | undefined {
+  if (report.error) return { code: 'run_failed', message: 'the run failed' };
+  if ((report.failedHunks ?? 0) > 0) {
+    return { code: 'hunks_failed', message: `${plural(report.failedHunks ?? 0, 'hunk')} failed to analyze` };
+  }
   if ((report.failedExtractions ?? 0) > 0) {
-    return `findings could not be read for ${plural(report.failedExtractions ?? 0, 'hunk')}`;
+    return {
+      code: 'extractions_failed',
+      message: `findings could not be read for ${plural(report.failedExtractions ?? 0, 'hunk')}`,
+    };
   }
   const skipped = report.skippedFiles?.find((file) => !PATH_ONLY_SKIPS.has(file.reason));
-  return skipped ? `${skipped.filename} was skipped (${skipped.reason})` : undefined;
+  return skipped
+    ? { code: 'file_skipped', message: `${skipped.filename} was skipped (${skipped.reason})` }
+    : undefined;
 }
 
 /**
@@ -254,14 +443,37 @@ export function gateIncompleteReason(report: SkillReport): string | undefined {
  * context (title, body, manifests) changes. So do hunks a plugin reviewer
  * left out of `covered`.
  */
-export function incompleteReason(report: SkillReport): string | undefined {
+export function incompleteReason(report: SkillReport): IncompleteReason | undefined {
   const gateReason = gateIncompleteReason(report);
   if (gateReason) return gateReason;
   const gateSkipped = report.hunkGate?.skippedHunks ?? 0;
-  if (gateSkipped > 0) return `the skill gate skipped ${plural(gateSkipped, 'hunk')}`;
+  if (gateSkipped > 0) {
+    return { code: 'gate_skipped_hunks', message: `the skill gate skipped ${plural(gateSkipped, 'hunk')}` };
+  }
   const uncovered = report.plugin?.uncoveredHunks ?? 0;
-  if (uncovered > 0) return `the reviewer left ${plural(uncovered, 'hunk')} out of covered`;
+  if (uncovered > 0) {
+    return { code: 'uncovered_hunks', message: `the reviewer left ${plural(uncovered, 'hunk')} out of covered` };
+  }
   return undefined;
+}
+
+/**
+ * Files a run did not fully review, or undefined when the gap cannot be tied
+ * to files. Content-based file skips and failed hunks name their file, so the
+ * rest of the run can still be a baseline: the next push reviews those files
+ * again and carries the others. A failed run, skill gate skips, and hunks a
+ * plugin left out of `covered` carry no file, so they leave no baseline.
+ */
+export function uncoveredFiles(report: SkillReport): string[] | undefined {
+  if (report.error) return undefined;
+  if ((report.hunkGate?.skippedHunks ?? 0) > 0 || (report.plugin?.uncoveredHunks ?? 0) > 0) return undefined;
+  const failures = report.hunkFailures ?? [];
+  if (failures.length < (report.failedHunks ?? 0) + (report.failedExtractions ?? 0)) return undefined;
+  const files = new Set(failures.map((failure) => failure.filename));
+  for (const file of report.skippedFiles ?? []) {
+    if (!PATH_ONLY_SKIPS.has(file.reason)) files.add(file.filename);
+  }
+  return [...files].sort();
 }
 
 /** Whether a run analyzed every hunk its gate passed. See `gateIncompleteReason`. */
@@ -289,15 +501,73 @@ const UNDELIVERED_SKIPS: ReadonlySet<SkippedReason> = new Set([
   'review_not_posted',
 ]);
 
+function undelivered(o: FindingObservation): boolean {
+  return o.outcome === 'failed' || (o.outcome === 'skipped' && UNDELIVERED_SKIPS.has(o.skippedReason));
+}
+
 /**
  * Whether every reportable finding from one trigger reached the PR, either as
  * a new comment or as a match on an existing one. Skipped hunks are never
  * re-reported, so a run whose findings did not reach the PR is not a baseline.
  */
 export function feedbackDelivered(observations: readonly FindingObservation[]): boolean {
-  return observations.every(
-    (o) => o.outcome !== 'failed' && !(o.outcome === 'skipped' && UNDELIVERED_SKIPS.has(o.skippedReason))
-  );
+  return !observations.some(undelivered);
+}
+
+/**
+ * Files holding a finding that did not reach the PR, or undefined when such a
+ * finding cannot be tied to the file whose hunks produced it. Leaving those
+ * files out of the baseline makes the next push review them again, so the
+ * finding is found and posted again. With the default review loop a finding
+ * sits in the file of the hunk that produced it, plus any locations merged
+ * into it. A plugin with its own `review` or `reviewSlice` can point a
+ * finding at any changed file, so it is all or nothing there.
+ */
+export function undeliveredFiles(
+  observations: readonly FindingObservation[],
+  options: { customReview?: boolean } = {}
+): string[] | undefined {
+  const files = new Set<string>();
+  for (const o of observations.filter(undelivered)) {
+    const path = o.finding.location?.path;
+    if (!path || options.customReview) return undefined;
+    files.add(path);
+    for (const location of o.finding.additionalLocations ?? []) files.add(location.path);
+  }
+  return [...files];
+}
+
+const UNCOVERED_MARKER = /<!-- warden-incremental-uncovered:([A-Za-z0-9+/=]*) -->/;
+
+/** GitHub caps check run output text at 65535 characters. */
+const MAX_CHECK_TEXT = 65_000;
+
+/**
+ * Append the files a baseline did not cover to a check's output text, as a
+ * hidden marker the next push reads back. Returns undefined when the marker
+ * does not fit, so the caller records no baseline rather than a wrong one.
+ */
+export function withUncoveredMarker(text: string | null | undefined, files: readonly string[]): string | undefined {
+  const marker = `<!-- warden-incremental-uncovered:${Buffer.from(JSON.stringify(files)).toString('base64')} -->`;
+  const next = text ? `${text.replace(UNCOVERED_MARKER, '').trimEnd()}\n\n${marker}` : marker;
+  return next.length <= MAX_CHECK_TEXT ? next : undefined;
+}
+
+/**
+ * Files a baseline check did not cover, read from its output text. Empty when
+ * the check has no marker. Undefined when the marker cannot be read, so the
+ * check is not used as a baseline.
+ */
+export function readUncoveredMarker(text: string | null | undefined): Set<string> | undefined {
+  const match = text ? UNCOVERED_MARKER.exec(text) : null;
+  if (!match) return new Set();
+  try {
+    const files: unknown = JSON.parse(Buffer.from(match[1] ?? '', 'base64').toString('utf8'));
+    if (!Array.isArray(files) || !files.every((file) => typeof file === 'string')) return undefined;
+    return new Set(files);
+  } catch {
+    return undefined;
+  }
 }
 
 /** A carried hunk range tagged with the skill that skipped it. */
@@ -347,127 +617,4 @@ export function hasOpenCarriedComment(
   if (ranges.length === 0) return false;
   if (comments === undefined) return true;
   return comments.some((c) => c.isWarden && !c.isResolved && isOnCarriedHunk(c, ranges));
-}
-
-/** Baselines are keyed by check id and the app that wrote the check. */
-function baselineKey(externalId: string, app: string): string {
-  return `${app}\n${externalId}`;
-}
-
-/** A marked check on an earlier PR commit; lower `rank` is newer. */
-interface MarkedCommit {
-  sha: string;
-  rank: number;
-}
-
-interface BaselineSourceOptions {
-  owner: string;
-  repo: string;
-  pullNumber: number;
-  headSha: string;
-  baseSha: string;
-  warn?: (message: string) => void;
-}
-
-/**
- * Create a check history source for one pull request. Commit and check
- * lookups run once per action run and are shared across skills.
- * Requires `pull-requests: read`, `checks: read`, and `contents: read`.
- */
-export function createIncrementalBaselineSource(
-  octokit: Octokit,
-  options: BaselineSourceOptions
-): PullRequestCheckHistory {
-  const warn = options.warn ?? ((message: string) => console.warn(message));
-  let baselineShas: Promise<Map<string, MarkedCommit>> | undefined;
-  const indexes = new Map<string, Promise<ReviewedHunkIndex | undefined>>();
-
-  const findBaselineShas = async (): Promise<Map<string, MarkedCommit>> => {
-    const found = new Map<string, MarkedCommit>();
-    try {
-      const commits = await octokit.paginate(octokit.pulls.listCommits, {
-        owner: options.owner,
-        repo: options.repo,
-        pull_number: options.pullNumber,
-        per_page: 100,
-      });
-      const candidates = commits
-        .map((commit) => commit.sha)
-        .filter((sha) => sha !== options.headSha)
-        .reverse()
-        .slice(0, MAX_BASELINE_COMMITS);
-
-      for (const [rank, sha] of candidates.entries()) {
-        const { data } = await octokit.checks.listForRef({
-          owner: options.owner,
-          repo: options.repo,
-          ref: sha,
-          filter: 'latest',
-          per_page: 100,
-        });
-        for (const check of data.check_runs) {
-          const id = check.external_id;
-          const app = check.app?.slug;
-          if (!(id?.startsWith(EXTERNAL_ID_PREFIX) || id?.startsWith(SCOPE_ID_PREFIX)) || !app) continue;
-          const key = baselineKey(id, app);
-          if (found.has(key)) continue;
-          if (!check.name.startsWith('warden: ') || check.status !== 'completed') continue;
-          if (check.conclusion !== 'success' && check.conclusion !== 'neutral') continue;
-          found.set(key, { sha, rank });
-        }
-      }
-    } catch (error) {
-      warn(`Incremental review: could not read earlier Warden checks, reviewing the full PR: ${error}`);
-    }
-    return found;
-  };
-
-  const loadIndex = async (sha: string): Promise<ReviewedHunkIndex | undefined> => {
-    try {
-      // Three-dot compare yields the PR diff as it stood at `sha`. Files are
-      // returned with the first page; per_page only limits the commit list.
-      const { data } = await octokit.repos.compareCommitsWithBasehead({
-        owner: options.owner,
-        repo: options.repo,
-        basehead: `${options.baseSha}...${sha}`,
-        per_page: 1,
-      });
-      return buildReviewedHunkIndex(data.files ?? []);
-    } catch (error) {
-      warn(`Incremental review: could not load the diff at ${sha.slice(0, 7)}, reviewing the full PR: ${error}`);
-      return undefined;
-    }
-  };
-
-  return {
-    async baselineFor(externalId, trustedApp) {
-      baselineShas ??= findBaselineShas();
-      const sha = (await baselineShas).get(baselineKey(externalId, trustedApp))?.sha;
-      if (!sha) return undefined;
-
-      let index = indexes.get(sha);
-      if (!index) {
-        index = loadIndex(sha);
-        indexes.set(sha, index);
-      }
-      const reviewed = await index;
-      return reviewed ? { sha, reviewed } : undefined;
-    },
-
-    async lastCoveredSha(marker, trustedApp) {
-      if (!marker.startsWith(SCOPE_ID_PREFIX)) return undefined;
-      baselineShas ??= findBaselineShas();
-      const found = await baselineShas;
-      const fingerprint = marker.slice(SCOPE_ID_PREFIX.length);
-      const matches = [SCOPE_ID_PREFIX, EXTERNAL_ID_PREFIX]
-        .map((prefix) => found.get(baselineKey(`${prefix}${fingerprint}`, trustedApp)))
-        .filter((match): match is MarkedCommit => match !== undefined);
-      matches.sort((a, b) => a.rank - b.rank);
-      return matches[0]?.sha;
-    },
-
-    changesSince(sha) {
-      return fetchPushChanges(octokit, options.owner, options.repo, sha, options.headSha);
-    },
-  };
 }

@@ -7,7 +7,7 @@
  * artifact that matches the current PR context.
  */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { Octokit } from '@octokit/rest';
 import type { Effort } from '../../config/schema.js';
@@ -48,15 +48,19 @@ import {
 } from '../service.js';
 import type { ActionMemoryRecall } from '../service.js';
 import type { ResolvedServiceOptions } from '../../service/index.js';
+import { createGitRunner, createIncrementalBaselineSource, readEventBeforeSha } from '../check-history.js';
 import { executeTrigger } from '../triggers/executor.js';
 import { loadConfiguredPlugins } from '../../plugins/loader.js';
 import {
   baselineExternalId,
   collectCarriedRanges,
-  createIncrementalBaselineSource,
+  logIncremental,
   feedbackDelivered,
   hasOpenCarriedComment,
   isOnCarriedHunk,
+  recordedCheckId,
+  undeliveredFiles,
+  withUncoveredMarker,
   type PullRequestCheckHistory,
   type SkillCarriedRange,
 } from '../incremental.js';
@@ -85,6 +89,7 @@ import {
   determineCoreConclusion,
   determineConclusion,
   type CheckOptions,
+  type CheckRunOutput,
   type CoreCheckSummaryData,
 } from '../checks/manager.js';
 import {
@@ -657,6 +662,13 @@ function checkHistoryFor(
     pullNumber: context.pullRequest.number,
     headSha: context.pullRequest.headSha,
     baseSha: context.pullRequest.baseSha,
+    baseBranch: context.pullRequest.baseBranch,
+    action: context.action,
+    beforeSha: context.action === 'synchronize'
+      ? context.pullRequest.push?.beforeSha ?? readEventBeforeSha(process.env['GITHUB_EVENT_PATH'])
+      : undefined,
+    // Only the checkout itself, never a parent repository git would find above it.
+    git: existsSync(join(context.repoPath, '.git')) ? createGitRunner(context.repoPath) : undefined,
     warn: warnAction,
   });
 }
@@ -749,7 +761,7 @@ function requestsChanges(result: TriggerResult): boolean {
  * its findings reached the PR. A run that requested changes is never marked:
  * skipping its hunks later would let the blocking review be dismissed without
  * the finding being checked again. A write failure leaves no baseline, so the
- * next run is full.
+ * next run is full. Every outcome of a run with incremental on is logged.
  */
 async function recordIncrementalBaseline(
   octokit: Octokit,
@@ -757,28 +769,78 @@ async function recordIncrementalBaseline(
   result: TriggerResult,
   observations: readonly FindingObservation[]
 ): Promise<void> {
-  const externalId = result.report ? baselineExternalId(result.report) : undefined;
-  if (!externalId || !result.report || result.checkRunId === undefined) return;
-  if (!isBaselineConclusion(result.report, result)) {
-    logAction(`${result.triggerName}: not recording an incremental baseline; the check did not pass`);
+  const report = result.report;
+  if (!report || (!report.incremental && !report.gateScope)) return;
+  const incremental = report.incremental;
+  const fields = { trigger: result.triggerName, skill: result.skillName };
+  const notSaved = (message: string, reason: string): void => {
+    if (incremental) {
+      logIncremental(`not saved for the next push: ${message}`, { ...fields, outcome: 'not_saved', reason });
+    } else {
+      logAction(`${result.triggerName}: not recording a gate scope; ${message}`);
+    }
+  };
+  const incompleteCode = incremental?.incompleteReason ?? 'incomplete';
+
+  const externalId = baselineExternalId(report);
+  if (!externalId) {
+    notSaved('the run did not review every hunk', incompleteCode);
+    return;
+  }
+  const baseSha = context.pullRequest?.baseSha;
+  if (result.checkRunId === undefined || !baseSha) {
+    notSaved('no skill check was created', 'no_check_run');
+    return;
+  }
+  if (!isBaselineConclusion(report, result)) {
+    notSaved('the check did not pass', 'check_failed');
     return;
   }
   if (requestsChanges(result)) {
-    logAction(`${result.triggerName}: not recording an incremental baseline; findings requested changes`);
+    notSaved('findings requested changes', 'requested_changes');
     return;
   }
-  if (!feedbackDelivered(observations)) {
-    logAction(`${result.triggerName}: not recording an incremental baseline; some findings did not reach the PR`);
+  // A baseline that leaves files out only works for the incremental marker.
+  // A gate scope marker means the whole PR was covered.
+  const partial = externalId === incremental?.externalId && !report.gateScope;
+  const missed = partial
+    ? undeliveredFiles(observations, { customReview: report.plugin?.customReview })
+    : feedbackDelivered(observations) ? [] : undefined;
+  if (!missed) {
+    notSaved('some findings did not reach the PR', 'findings_not_delivered');
     return;
   }
+  const uncovered = [...new Set([...(incremental?.uncoveredFiles ?? []), ...missed])].sort();
+  const repo = { owner: context.repository.owner, repo: context.repository.name };
   try {
-    await markSkillCheckBaseline(octokit, result.checkRunId, externalId, {
-      owner: context.repository.owner,
-      repo: context.repository.name,
-    });
+    let output: CheckRunOutput | undefined;
+    if (partial && uncovered.length > 0) {
+      const { data } = await octokit.checks.get({ ...repo, check_run_id: result.checkRunId });
+      const text = withUncoveredMarker(data.output.text, uncovered);
+      if (!text) {
+        notSaved(`${uncovered.length} files were not reviewed, too many to record`, 'too_many_uncovered_files');
+        return;
+      }
+      output = { title: data.output.title ?? result.skillName, summary: data.output.summary ?? '', text };
+    }
+    await markSkillCheckBaseline(octokit, result.checkRunId, recordedCheckId(externalId, baseSha), { ...repo, output });
   } catch (error) {
     Sentry.captureException(error, { tags: { operation: 'mark_incremental_baseline' } });
     warnAction(`Failed to record incremental baseline for ${result.triggerName}: ${error}`);
+    notSaved('the check could not be updated', 'write_failed');
+    return;
+  }
+  if (!incremental) return;
+  if (externalId === incremental.externalId) {
+    const except = uncovered.length > 0 ? `, except ${uncovered.length} file(s) the next push reviews again` : '';
+    logIncremental(`saved for the next push${except}`, {
+      ...fields,
+      outcome: 'saved',
+      uncoveredFileCount: uncovered.length,
+    });
+  } else {
+    // Only the gate scope was recorded, not the incremental baseline.
+    notSaved('the run did not review every hunk', incompleteCode);
   }
 }
 

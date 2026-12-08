@@ -718,6 +718,9 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
+            },
+            "customReview": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -832,6 +835,15 @@
             },
             "complete": {
               "type": "boolean"
+            },
+            "incompleteReason": {
+              "type": "string"
+            },
+            "uncoveredFiles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [

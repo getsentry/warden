@@ -20,7 +20,7 @@ import type {
 import type { RenderResult } from '../../output/types.js';
 import type { OutputMode } from '../../cli/output/tty.js';
 import { resolveSkillAsync } from '../../skills/loader.js';
-import { pluginReviewerTask, pluginSkillIdentity } from '../../plugins/loader.js';
+import { loadPlugin, pluginReviewerTask, pluginSkillIdentity } from '../../plugins/loader.js';
 import { filterContextByPaths } from '../../triggers/matcher.js';
 import { runSkillTask, createDefaultCallbacks } from '../../cli/output/tasks.js';
 import type { SkillTaskOptions } from '../../cli/output/tasks.js';
@@ -43,7 +43,11 @@ import {
   gateScopeMarker,
   incompleteReason,
   incrementalExternalId,
+  isTrustableApp,
+  logIncremental,
   planIncrementalReview,
+  uncoveredFiles,
+  type IncompleteReason,
   type GateScopeSource,
   type IncrementalBaselineSource,
   type IncrementalPolicy,
@@ -224,7 +228,14 @@ export async function executeTrigger(
       // skill before the run, and a resolution error must surface from the run.
       let resolvedSkill: Promise<SkillDefinition> | undefined;
       const resolveSkill = () => (resolvedSkill ??= trigger.plugin
-        ? Promise.resolve(pluginSkillIdentity(trigger.skill))
+        ? loadPlugin(trigger.skill, trigger.plugin, { repoPath: context.repoPath })
+          .then(({ plugin }) => {
+            // Without its root the plugin's skills cannot be hashed, so the
+            // fingerprint would miss their edits. Failing here turns
+            // incremental review and gate scoping off for this run.
+            if (!plugin.root) throw new Error(`cannot fingerprint plugin ${trigger.plugin?.package}: its package root was not found`);
+            return pluginSkillIdentity(trigger.skill, plugin.root);
+          })
         : resolveSkillAsync(trigger.skill, skillRoot, {
           remote: trigger.remote,
           offline: isWardenOffline(),
@@ -312,17 +323,31 @@ export async function executeTrigger(
         // without recording them as failed, so an aborted run is never a baseline.
         const aborted = deps.abortController?.signal.aborted ?? false;
         if (incremental) {
-          const reason = aborted ? 'the run was stopped early' : incompleteReason(report);
-          report.incremental = { ...incremental.review, complete: reason === undefined };
+          // A partial run can still be a baseline that leaves out the files it
+          // missed. Push-scoped gates also read the baseline as full coverage,
+          // so their runs must cover everything.
+          const uncovered = aborted || gateScope ? undefined : uncoveredFiles(report);
+          const reason: IncompleteReason | undefined = aborted
+            ? { code: 'run_stopped', message: 'the run was stopped early' }
+            : uncovered ? undefined : incompleteReason(report);
+          report.incremental = {
+            ...incremental.review,
+            complete: reason === undefined,
+            ...(reason && { incompleteReason: reason.code }),
+            ...(uncovered?.length && { uncoveredFiles: uncovered }),
+          };
+          // stdout: workflow commands, not Sentry logs. Report mode logs the final outcome.
           if (reason) {
-            console.error(`::notice::${trigger.name}: not recorded for the next push because ${reason}. The next push reviews these hunks again`);
+            console.log(`::notice::${trigger.name}: not recorded for the next push because ${reason.message}. The next push reviews these hunks again`);
+          } else if (uncovered?.length) {
+            console.log(`::notice::${trigger.name}: ${uncovered.length} file(s) were not fully reviewed. The next push reviews them again`);
           }
         }
-        if (gateScope) {
+        if (gateScope?.marker) {
           report.gateScope = { marker: gateScope.marker, complete: !aborted && gateCoveredEverything(report) };
-        } else if (!trigger.incrementalApp && report.hunkGate?.pushScoped) {
+        } else if (!(trigger.incrementalApp && isTrustableApp(trigger.incrementalApp)) && report.hunkGate?.pushScoped) {
           console.error(
-            `::notice::${trigger.name} only checked hunks from this push. Set defaults.incrementalApp so it also covers pushes whose runs were skipped, cancelled, or failed`
+            `::notice::${trigger.name} only checked hunks from this push. Set defaults.incrementalApp to a GitHub App that only Warden uses so it also covers pushes whose runs were skipped, cancelled, or failed`
           );
         }
 
@@ -412,7 +437,8 @@ interface PreparedIncrementalReview {
 }
 
 interface PreparedGateScope {
-  marker: string;
+  /** Recorded on the check so later runs can find it. Unset when the skill could not be fingerprinted. */
+  marker?: string;
   /** Trigger context with `pullRequest.push` set to the changes since the last covered run. */
   context: EventContext;
 }
@@ -437,7 +463,7 @@ async function prepareGateScope(
   policy: IncrementalPolicy
 ): Promise<PreparedGateScope | undefined> {
   const pr = context.pullRequest;
-  if (!pr || !trigger.incrementalApp) return undefined;
+  if (!pr || !trigger.incrementalApp || !isTrustableApp(trigger.incrementalApp)) return undefined;
 
   let skill: SkillDefinition;
   try {
@@ -447,7 +473,13 @@ async function prepareGateScope(
   }
   if (!hasPushScopedGate(skill)) return undefined;
 
-  const marker = gateScopeMarker(trigger, skill, policy, pr.baseBranch);
+  let marker: string;
+  try {
+    marker = gateScopeMarker(trigger, skill, policy, pr);
+  } catch (error) {
+    console.log(`${trigger.name}: could not fingerprint the skill, gating the full PR: ${error instanceof Error ? error.message : String(error)}`);
+    return { context: withPush(context, undefined) };
+  }
   // Other actions already gate the full PR.
   if (context.action !== 'synchronize') return { marker, context };
 
@@ -480,10 +512,23 @@ async function prepareIncrementalReview(
   policy: IncrementalPolicy
 ): Promise<PreparedIncrementalReview | undefined> {
   if (!context.pullRequest) return undefined;
+  const fields = { trigger: trigger.name, skill: trigger.skill };
   if (!trigger.incrementalApp) {
     console.error(
       `::warning::Incremental review for ${trigger.name} needs defaults.incrementalApp to know which checks to trust, reviewing the full PR`
     );
+    logIncremental('off, defaults.incrementalApp is not set', { ...fields, outcome: 'disabled', reason: 'no_incremental_app' });
+    return undefined;
+  }
+  if (!isTrustableApp(trigger.incrementalApp)) {
+    console.error(
+      `::warning::Incremental review for ${trigger.name} cannot trust checks from ${trigger.incrementalApp}, since any workflow on the PR can write them. Set defaults.incrementalApp to a GitHub App that only Warden uses. Reviewing the full PR`
+    );
+    logIncremental(`off, checks from ${trigger.incrementalApp} cannot be trusted`, {
+      ...fields,
+      outcome: 'disabled',
+      reason: 'untrusted_incremental_app',
+    });
     return undefined;
   }
 
@@ -491,19 +536,53 @@ async function prepareIncrementalReview(
   try {
     skill = await resolveSkill();
   } catch {
+    logIncremental('off, the skill could not be resolved', { ...fields, outcome: 'disabled', reason: 'skill_unresolved' });
     return undefined;
   }
 
-  const externalId = incrementalExternalId(trigger, skill, policy, context.pullRequest.baseBranch);
-  const baseline = await source.baselineFor(externalId, trigger.incrementalApp);
+  let externalId: string;
+  try {
+    externalId = incrementalExternalId(trigger, skill, policy, context.pullRequest);
+  } catch (error) {
+    // A partial hash of the skill's files could match a baseline that read
+    // different ones, so review in full and record nothing.
+    const message = error instanceof Error ? error.message : String(error);
+    logIncremental(`off, the skill could not be fingerprinted: ${message}`, {
+      ...fields,
+      outcome: 'disabled',
+      reason: 'fingerprint_failed',
+    });
+    return undefined;
+  }
+  const lookup = await source.baselineFor(externalId, trigger.incrementalApp);
+  const baseline = lookup.baseline;
   if (!baseline) {
-    console.log('Incremental review: no earlier baseline for this skill config, reviewing the full PR');
+    logIncremental(`no earlier baseline for this skill config (${lookup.reason}), reviewing the full PR`, {
+      ...fields,
+      outcome: 'no_baseline',
+      reason: lookup.reason,
+      lookupPath: lookup.stats?.path,
+      githubCalls: lookup.stats?.githubCalls,
+      diffSource: lookup.stats?.diffSource,
+      fallbacks: lookup.stats?.fallbacks,
+    });
     return { skipHunks: new Map(), review: { externalId, carriedRanges: [] } };
   }
 
   const plan = planIncrementalReview(context.pullRequest.files, baseline.reviewed);
-  console.log(
-    `Incremental review: ${plan.carriedRanges.length} hunk(s) unchanged since ${baseline.sha.slice(0, 7)}`
+  logIncremental(
+    `${plan.carriedRanges.length} of ${plan.hunkCount} hunk(s) unchanged since ${baseline.sha.slice(0, 7)}`,
+    {
+      ...fields,
+      outcome: 'matched',
+      baselineSha: baseline.sha,
+      hunkCount: plan.hunkCount,
+      carriedHunkCount: plan.carriedRanges.length,
+      lookupPath: lookup.stats?.path,
+      githubCalls: lookup.stats?.githubCalls,
+      diffSource: lookup.stats?.diffSource,
+      fallbacks: lookup.stats?.fallbacks,
+    }
   );
   return {
     skipHunks: plan.skipHunks,

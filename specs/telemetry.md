@@ -457,6 +457,41 @@ Called from `evaluateFixesAndResolveStale` when stale comments are resolved. Emi
 
 ---
 
+## Incremental Review Logs
+
+Each step of incremental review emits one Sentry info log with the message
+`Incremental review`, so outcomes can be counted per skill without reading
+GitHub Action logs. Analyze mode logs the lookup; report mode (or `run` mode)
+logs whether the run was saved as the next push's baseline. The Action log
+gets the same line in plain text.
+
+| Attribute | Type | When set |
+|-----------|------|----------|
+| `warden.trigger.name` | string | Always |
+| `gen_ai.agent.name` | string | Always |
+| `warden.incremental.outcome` | string | Always: `disabled`, `no_baseline`, `matched`, `saved`, `not_saved` |
+| `warden.incremental.reason` | string | `disabled`, `no_baseline`, `not_saved` |
+| `warden.incremental.baseline_sha` | string | `matched` |
+| `warden.incremental.hunk_count` | number | `matched`: hunks in the current PR diff |
+| `warden.incremental.carried_hunk_count` | number | `matched`: hunks skipped as already reviewed |
+| `warden.incremental.lookup_path` | string | `no_baseline`, `matched`: how the baseline was looked up, `fast` (the head the push replaced), `slow` (walk earlier PR commits and force-pushed heads), or `none` (newly opened PR) |
+| `warden.incremental.github_calls` | number | `no_baseline`, `matched`: GitHub API calls the run's check history made so far; the largest value in a trace is the run's total |
+| `warden.incremental.diff_source` | string | `matched`: how the baseline's PR diff was rebuilt, `git` or `api` |
+| `warden.incremental.fallbacks` | string | `no_baseline`, `matched`: comma-separated reasons a cheaper step was passed over, such as `before_unreadable`, `git_base_moved`, `git_shallow_history`, `git_failed`, or `merge_base_moved` |
+| `warden.incremental.uncovered_file_count` | number | `saved`: files left out of the baseline for the next push to review again |
+
+Reasons: `no_incremental_app`, `skill_unresolved` (disabled);
+`no_matching_check`, `checks_unreadable`, `diff_unreadable` (no baseline);
+`run_failed`, `run_stopped`, `hunks_failed`, `extractions_failed`,
+`file_skipped`, `gate_skipped_hunks`, `uncovered_hunks`, `no_check_run`,
+`check_failed`, `requested_changes`, `findings_not_delivered`,
+`too_many_uncovered_files`, `write_failed` (not saved). A run that skipped
+files or failed hunks with a known file is `saved` with an uncovered file
+count, so `file_skipped`, `hunks_failed`, and `extractions_failed` mostly come
+from skills with a push-scoped gate.
+
+---
+
 ## Design Principles
 
 1. **No-op when disabled.** Every function checks `initialized` first. No env var = no overhead.

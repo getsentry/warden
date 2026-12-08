@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { copyFileSync, cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -134,6 +134,8 @@ import { runPRWorkflow } from './pr-workflow.js';
 import { clearSkillsCache } from '../../skills/loader.js';
 import { AsyncWorkQueue } from '../../utils/index.js';
 import { buildFindingsOutput } from '../../reporting/output.js';
+import { Sentry } from '../../sentry.js';
+import { readUncoveredMarker } from '../incremental.js';
 
 // Type the mocks
 const mockRunSkillTask = vi.mocked(runSkillTask);
@@ -206,6 +208,7 @@ function createMockOctokit(options: MockOctokitOptions = {}): Octokit {
         })
       ),
       update: vi.fn(() => Promise.resolve({ data: {} })),
+      get: vi.fn(() => Promise.resolve({ data: { output: { title: 'Check title', summary: 'Check summary', text: null } } })),
     },
     apps: {
       getAuthenticated: vi.fn(() => Promise.resolve({ data: { slug: 'warden' } })),
@@ -409,6 +412,7 @@ describe('runPRWorkflow', () => {
           additions: 1,
           deletions: 0,
           patch: '@@ -1,5 +1,10 @@\n+console.log("test")',
+          sha: 'b'.repeat(40),
         },
       ];
       let baselineChecks: unknown[] = [];
@@ -428,8 +432,13 @@ describe('runPRWorkflow', () => {
       );
       octokit.checks.listForRef = vi.fn(() => Promise.resolve({ data: { check_runs: baselineChecks } }));
       octokit.repos = {
-        compareCommitsWithBasehead: vi.fn(() => Promise.resolve({ data: { files: prFiles } })),
+        compareCommitsWithBasehead: vi.fn(() => Promise.resolve({ data: { status: 'ahead', files: prFiles } })),
       };
+      // The next push replaces the first run's head.
+      const payloadDir = mkdtempSync(join(tmpdir(), 'warden-sync-'));
+      const syncPayloadPath = join(payloadDir, 'pull_request_synchronize.json');
+      const opened = JSON.parse(readFileSync(EVENT_PAYLOAD_PATH, 'utf-8'));
+      writeFileSync(syncPayloadPath, JSON.stringify({ ...opened, action: 'synchronize', before: PREVIOUS_HEAD_SHA }));
 
       const firstReport = createSkillReport();
       mockRunSkillTask.mockResolvedValueOnce({ name: 'test-trigger', report: firstReport });
@@ -451,27 +460,29 @@ describe('runPRWorkflow', () => {
           name: 'warden: test-skill',
           status: 'completed',
           conclusion: 'success',
-          external_id: externalId,
+          external_id: `${externalId}@base123sha456`,
           app: { slug: 'sentry-warden' },
         },
       ];
       mockRunSkillTask.mockResolvedValueOnce({ name: 'test-trigger', report: createSkillReport() });
+      octokit.paginate.mockClear();
       await runPRWorkflow(
         mockOctokit,
         createDefaultInputs({ mode: 'analyze' }),
         'pull_request',
-        EVENT_PAYLOAD_PATH,
+        syncPayloadPath,
         INCREMENTAL_FIXTURES_DIR
       );
+      rmSync(payloadDir, { recursive: true, force: true });
 
       const skipHunks = mockRunSkillTask.mock.calls[1]?.[0].runnerOptions?.skipHunks;
       expect([...(skipHunks?.get('src/test.ts') ?? [])]).toEqual([0]);
+      // The replaced head had the baseline, so no commit walk.
+      expect(octokit.checks.listForRef).toHaveBeenCalledTimes(1);
       expect(octokit.checks.listForRef).toHaveBeenCalledWith(
         expect.objectContaining({ ref: PREVIOUS_HEAD_SHA })
       );
-      expect(octokit.checks.listForRef).not.toHaveBeenCalledWith(
-        expect.objectContaining({ ref: PR_HEAD_SHA })
-      );
+      expect(octokit.paginate).not.toHaveBeenCalledWith(octokit.pulls.listCommits, expect.anything(), expect.anything());
     });
 
     it('analyze mode reviews the full PR when incrementalApp is not set', async () => {
@@ -1407,8 +1418,112 @@ describe('runPRWorkflow', () => {
         .find((args) => args?.name === 'warden: test-skill');
       expect(skillCheck?.external_id).toBeUndefined();
       expect(mockOctokit.checks.update).toHaveBeenCalledWith(
-        expect.objectContaining({ external_id: 'warden-incremental:v1:abc' })
+        expect.objectContaining({ external_id: 'warden-incremental:v1:abc@base123sha456' })
       );
+    });
+
+    it('report mode logs why an incomplete replayed run is no baseline', async () => {
+      // Regression: a run that skipped one oversized file returned without a log line.
+      const report = createSkillReport({
+        skippedFiles: [{ filename: 'src/big.ts', reason: 'limit:file_lines' }],
+        incremental: {
+          externalId: 'warden-incremental:v1:abc',
+          carriedRanges: [],
+          complete: false,
+          incompleteReason: 'file_skipped',
+        },
+      });
+      const findingsFile = writeFindingsArtifact([report], [
+        { triggerName: 'test-skill', skillName: 'test-skill', report },
+      ]);
+      const info = vi.spyOn(Sentry.logger, 'info');
+
+      try {
+        await runPRWorkflow(
+          mockOctokit,
+          createDefaultInputs({ mode: 'report', findingsFile }),
+          'pull_request',
+          EVENT_PAYLOAD_PATH,
+          FIXTURES_DIR
+        );
+      } finally {
+        rmSync(dirname(findingsFile), { recursive: true, force: true });
+      }
+
+      expect(mockOctokit.checks.update).not.toHaveBeenCalledWith(
+        expect.objectContaining({ external_id: expect.anything() })
+      );
+      expect(info).toHaveBeenCalledWith('Incremental review', expect.objectContaining({
+        'warden.trigger.name': 'test-skill',
+        'warden.incremental.outcome': 'not_saved',
+        'warden.incremental.reason': 'file_skipped',
+      }));
+      info.mockRestore();
+    });
+
+    it('report mode saves a partial baseline that names the files it left out', async () => {
+      const report = createSkillReport({
+        skippedFiles: [{ filename: 'src/big.ts', reason: 'limit:file_lines' }],
+        incremental: {
+          externalId: 'warden-incremental:v1:abc',
+          carriedRanges: [],
+          complete: true,
+          uncoveredFiles: ['src/big.ts'],
+        },
+      });
+      const findingsFile = writeFindingsArtifact([report], [
+        { triggerName: 'test-skill', skillName: 'test-skill', report },
+      ]);
+      const info = vi.spyOn(Sentry.logger, 'info');
+
+      try {
+        await runPRWorkflow(
+          mockOctokit,
+          createDefaultInputs({ mode: 'report', findingsFile }),
+          'pull_request',
+          EVENT_PAYLOAD_PATH,
+          FIXTURES_DIR
+        );
+      } finally {
+        rmSync(dirname(findingsFile), { recursive: true, force: true });
+      }
+
+      const marked = vi.mocked(mockOctokit.checks.update).mock.calls
+        .map(([args]) => args)
+        .find((args) => args?.external_id === 'warden-incremental:v1:abc@base123sha456');
+      expect(readUncoveredMarker(marked?.output?.text)).toEqual(new Set(['src/big.ts']));
+      expect(info).toHaveBeenCalledWith('Incremental review', expect.objectContaining({
+        'warden.incremental.outcome': 'saved',
+        'warden.incremental.uncovered_file_count': 1,
+      }));
+      info.mockRestore();
+    });
+
+    it('report mode logs a saved baseline', async () => {
+      const report = createSkillReport({
+        incremental: { externalId: 'warden-incremental:v1:abc', carriedRanges: [], complete: true },
+      });
+      const findingsFile = writeFindingsArtifact([report], [
+        { triggerName: 'test-skill', skillName: 'test-skill', report },
+      ]);
+      const info = vi.spyOn(Sentry.logger, 'info');
+
+      try {
+        await runPRWorkflow(
+          mockOctokit,
+          createDefaultInputs({ mode: 'report', findingsFile }),
+          'pull_request',
+          EVENT_PAYLOAD_PATH,
+          FIXTURES_DIR
+        );
+      } finally {
+        rmSync(dirname(findingsFile), { recursive: true, force: true });
+      }
+
+      expect(info).toHaveBeenCalledWith('Incremental review', expect.objectContaining({
+        'warden.incremental.outcome': 'saved',
+      }));
+      info.mockRestore();
     });
 
     it('report mode records the gate scope of a replayed push-scoped run', async () => {
@@ -1434,7 +1549,7 @@ describe('runPRWorkflow', () => {
       }
 
       expect(mockOctokit.checks.update).toHaveBeenCalledWith(
-        expect.objectContaining({ external_id: 'warden-scope:v1:abc' })
+        expect.objectContaining({ external_id: 'warden-scope:v1:abc@base123sha456' })
       );
     });
 
@@ -2656,13 +2771,31 @@ describe('runPRWorkflow', () => {
 
       expect(mockOctokit.pulls.createReview).toHaveBeenCalled();
       expect(mockOctokit.checks.update).toHaveBeenCalledWith(
-        expect.objectContaining({ external_id: 'warden-incremental:v1:abc' })
+        expect.objectContaining({ external_id: 'warden-incremental:v1:abc@base123sha456' })
       );
     });
 
-    it('records no baseline when the review with its findings fails to post', async () => {
+    it('leaves the files of findings that failed to post out of the baseline', async () => {
+      // Regression: one undelivered finding used to drop the baseline for every file.
       const report = createSkillReport({
         findings: [createFinding()],
+        incremental: { externalId: 'warden-incremental:v1:abc', carriedRanges: [], complete: true },
+      });
+      mockRunSkillTask.mockResolvedValue({ name: 'test-trigger', report });
+      vi.mocked(mockOctokit.pulls.createReview).mockRejectedValue(new Error('Bad review credentials'));
+
+      await runPRWorkflow(mockOctokit, createDefaultInputs(), 'pull_request', EVENT_PAYLOAD_PATH, FIXTURES_DIR);
+
+      const marked = vi.mocked(mockOctokit.checks.update).mock.calls
+        .map(([args]) => args)
+        .find((args) => args?.external_id === 'warden-incremental:v1:abc@base123sha456');
+      expect(readUncoveredMarker(marked?.output?.text)).toEqual(new Set(['src/test.ts']));
+      expect(marked?.output).toEqual(expect.objectContaining({ title: 'Check title', summary: 'Check summary' }));
+    });
+
+    it('records no baseline when a finding with no file fails to post', async () => {
+      const report = createSkillReport({
+        findings: [createFinding({ location: undefined })],
         incremental: { externalId: 'warden-incremental:v1:abc', carriedRanges: [], complete: true },
       });
       mockRunSkillTask.mockResolvedValue({ name: 'test-trigger', report });

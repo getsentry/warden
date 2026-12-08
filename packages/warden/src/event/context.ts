@@ -169,11 +169,21 @@ export async function fetchPushChanges(
         additions: file.additions,
         deletions: file.deletions,
         patch: file.patch,
+        headBlob: headBlobOf(file),
       })),
     };
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The head blob of a file GitHub lists: its `sha`, or null for a deleted
+ * file. Undefined when GitHub gives none.
+ */
+export function headBlobOf(file: { status: string; sha?: string | null }): string | null | undefined {
+  if (file.status === 'removed') return null;
+  return file.sha || undefined;
 }
 
 async function fetchPullRequestFiles(
@@ -195,5 +205,6 @@ async function fetchPullRequestFiles(
     additions: file.additions,
     deletions: file.deletions,
     patch: file.patch,
+    headBlob: headBlobOf(file),
   }));
 }

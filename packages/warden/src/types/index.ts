@@ -365,6 +365,11 @@ export const PluginRunSchema = z.object({
   droppedFindings: z.number().int().nonnegative(),
   /** Hunks the reviewer left out of `covered`. Any of them keeps the run from being recorded for the next push. */
   uncoveredHunks: z.number().int().nonnegative(),
+  /**
+   * Set when the plugin has its own `review` or `reviewSlice`, so a finding
+   * can point at any changed file, not the one whose hunk produced it.
+   */
+  customReview: z.boolean().optional(),
 });
 
 /** New-side line range of a hunk that incremental review carried forward unchanged. */
@@ -385,6 +390,10 @@ export const IncrementalReviewSchema = z.object({
   carriedRanges: z.array(CarriedHunkRangeSchema),
   /** Whether every hunk given to the skill was reviewed, so this run can serve as a baseline. */
   complete: z.boolean(),
+  /** Stable code for why an incomplete run is no baseline, such as `file_skipped`. */
+  incompleteReason: z.string().optional(),
+  /** Files a complete run did not review, left out of the baseline so the next push reviews them. */
+  uncoveredFiles: z.array(z.string()).optional(),
 });
 export type IncrementalReview = z.infer<typeof IncrementalReviewSchema>;
 
@@ -473,6 +482,11 @@ export const FileChangeSchema = z.object({
   deletions: z.number().int().nonnegative(),
   patch: z.string().optional(),
   chunks: z.number().int().nonnegative().optional(),
+  /**
+   * Git blob of the file at the PR head, or null when the PR deletes it.
+   * Incremental review matches files on it; unknown files are never carried.
+   */
+  headBlob: z.string().nullable().optional(),
 });
 export type FileChange = z.infer<typeof FileChangeSchema>;
 

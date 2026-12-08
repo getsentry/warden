@@ -1,5 +1,5 @@
 import type { Span } from '@sentry/node';
-import { parseWardenPluginOptions, type ReviewFile, type ReviewPullRequest, type ReviewerSettings, type WardenPlugin } from '@sentry/warden-plugin-api';
+import { defaultHooks, parseWardenPluginOptions, type ReviewFile, type ReviewPullRequest, type ReviewerSettings, type WardenPlugin } from '@sentry/warden-plugin-api';
 import type { SkillDefinition } from '../../config/schema.js';
 import { Sentry, emitSkillMetrics, ensureLocalTracing } from '../../sentry.js';
 import { FindingSchema, type EventContext, type Finding, type HunkFailure, type HunkTrace, type SkillReport, type UsageStats } from '../../types/index.js';
@@ -105,10 +105,15 @@ function countUncovered(pr: ReviewPullRequest, covered: readonly ReviewFile[] | 
   return uncovered;
 }
 
-/** Turn one reviewed slice into the failure entry the report lists, if it failed. */
-function sliceFailure(slice: SliceRecord): HunkFailure | undefined {
+/**
+ * Turn one reviewed slice into the failure entry the report lists, if it
+ * failed. An aborted slice is left out only when the run itself was stopped,
+ * which keeps the run from being recorded at all; any other abort-looking
+ * error is a failure, so its file is reviewed again on the next push.
+ */
+function sliceFailure(slice: SliceRecord, runStopped: boolean): HunkFailure | undefined {
   const { result, filename, lineRange } = slice;
-  if (result.failed && result.failureCode !== 'aborted') {
+  if (result.failed && !(result.failureCode === 'aborted' && runStopped)) {
     return {
       type: 'analysis',
       filename,
@@ -129,6 +134,33 @@ function sliceFailure(slice: SliceRecord): HunkFailure | undefined {
     };
   }
   return undefined;
+}
+
+/**
+ * Failure entries for slices `warden.slice` planned that never reached the
+ * model, per file. With the default hooks every planned slice is reviewed or
+ * skipped by a gate, so a gap means hunks nobody read. Plugins with their own
+ * `review` or `reviewSlice` report coverage through `covered` instead.
+ */
+function unreviewedSlices(ledger: ReviewerLedger): HunkFailure[] {
+  const failures: HunkFailure[] = [];
+  for (const [filename, planned] of ledger.plannedSlices) {
+    const reviewed = ledger.slices.filter((slice) => slice.filename === filename).length;
+    if (reviewed >= planned) continue;
+    failures.push({
+      type: 'analysis',
+      filename,
+      lineRange: 'unknown',
+      code: 'aborted',
+      message: `${planned - reviewed} planned slice(s) were never analyzed`,
+    });
+  }
+  return failures;
+}
+
+/** Whether a reviewer replaces the default review loop, so its findings can point at any reviewed file. */
+export function hasCustomReview(plugin: Pick<WardenPlugin, 'review' | 'reviewSlice'>): boolean {
+  return plugin.review !== defaultHooks.review || plugin.reviewSlice !== defaultHooks.reviewSlice;
 }
 
 /**
@@ -190,7 +222,15 @@ export async function reviewWith(
       const runtime = options.runtime ?? 'pi';
       const pluginBlock = (dropped: number, uncovered: number): Pick<SkillReport, 'plugin'> => options.skillReviewer
         ? {}
-        : { plugin: { name: plugin.name, ...(options.pluginVersion ? { version: options.pluginVersion } : {}), droppedFindings: dropped, uncoveredHunks: uncovered } };
+        : {
+          plugin: {
+            name: plugin.name,
+            ...(options.pluginVersion ? { version: options.pluginVersion } : {}),
+            droppedFindings: dropped,
+            uncoveredHunks: uncovered,
+            ...(hasCustomReview(plugin) && { customReview: true }),
+          },
+        };
 
       const warden = createToolkit({
         plugin,
@@ -213,7 +253,10 @@ export async function reviewWith(
       const uncoveredHunks = countUncovered(pr, result.covered);
 
       const slices = [...ledger.slices].sort((a, b) => a.order - b.order);
-      const hunkFailures = slices.flatMap((slice) => sliceFailure(slice) ?? []);
+      const runStopped = runner.abortController?.signal.aborted ?? false;
+      const customReview = hasCustomReview(plugin);
+      const sliceFailures = slices.flatMap((slice) => sliceFailure(slice, runStopped) ?? []);
+      const hunkFailures = [...sliceFailures, ...(runStopped || customReview ? [] : unreviewedSlices(ledger))];
       const failedHunks = hunkFailures.filter((failure) => failure.type === 'analysis').length;
       const failedExtractions = hunkFailures.length - failedHunks;
       const traces = slices.flatMap((slice) => (slice.result.trace ? [slice.result.trace] : []));
@@ -261,10 +304,12 @@ export async function reviewWith(
 
       const rawFindings = slices.reduce((total, slice) => total + slice.result.findings.length, 0);
       const reviewedSlices = ledger.sliceCalls;
-      const failed = rawFindings === 0 && kept.length === 0 && hunkFailures.length > 0
-        && (options.circuitBreaker?.reason !== undefined || hunkFailures.length === reviewedSlices);
+      const failed = rawFindings === 0 && kept.length === 0 && sliceFailures.length > 0
+        && (options.circuitBreaker?.reason !== undefined || sliceFailures.length === reviewedSlices);
       if (failed) {
-        return { report, reviewedSlices, failure: { slices: reviewedSlices, hunkFailures, traces, scope: runner } };
+        // Count only the slices that ran, so a dropped slice cannot hide that
+        // every one of them failed.
+        return { report, reviewedSlices, failure: { slices: reviewedSlices, hunkFailures: sliceFailures, traces, scope: runner } };
       }
       emitSkillMetrics(report);
       return { report, reviewedSlices };

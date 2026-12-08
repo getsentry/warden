@@ -65,6 +65,9 @@ export function parsePatch(patch: string): DiffHunk[] {
   const lines = patch.split('\n');
   const hunks: DiffHunk[] = [];
   let currentHunk: HunkBuilder | null = null;
+  // Lines of the current hunk not yet read, per side, from its header.
+  let oldLeft = 0;
+  let newLeft = 0;
 
   for (const line of lines) {
     const header = parseHunkHeader(line);
@@ -84,15 +87,26 @@ export function parsePatch(patch: string): DiffHunk[] {
         contentParts: [line],
         lines: [],
       };
+      oldLeft = header.oldCount;
+      newLeft = header.newCount;
     } else if (currentHunk) {
-      // Add line to current hunk (skip diff metadata lines)
-      if (!line.startsWith('diff --git') &&
-          !line.startsWith('index ') &&
-          !line.startsWith('--- ') &&
-          !line.startsWith('+++ ') &&
-          !line.startsWith('\\ No newline')) {
+      // A removed `-- x` or added `++ x` line starts with `--- ` or `+++ `.
+      // Those prefixes are file headers only once the hunk's line counts run
+      // out, as between the files of a multi-file diff.
+      const inHunk = oldLeft > 0 || newLeft > 0;
+      const metadata = line.startsWith('diff --git') ||
+        line.startsWith('index ') ||
+        (!inHunk && (line.startsWith('--- ') || line.startsWith('+++ '))) ||
+        line.startsWith('\\ No newline');
+      if (!metadata) {
         currentHunk.contentParts.push(line);
         currentHunk.lines.push(line);
+        if (line.startsWith('+')) newLeft--;
+        else if (line.startsWith('-')) oldLeft--;
+        else {
+          oldLeft--;
+          newLeft--;
+        }
       }
     }
   }

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BUNDLED_PLUGIN_PACKAGES } from '../config/schema.js';
 import { configureWardenOffline, resetWardenOfflineForTests } from '../sdk/offline.js';
 import { execFileNonInteractive } from '../utils/exec.js';
-import { BUNDLED_PLUGINS, PluginLoadError, loadPlugin } from './loader.js';
+import { BUNDLED_PLUGINS, PluginLoadError, loadPlugin, pluginSkillIdentity } from './loader.js';
 
 vi.mock('../utils/exec.js', async (importOriginal) => ({
   ...await importOriginal<Record<string, unknown>>(),
@@ -111,5 +111,28 @@ describe('loadPlugin', () => {
     await expect(loadPlugin('offline', { package: '@acme/warden-offline', version: '1.0.0' }, { repoPath: tempDir }))
       .rejects.toThrow('Warden is offline');
     expect(execFileNonInteractive).not.toHaveBeenCalled();
+  });
+});
+
+describe('pluginSkillIdentity', () => {
+  it('changes when a skill the plugin ships changes, so a bundled plugin needs no version', () => {
+    // Regression: the Warden version used to cover bundled plugin skills, and it left the fingerprint.
+    const root = mkdtempSync(join(tmpdir(), 'warden-plugin-root-'));
+    try {
+      mkdirSync(join(root, 'skills', 'review', 'references'), { recursive: true });
+      writeFileSync(join(root, 'skills', 'review', 'SKILL.md'), 'Find bugs.');
+      writeFileSync(join(root, 'skills', 'review', 'references', 'python.md'), 'Python notes.');
+      writeFileSync(join(root, 'index.js'), 'export default {};');
+      const before = pluginSkillIdentity('review', root).prompt;
+
+      writeFileSync(join(root, 'index.js'), 'export default { changed: true };');
+      expect(pluginSkillIdentity('review', root).prompt).toBe(before);
+
+      writeFileSync(join(root, 'skills', 'review', 'references', 'python.md'), 'Python notes, edited.');
+      expect(pluginSkillIdentity('review', root).prompt).not.toBe(before);
+      expect(pluginSkillIdentity('review').prompt).toBe('');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

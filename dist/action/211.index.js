@@ -2,6 +2,504 @@ export const id = 211;
 export const ids = [211];
 export const modules = {
 
+/***/ 46663:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   Mg: () => (/* binding */ readEventBeforeSha),
+/* harmony export */   P7: () => (/* binding */ createIncrementalBaselineSource),
+/* harmony export */   ho: () => (/* binding */ createGitRunner)
+/* harmony export */ });
+/* unused harmony export parseGitDiff */
+/* harmony import */ var node_child_process__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(31421);
+/* harmony import */ var node_child_process__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_child_process__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(73024);
+/* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(node_fs__WEBPACK_IMPORTED_MODULE_1__);
+/* harmony import */ var node_util__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(57975);
+/* harmony import */ var node_util__WEBPACK_IMPORTED_MODULE_2___default = /*#__PURE__*/__webpack_require__.n(node_util__WEBPACK_IMPORTED_MODULE_2__);
+/* harmony import */ var _event_context_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(58147);
+/* harmony import */ var _utils_exec_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(82224);
+/* harmony import */ var _incremental_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(44006);
+/**
+ * Check history for incremental review: where earlier Warden runs on a pull
+ * request left their marked checks, and what the PR diff looked like there.
+ *
+ * Lookups go cheapest first. On a push, the head the push replaced is almost
+ * always the last reviewed one, so one check list on it usually finds the
+ * baseline (`fast`). Only a miss walks the PR's earlier commits and
+ * force-pushed heads (`slow`). The baseline's PR diff comes from local git
+ * when that gives the same diff GitHub would, and from the compare API
+ * otherwise.
+ *
+ * Each check records the base SHA its run's diff was taken against, and the
+ * baseline diff is rebuilt against that base, not the current one. A base
+ * branch that moved or was force-pushed (under a stacked PR, for example)
+ * can bring changes into the PR diff that the earlier run never saw.
+ *
+ * Only checks the trusted GitHub App wrote count. Any workflow on the PR can
+ * write to the Actions cache, but only that app can write its own checks.
+ */
+
+
+
+
+
+
+/** Earlier PR commits searched for a baseline check, newest first. */
+const MAX_BASELINE_COMMITS = 10;
+/** Heads replaced by force pushes or rebases, searched after the PR commits. */
+const MAX_FORCE_PUSHED_HEADS = 5;
+/** GitHub lists at most this many files for a pull request; a bigger local diff was never fully reviewed. */
+const MAX_DIFF_FILES = 3000;
+/** Check list pages read per commit. Busy repos put 60 to 90 checks on a head. */
+const MAX_CHECK_PAGES = 5;
+const CHECKS_PER_PAGE = 100;
+const FORCE_PUSHED_HEADS_QUERY = `
+  query($owner: String!, $repo: String!, $number: Int!, $last: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $number) {
+        timelineItems(last: $last, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
+          nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } } }
+        }
+      }
+    }
+  }
+`;
+const execFileAsync = (0,node_util__WEBPACK_IMPORTED_MODULE_2__.promisify)(node_child_process__WEBPACK_IMPORTED_MODULE_0__.execFile);
+/**
+ * Run git non-interactively in `cwd`. Output and time are capped, so a huge
+ * diff or a hung fetch fails over to the compare API.
+ */
+function createGitRunner(cwd, limits = {}) {
+    return async (args) => {
+        const { stdout } = await execFileAsync('git', [...args], {
+            cwd,
+            env: { ...process.env, ..._utils_exec_js__WEBPACK_IMPORTED_MODULE_4__/* .GIT_NON_INTERACTIVE_ENV */ .OO },
+            timeout: limits.timeoutMs ?? 120_000,
+            maxBuffer: limits.maxBuffer ?? 64 * 1024 * 1024,
+            encoding: 'utf-8',
+        });
+        return stdout;
+    };
+}
+/**
+ * The `before` SHA of a `pull_request` event payload at `eventPath`, or
+ * undefined when the file is missing, unreadable, or holds no full SHA.
+ */
+function readEventBeforeSha(eventPath) {
+    if (!eventPath)
+        return undefined;
+    try {
+        const before = JSON.parse((0,node_fs__WEBPACK_IMPORTED_MODULE_1__.readFileSync)(eventPath, 'utf-8')).before;
+        if (typeof before !== 'string' || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(before))
+            return undefined;
+        // An all-zero SHA means there was no earlier head.
+        return /^0+$/.test(before) ? undefined : before;
+    }
+    catch {
+        return undefined;
+    }
+}
+/** Baselines are keyed by check id and the app that wrote the check. */
+function baselineKey(externalId, app) {
+    return `${app}\n${externalId}`;
+}
+function lines(output) {
+    return output.split('\n').map((line) => line.trim()).filter(Boolean);
+}
+/**
+ * Split `git diff` output into files the way GitHub lists them: the new path
+ * (the old one for deletions) and the patch from the first hunk header.
+ * Files with quoted paths are left out, so they are reviewed again rather
+ * than matched under a wrong name. So are binaries, submodules, and mode-only
+ * changes, which have no hunks.
+ */
+function parseGitDiff(output) {
+    const files = [];
+    for (const section of output.split(/^diff --git /m).slice(1)) {
+        const body = section.split('\n');
+        const newPath = body.find((line) => line.startsWith('+++ '))?.slice(4).replace(/\t$/, '');
+        const oldPath = body.find((line) => line.startsWith('--- '))?.slice(4).replace(/\t$/, '');
+        const path = newPath && newPath !== '/dev/null' ? newPath : oldPath;
+        if (!path || path === '/dev/null' || path.startsWith('"'))
+            continue;
+        const firstHunk = body.findIndex((line) => line.startsWith('@@'));
+        if (firstHunk === -1)
+            continue;
+        const patch = body.slice(firstHunk).join('\n').replace(/\n+$/, '');
+        // `--full-index` gives full blob ids. A deleted file's new side is all zeros.
+        const blob = body.slice(0, firstHunk).find((line) => line.startsWith('index '))?.match(/^index [0-9a-f]+\.\.([0-9a-f]+)/)?.[1];
+        const headBlob = newPath === '/dev/null' ? null : blob && !/^0+$/.test(blob) ? blob : undefined;
+        files.push({ filename: path.slice(2), patch, headBlob });
+    }
+    return files;
+}
+/**
+ * `git diff` flags that give GitHub's file list and hunk shapes whatever the
+ * runner's git config says. GitHub joins hunks one line apart.
+ */
+const DIFF_ARGS = [
+    '-c', 'core.quotePath=false',
+    '-c', 'diff.renameLimit=1000',
+    '-c', 'diff.suppressBlankEmpty=false',
+    'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative',
+    '--src-prefix=a/', '--dst-prefix=b/', '--find-renames', '--unified=3', '--inter-hunk-context=1',
+    '--diff-algorithm=myers', '--indent-heuristic', '--full-index',
+];
+/** Local git cannot rebuild this diff exactly; the message is the reason code. The compare API is used instead. */
+class GitSkip extends Error {
+}
+/**
+ * The PR diff at `head.sha` from local git, taken against the merge base of
+ * `head.sha` and the base `head.baseSha` its run reviewed against.
+ *
+ * A full clone fetches both and asks git for the merge base. A depth-1
+ * checkout has no history to ask, so it fetches only the PR's own commits
+ * (`--shallow-exclude` of the base branch) and reads the merge base off
+ * their parents. That is exact only when the base branch still points at
+ * `head.baseSha`, so it checks the remote branch before and after the
+ * fetch. Deeper shallow checkouts are left alone: `--shallow-exclude` would
+ * cut their history, which later steps and skills read.
+ */
+async function gitDiffAt(git, head, options, state) {
+    state.checkout ??= (async () => {
+        if ((await git(['rev-parse', '--is-shallow-repository'])).trim() !== 'true')
+            return 'full';
+        return (await git(['rev-list', '--count', 'HEAD'])).trim() === '1' ? 'shallow' : 'deep-shallow';
+    })();
+    const checkout = await state.checkout;
+    const { sha, baseSha } = head;
+    const remote = options.remoteUrl;
+    let mergeBase;
+    if (checkout === 'deep-shallow')
+        throw new GitSkip('git_shallow_history');
+    if (checkout === 'full') {
+        await git(['fetch', '--no-tags', '--quiet', remote, sha, baseSha]);
+        const bases = lines(await git(['merge-base', '--all', baseSha, sha]));
+        if (bases.length !== 1)
+            throw new GitSkip('git_ambiguous_merge_base');
+        [mergeBase] = bases;
+    }
+    else {
+        if (baseSha !== options.baseSha)
+            throw new GitSkip('git_base_moved');
+        const ref = `refs/heads/${options.baseBranch}`;
+        const remoteTip = async () => lines(await git(['ls-remote', remote, ref]))[0]?.split(/\s+/)[0];
+        if ((await remoteTip()) !== baseSha)
+            throw new GitSkip('git_base_moved');
+        await git(['fetch', '--no-tags', '--quiet', `--shallow-exclude=${ref}`, remote, sha]);
+        if ((await remoteTip()) !== baseSha)
+            throw new GitSkip('git_base_moved');
+        const exclude = [...state.fetchedBases].map((base) => `^${base}`);
+        const walked = lines(await git(['rev-list', '--parents', sha, ...exclude])).map((line) => line.split(' '));
+        const prCommits = new Set(walked.map(([commit]) => commit));
+        // The parents outside the PR's commits are on the base branch. Git lists
+        // shallow boundary commits with no parents, so read those from the commit.
+        const outside = new Set();
+        for (const [commit, ...parents] of walked) {
+            if (!commit)
+                continue;
+            const real = parents.length > 0
+                ? parents
+                : [...(await git(['cat-file', 'commit', commit])).matchAll(/^parent ([0-9a-f]+)$/gm)].map((match) => match[1] ?? '');
+            for (const parent of real) {
+                if (parent && !prCommits.has(parent))
+                    outside.add(parent);
+            }
+        }
+        // A merge from the base branch leaves two; the API knows the answer.
+        if (outside.size !== 1)
+            throw new GitSkip('git_ambiguous_merge_base');
+        [mergeBase] = [...outside];
+        if (!state.fetchedBases.has(mergeBase)) {
+            await git(['fetch', '--no-tags', '--quiet', '--depth=1', remote, mergeBase]);
+            state.fetchedBases.add(mergeBase);
+        }
+    }
+    const diff = await git([...DIFF_ARGS, mergeBase, sha]);
+    // Count every file section, including the binary and hunkless ones the
+    // parser drops: GitHub's cap counts them too.
+    if ((diff.match(/^diff --git /gm)?.length ?? 0) > MAX_DIFF_FILES)
+        throw new GitSkip('git_too_many_files');
+    return parseGitDiff(diff);
+}
+/**
+ * Create the check history for one pull request, shared by incremental
+ * review and gate scoping. Check lists, diffs, and merge bases are cached
+ * per SHA, so skills that share a run share its GitHub calls. Requires
+ * `pull-requests: read`, `checks: read`, and `contents: read`.
+ */
+function createIncrementalBaselineSource(octokit, options) {
+    const warn = options.warn ?? ((message) => console.warn(message));
+    const remoteUrl = options.remoteUrl
+        ?? `${process.env['GITHUB_SERVER_URL'] ?? 'https://github.com'}/${options.owner}/${options.repo}.git`;
+    let githubCalls = 0;
+    let walked = false;
+    const fallbacks = new Set();
+    const gitState = { fetchedBases: new Set() };
+    // Fetches in one checkout share its shallow file, so git runs one diff at a time.
+    let gitQueue = Promise.resolve();
+    const checks = new Map();
+    const diffs = new Map();
+    const mergeBases = new Map();
+    let prCommits;
+    let forcePushed;
+    const fallBack = (reason, detail) => {
+        fallbacks.add(reason);
+        warn(`Incremental review: ${detail}`);
+    };
+    /** Marked checks on `sha` by key. Rejects when GitHub cannot list them. */
+    const checksOn = (sha) => {
+        let found = checks.get(sha);
+        if (!found) {
+            found = (async () => {
+                const marked = new Map();
+                for (let page = 1, seen = 0; page <= MAX_CHECK_PAGES; page++) {
+                    githubCalls++;
+                    const { data } = await octokit.checks.listForRef({
+                        owner: options.owner,
+                        repo: options.repo,
+                        ref: sha,
+                        filter: 'latest',
+                        per_page: CHECKS_PER_PAGE,
+                        page,
+                    });
+                    for (const check of data.check_runs) {
+                        const recorded = check.external_id ? (0,_incremental_js__WEBPACK_IMPORTED_MODULE_5__/* .parseRecordedCheckId */ .vN)(check.external_id) : undefined;
+                        const app = check.app?.slug;
+                        if (!recorded || !app)
+                            continue;
+                        const { id, baseSha } = recorded;
+                        if (!(id.startsWith(_incremental_js__WEBPACK_IMPORTED_MODULE_5__/* .EXTERNAL_ID_PREFIX */ .fs) || id.startsWith(_incremental_js__WEBPACK_IMPORTED_MODULE_5__/* .SCOPE_ID_PREFIX */ .AG)))
+                            continue;
+                        if (!check.name.startsWith('warden: ') || check.status !== 'completed')
+                            continue;
+                        if (check.conclusion !== 'success' && check.conclusion !== 'neutral')
+                            continue;
+                        const uncovered = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_5__/* .readUncoveredMarker */ .q1)(check.output?.text);
+                        if (uncovered && !marked.has(baselineKey(id, app)))
+                            marked.set(baselineKey(id, app), { baseSha, uncovered });
+                    }
+                    seen += data.check_runs.length;
+                    if (data.check_runs.length < CHECKS_PER_PAGE || seen >= (data.total_count ?? 0))
+                        break;
+                }
+                return marked;
+            })();
+            checks.set(sha, found);
+        }
+        return found;
+    };
+    /** Earlier PR commits, newest first, without the head. */
+    const listPrCommits = () => {
+        prCommits ??= octokit
+            .paginate(octokit.pulls.listCommits, { owner: options.owner, repo: options.repo, pull_number: options.pullNumber, per_page: 100 }, (response) => {
+            githubCalls++;
+            return response.data;
+        })
+            .then((commits) => commits.map((commit) => commit.sha).filter((sha) => sha !== options.headSha).reverse().slice(0, MAX_BASELINE_COMMITS));
+        return prCommits;
+    };
+    /** Heads replaced by force pushes, newest first. Empty when the timeline cannot be read. */
+    const listForcePushed = () => {
+        forcePushed ??= (async () => {
+            githubCalls++;
+            try {
+                const data = await octokit.graphql(FORCE_PUSHED_HEADS_QUERY, {
+                    owner: options.owner,
+                    repo: options.repo,
+                    number: options.pullNumber,
+                    last: MAX_FORCE_PUSHED_HEADS,
+                });
+                const nodes = data.repository?.pullRequest?.timelineItems?.nodes ?? [];
+                const shas = nodes.flatMap((node) => (node?.beforeCommit?.oid ? [node.beforeCommit.oid] : []));
+                return [...new Set(shas.reverse())];
+            }
+            catch (error) {
+                fallBack('force_pushes_unreadable', `could not read force pushes, searching PR commits only: ${error}`);
+                return [];
+            }
+        })();
+        return forcePushed;
+    };
+    /** Merge base of `base` and `sha` per GitHub, or undefined when it cannot be compared. */
+    const mergeBase = (base, sha) => {
+        const key = `${base}...${sha}`;
+        let pending = mergeBases.get(key);
+        if (!pending) {
+            githubCalls++;
+            pending = octokit.repos
+                .compareCommitsWithBasehead({ owner: options.owner, repo: options.repo, basehead: key, per_page: 1 })
+                .then(({ data }) => data.merge_base_commit?.sha)
+                .catch(() => undefined);
+            mergeBases.set(key, pending);
+        }
+        return pending;
+    };
+    const hasEarlierHead = options.action !== 'opened';
+    const before = options.beforeSha && options.beforeSha !== options.headSha ? options.beforeSha : undefined;
+    const pick = (sha, marked, keys, path, completeOnly) => {
+        for (const key of keys) {
+            const check = marked.get(key);
+            if (check && !(completeOnly && check.uncovered.size > 0))
+                return { sha, ...check, path };
+        }
+        return undefined;
+    };
+    /**
+     * Newest earlier head with a marked check under any of `keys`, undefined
+     * when there is none, or `unreadable` when GitHub could not list checks.
+     * With `completeOnly`, checks that left files uncovered do not count.
+     */
+    const findReviewedHead = async (keys, completeOnly = false) => {
+        // A newly opened PR has no earlier run, and its checks carry its number.
+        if (!hasEarlierHead)
+            return undefined;
+        if (before) {
+            try {
+                const hit = pick(before, await checksOn(before), keys, 'fast', completeOnly);
+                if (hit)
+                    return hit;
+            }
+            catch (error) {
+                // A replaced head can be garbage collected. The slow path still has the PR commits.
+                fallBack('before_unreadable', `could not read checks on ${before.slice(0, 7)}, searching PR commits: ${error}`);
+            }
+        }
+        walked = true;
+        let commits;
+        try {
+            commits = await listPrCommits();
+        }
+        catch (error) {
+            warn(`Incremental review: could not read earlier Warden checks, reviewing the full PR: ${error}`);
+            return 'unreadable';
+        }
+        for (const sha of commits) {
+            if (sha === before)
+                continue;
+            try {
+                const hit = pick(sha, await checksOn(sha), keys, 'slow', completeOnly);
+                if (hit)
+                    return hit;
+            }
+            catch (error) {
+                warn(`Incremental review: could not read earlier Warden checks, reviewing the full PR: ${error}`);
+                return 'unreadable';
+            }
+        }
+        // A force push or rebase drops earlier heads from the PR's commits, but
+        // GitHub keeps their checks. Without them every rebase starts over.
+        for (const sha of await listForcePushed()) {
+            if (sha === before || sha === options.headSha || commits.includes(sha))
+                continue;
+            try {
+                const hit = pick(sha, await checksOn(sha), keys, 'slow', completeOnly);
+                if (hit)
+                    return hit;
+            }
+            catch (error) {
+                // A dropped head can be garbage collected. Skipping it only loses a baseline.
+                fallBack('force_pushed_head_gone', `skipping force-pushed head ${sha.slice(0, 7)}: ${error}`);
+            }
+        }
+        return undefined;
+    };
+    /** The PR diff as `head.sha`'s run reviewed it, or undefined when it cannot be rebuilt. */
+    const diffAt = (head) => {
+        const key = `${head.baseSha}...${head.sha}`;
+        let diff = diffs.get(key);
+        if (!diff) {
+            diff = (async () => {
+                if (options.git) {
+                    const git = options.git;
+                    const run = gitQueue.then(() => gitDiffAt(git, head, { ...options, remoteUrl }, gitState));
+                    gitQueue = run.catch(() => undefined);
+                    try {
+                        return { files: await run, source: 'git' };
+                    }
+                    catch (error) {
+                        if (error instanceof GitSkip) {
+                            fallbacks.add(error.message);
+                        }
+                        else {
+                            // No fetch access, a timeout, or output over the cap. The compare API still works.
+                            fallBack('git_failed', `git could not rebuild the diff at ${head.sha.slice(0, 7)}, using the compare API: ${error}`);
+                        }
+                    }
+                }
+                try {
+                    // Three-dot compare yields the PR diff as it stood at `sha` against
+                    // the base its run reviewed. Files are returned with the first page;
+                    // per_page only limits the commit list.
+                    githubCalls++;
+                    const { data } = await octokit.repos.compareCommitsWithBasehead({
+                        owner: options.owner,
+                        repo: options.repo,
+                        basehead: key,
+                        per_page: 1,
+                    });
+                    const files = (data.files ?? []).map((file) => ({ filename: file.filename, patch: file.patch, headBlob: (0,_event_context_js__WEBPACK_IMPORTED_MODULE_3__/* .headBlobOf */ .jn)(file) }));
+                    return { files, source: 'api' };
+                }
+                catch (error) {
+                    warn(`Incremental review: could not load the diff at ${head.sha.slice(0, 7)}, reviewing the full PR: ${error}`);
+                    return undefined;
+                }
+            })();
+            diffs.set(key, diff);
+        }
+        return diff;
+    };
+    const stats = () => ({
+        path: !hasEarlierHead ? 'none' : walked || !before ? 'slow' : 'fast',
+        githubCalls,
+        ...(fallbacks.size > 0 && { fallbacks: [...fallbacks] }),
+    });
+    return {
+        async baselineFor(externalId, trustedApp) {
+            const head = await findReviewedHead([baselineKey(externalId, trustedApp)]);
+            if (head === 'unreadable')
+                return { reason: 'checks_unreadable', stats: stats() };
+            if (!head)
+                return { reason: 'no_matching_check', stats: stats() };
+            const diff = await diffAt(head);
+            const lookupStats = { ...stats(), path: head.path, ...(diff && { diffSource: diff.source }) };
+            if (!diff)
+                return { reason: 'diff_unreadable', stats: lookupStats };
+            return { baseline: { sha: head.sha, reviewed: (0,_incremental_js__WEBPACK_IMPORTED_MODULE_5__/* .buildReviewedFileIndex */ .Eh)(diff.files, head.uncovered) }, stats: lookupStats };
+        },
+        async lastCoveredSha(marker, trustedApp) {
+            if (!marker.startsWith(_incremental_js__WEBPACK_IMPORTED_MODULE_5__/* .SCOPE_ID_PREFIX */ .AG))
+                return undefined;
+            const fingerprint = marker.slice(_incremental_js__WEBPACK_IMPORTED_MODULE_5__/* .SCOPE_ID_PREFIX */ .AG.length);
+            // A partial baseline left files unreviewed, and the gate would only
+            // see them again if a later push touched them.
+            const head = await findReviewedHead([_incremental_js__WEBPACK_IMPORTED_MODULE_5__/* .SCOPE_ID_PREFIX */ .AG, _incremental_js__WEBPACK_IMPORTED_MODULE_5__/* .EXTERNAL_ID_PREFIX */ .fs].map((prefix) => baselineKey(`${prefix}${fingerprint}`, trustedApp)), true);
+            if (!head || head === 'unreadable')
+                return undefined;
+            // The gate only sees changes since the covered head, so anything that
+            // entered the PR diff through its base would go unseen. That is safe
+            // only when the PR diff still starts where the covered run's did.
+            const [then, now] = await Promise.all([
+                mergeBase(head.baseSha, head.sha),
+                mergeBase(options.baseSha, options.headSha),
+            ]);
+            if (then && then === now)
+                return head.sha;
+            fallBack('merge_base_moved', `the PR's merge base moved since ${head.sha.slice(0, 7)} was covered, gating the full PR`);
+            return undefined;
+        },
+        changesSince(sha) {
+            githubCalls++;
+            return (0,_event_context_js__WEBPACK_IMPORTED_MODULE_3__/* .fetchPushChanges */ .M$)(octokit, options.owner, options.repo, sha, options.headSha);
+        },
+    };
+}
+
+
+/***/ }),
+
 /***/ 47423:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
@@ -235,6 +733,7 @@ async function markSkillCheckBaseline(octokit, checkRunId, externalId, options) 
         repo: options.repo,
         check_run_id: checkRunId,
         external_id: externalId,
+        ...(options.output && { output: options.output }),
     });
 }
 const MAX_CHECK_SUMMARY_BYTES = 65000;
@@ -1262,38 +1761,91 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 
 /***/ }),
 
-/***/ 13778:
+/***/ 44006:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   Bc: () => (/* binding */ incrementalExternalId),
-/* harmony export */   Cv: () => (/* binding */ planIncrementalReview),
-/* harmony export */   D1: () => (/* binding */ incompleteReason),
-/* harmony export */   GR: () => (/* binding */ feedbackDelivered),
-/* harmony export */   P7: () => (/* binding */ createIncrementalBaselineSource),
-/* harmony export */   SW: () => (/* binding */ hasOpenCarriedComment),
-/* harmony export */   VI: () => (/* binding */ gateCoveredEverything),
-/* harmony export */   Z5: () => (/* binding */ collectCarriedRanges),
-/* harmony export */   _W: () => (/* binding */ gateScopeMarker),
-/* harmony export */   qw: () => (/* binding */ baselineExternalId),
-/* harmony export */   y3: () => (/* binding */ isOnCarriedHunk)
-/* harmony export */ });
-/* unused harmony exports hunkFingerprint, buildReviewedHunkIndex, gateIncompleteReason */
-/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77598);
-/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
-/* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
-/* harmony import */ var _event_context_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(58147);
-/* harmony import */ var _utils_version_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(56317);
+
+// EXPORTS
+__webpack_require__.d(__webpack_exports__, {
+  fs: () => (/* binding */ EXTERNAL_ID_PREFIX),
+  AG: () => (/* binding */ SCOPE_ID_PREFIX),
+  qw: () => (/* binding */ baselineExternalId),
+  Eh: () => (/* binding */ buildReviewedFileIndex),
+  Z5: () => (/* binding */ collectCarriedRanges),
+  GR: () => (/* binding */ feedbackDelivered),
+  VI: () => (/* binding */ gateCoveredEverything),
+  _W: () => (/* binding */ gateScopeMarker),
+  SW: () => (/* binding */ hasOpenCarriedComment),
+  D1: () => (/* binding */ incompleteReason),
+  Bc: () => (/* binding */ incrementalExternalId),
+  y3: () => (/* binding */ isOnCarriedHunk),
+  Qx: () => (/* binding */ isTrustableApp),
+  Tq: () => (/* binding */ logIncremental),
+  vN: () => (/* binding */ parseRecordedCheckId),
+  Cv: () => (/* binding */ planIncrementalReview),
+  q1: () => (/* binding */ readUncoveredMarker),
+  ut: () => (/* binding */ recordedCheckId),
+  pL: () => (/* binding */ uncoveredFiles),
+  DX: () => (/* binding */ undeliveredFiles),
+  qN: () => (/* binding */ withUncoveredMarker)
+});
+
+// UNUSED EXPORTS: fileFingerprint, gateIncompleteReason
+
+// EXTERNAL MODULE: external "node:crypto"
+var external_node_crypto_ = __webpack_require__(77598);
+// EXTERNAL MODULE: external "node:fs"
+var external_node_fs_ = __webpack_require__(73024);
+// EXTERNAL MODULE: external "node:path"
+var external_node_path_ = __webpack_require__(76760);
+// EXTERNAL MODULE: ./src/diff/index.ts + 4 modules
+var diff = __webpack_require__(96497);
+// EXTERNAL MODULE: ./src/skills/resources.ts
+var resources = __webpack_require__(18771);
+;// CONCATENATED MODULE: ./src/action/review-sources.ts
+/**
+ * Source that decides what a review finds for a given skill and config:
+ * prompts, analysis, verification, extraction, slicing and scan limits,
+ * built-in ignore lists, runtime defaults, built-in skills, and the bundled
+ * plugins. Paths are relative to the repository root; test files and
+ * fixtures are left out.
+ *
+ * The action bundle cannot hash its own source, so the hash is recorded here
+ * and `review-sources.test.ts` fails when it no longer matches. The hash is
+ * part of every incremental fingerprint, so any change to these paths starts
+ * new baselines on its own. `REVIEW_EPOCH` in `incremental.ts` covers review
+ * changes outside them.
+ */
+const REVIEW_SOURCE_PATHS = (/* unused pure expression or super */ null && ([
+    'packages/warden/src/builtin-skills',
+    'packages/warden/src/diff',
+    'packages/warden/src/plugins',
+    'packages/warden/src/sdk',
+    'packages/warden/src/skills',
+    'packages/warden-plugin-api/src',
+    'packages/warden-plugin-code-review/skills',
+    'packages/warden-plugin-code-review/src',
+    'packages/warden-plugin-security-review/skills',
+    'packages/warden-plugin-security-review/src',
+]));
+/** Hash of the files under `REVIEW_SOURCE_PATHS`. Update it with the value the test prints. */
+const REVIEW_SOURCES_HASH = 'fc754a49a3eb7d666cc4ef9cbd08ae2d';
+
+// EXTERNAL MODULE: ./src/sentry.ts
+var sentry = __webpack_require__(30340);
+;// CONCATENATED MODULE: ./src/action/incremental.ts
 /**
  * Incremental PR review.
  *
  * A skill check that completes cleanly records a fingerprint of the skill and
  * its effective config in the check run `external_id`. On a later push, Warden
- * finds the newest earlier PR commit with a matching check, rebuilds that
- * commit's PR diff, and skips current hunks whose content was already
- * reviewed there. Hunks match on file path plus hunk body, not line numbers,
- * so rebases and merges from the base branch do not trigger re-review of
- * code the PR did not change. Only checks written by the GitHub App named in
+ * finds the newest earlier head with a matching check, rebuilds that head's PR
+ * diff, and skips the hunks of files whose whole change was already reviewed
+ * there. `check-history.ts` does the lookup, cheapest first. A file matches
+ * only when its path, its content at the head, and its patch are all the
+ * same (see `fileFingerprint`), so a file is reviewed again whenever
+ * anything the reviewer is shown from it changed, including a base branch
+ * change a rebase brought in. Only checks written by the GitHub App named in
  * `incrementalApp` count, so look-alike checks from other apps cannot skip review.
  *
  * Every lookup fails open: if the baseline cannot be found or read, the skill
@@ -1309,87 +1861,187 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 
 
 
+
+
+
+/** Prefix of the check `external_id` that marks a run as an incremental baseline. */
 const EXTERNAL_ID_PREFIX = 'warden-incremental:v1:';
+/** Prefix of the check `external_id` that marks a run's gate as covering its push. */
 const SCOPE_ID_PREFIX = 'warden-scope:v1:';
-/** Earlier PR commits searched for a baseline check, newest first. */
-const MAX_BASELINE_COMMITS = 10;
+/**
+ * GitHub Apps that cannot vouch for a review: any workflow on the PR,
+ * including one its author adds, can write checks as them.
+ */
+const UNTRUSTABLE_APPS = new Set(['github-actions']);
+/** Whether checks from `app` can mark hunks as reviewed. */
+function isTrustableApp(app) {
+    return !UNTRUSTABLE_APPS.has(app);
+}
+/**
+ * The `external_id` a run writes on its check: its fingerprint id plus the
+ * base SHA its PR diff was taken against. The fingerprint has only the base
+ * branch name, and that branch can move or be force-pushed (a stacked PR's
+ * base, for example), so a later run must rebuild the baseline's diff
+ * against the base it was reviewed against, not the current one.
+ */
+function recordedCheckId(id, baseSha) {
+    return `${id}@${baseSha}`;
+}
+/** Split a recorded check id. Ids without a base SHA are not baselines. */
+function parseRecordedCheckId(raw) {
+    const at = raw.lastIndexOf('@');
+    if (at <= 0 || at === raw.length - 1)
+        return undefined;
+    return { id: raw.slice(0, at), baseSha: raw.slice(at + 1) };
+}
+/**
+ * Bump to make every PR get one full review again. Changes under
+ * `REVIEW_SOURCE_PATHS` (prompts, analysis, verification, built-in ignore
+ * lists, runtime defaults, bundled plugins) already do that through
+ * `REVIEW_SOURCES_HASH`. Bump this for review changes outside them, such as
+ * how hunks are fingerprinted or baselines are recorded.
+ */
+const REVIEW_EPOCH = 2;
+/**
+ * Log an incremental review outcome to the Action log and to Sentry Logs.
+ * Sentry captures only console warnings and errors, so the plain Action line
+ * never reaches it; the structured log does, with attributes that let a
+ * query count outcomes and reasons per skill.
+ */
+function logIncremental(message, fields) {
+    console.log(`Incremental review: ${fields.trigger}: ${message}`);
+    sentry/* logger */.vF.info('Incremental review', {
+        'warden.trigger.name': fields.trigger,
+        'gen_ai.agent.name': fields.skill,
+        'warden.incremental.outcome': fields.outcome,
+        ...(fields.reason !== undefined && { 'warden.incremental.reason': fields.reason }),
+        ...(fields.baselineSha !== undefined && { 'warden.incremental.baseline_sha': fields.baselineSha }),
+        ...(fields.hunkCount !== undefined && { 'warden.incremental.hunk_count': fields.hunkCount }),
+        ...(fields.carriedHunkCount !== undefined && {
+            'warden.incremental.carried_hunk_count': fields.carriedHunkCount,
+        }),
+        ...(fields.uncoveredFileCount !== undefined && {
+            'warden.incremental.uncovered_file_count': fields.uncoveredFileCount,
+        }),
+        ...(fields.lookupPath !== undefined && { 'warden.incremental.lookup_path': fields.lookupPath }),
+        ...(fields.githubCalls !== undefined && { 'warden.incremental.github_calls': fields.githubCalls }),
+        ...(fields.diffSource !== undefined && { 'warden.incremental.diff_source': fields.diffSource }),
+        ...(fields.fallbacks !== undefined && fields.fallbacks.length > 0 && { 'warden.incremental.fallbacks': fields.fallbacks.join(',') }),
+    });
+}
 function sha256(value) {
-    return (0,node_crypto__WEBPACK_IMPORTED_MODULE_0__.createHash)('sha256').update(value).digest('hex');
+    return (0,external_node_crypto_.createHash)('sha256').update(value).digest('hex');
 }
-/** Fingerprint a hunk by path and body. Line numbers in the @@ header are ignored. */
-function hunkFingerprint(filename, lines) {
-    let end = lines.length;
-    while (end > 0 && lines[end - 1] === '')
-        end--;
-    return sha256(`${filename}\0${lines.slice(0, end).join('\n')}`);
+/** A hunk header with the function name git or GitHub appends removed. */
+const HUNK_HEADER_SUFFIX = /^(@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@).*$/gm;
+/**
+ * Fingerprint one file's whole PR change: its path, its blob at the PR head
+ * (`null` when the PR deletes it), and its patch. The head blob fixes every
+ * line the reviewer can be shown from the file, including the context window
+ * around each hunk and code the hunk moved away from; with it, the patch
+ * fixes the base side too. Undefined when the file has no patch or its head
+ * blob is unknown, so it cannot be matched.
+ *
+ * Hunk headers keep their line numbers but drop the function name after
+ * them, which git and GitHub do not always agree on and which the blob
+ * already fixes.
+ */
+function fileFingerprint(file) {
+    if (!file.patch || file.headBlob === undefined)
+        return undefined;
+    const patch = file.patch.replace(HUNK_HEADER_SUFFIX, '$1').replace(/\n+$/, '');
+    return sha256(`${file.filename}\0${file.headBlob ?? 'deleted'}\0${patch}`);
 }
-/** Index every hunk in a set of file patches. */
-function buildReviewedHunkIndex(files) {
+/** Index the files of a PR diff a run reviewed, leaving out files it did not cover. */
+function buildReviewedFileIndex(files, uncovered = new Set()) {
     const index = new Map();
     for (const file of files) {
-        if (!file.patch)
+        if (uncovered.has(file.filename))
             continue;
-        for (const hunk of (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_1__/* .parsePatch */ .iz)(file.patch)) {
-            const key = hunkFingerprint(file.filename, hunk.lines);
+        const key = fileFingerprint(file);
+        if (key)
             index.set(key, (index.get(key) ?? 0) + 1);
-        }
     }
     return index;
 }
 /**
- * Decide which current hunks were already reviewed.
- * Each baseline hunk covers at most one current hunk with the same content.
+ * Decide which current hunks were already reviewed. A file is carried whole
+ * when a baseline file has the same fingerprint, and reviewed whole
+ * otherwise: any change to the file since the baseline, even far from a
+ * hunk, can change what the reviewer is shown for it.
  */
 function planIncrementalReview(files, reviewed) {
     const remaining = new Map(reviewed);
     const skipHunks = new Map();
     const carriedRanges = [];
+    let hunkCount = 0;
     for (const file of files) {
         if (!file.patch)
             continue;
-        (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_1__/* .parsePatch */ .iz)(file.patch).forEach((hunk, index) => {
-            const key = hunkFingerprint(file.filename, hunk.lines);
-            const available = remaining.get(key) ?? 0;
-            if (available === 0)
-                return;
-            remaining.set(key, available - 1);
-            let skipped = skipHunks.get(file.filename);
-            if (!skipped) {
-                skipped = new Set();
-                skipHunks.set(file.filename, skipped);
-            }
-            skipped.add(index);
+        const hunks = (0,diff/* parsePatch */.iz)(file.patch);
+        hunkCount += hunks.length;
+        const key = fileFingerprint(file);
+        const available = key ? remaining.get(key) ?? 0 : 0;
+        if (!key || available === 0 || hunks.length === 0)
+            continue;
+        remaining.set(key, available - 1);
+        skipHunks.set(file.filename, new Set(hunks.map((_, index) => index)));
+        for (const hunk of hunks) {
             carriedRanges.push({
                 path: file.filename,
                 startLine: hunk.newStart,
                 endLine: hunk.newStart + Math.max(hunk.newCount, 1) - 1,
             });
-        });
+        }
     }
-    return { skipHunks, carriedRanges };
+    return { skipHunks, carriedRanges, hunkCount };
 }
 /**
- * Fingerprint a skill run's config.
- * Any change to the skill prompt, the plugin package, version, or options,
- * the Warden version, or settings that affect what gets analyzed or reported
- * yields a new fingerprint, which forces a full review. The base branch is included because baselines are rebuilt
- * against the current base: after a retarget, an old baseline would describe
- * a diff that was never reviewed.
+ * Hash of the files a skill can read while it reviews, so editing them
+ * starts a new baseline the way editing the prompt does. A `SKILL.md`
+ * directory is one skill, so its whole tree counts, frontmatter included. A
+ * flat skill file shares its directory with other skills, so only the
+ * resource directories next to it count. Null when the skill has no
+ * directory.
  */
-function runFingerprint(trigger, skill, policy, baseBranch) {
+function skillResourcesHash(rootDir) {
+    if (!rootDir)
+        return null;
+    return (0,external_node_fs_.existsSync)((0,external_node_path_.join)(rootDir, 'SKILL.md'))
+        ? (0,resources/* hashFileTree */.Jf)(rootDir, ['.'])
+        : (0,resources/* hashFileTree */.Jf)(rootDir, resources/* SKILL_RESOURCE_DIRECTORIES */.jK);
+}
+/**
+ * Fingerprint a skill run's config. Any change to the skill (prompt,
+ * frontmatter, files it can read), the plugin package, version, or options,
+ * the review source (`REVIEW_SOURCES_HASH`), `REVIEW_EPOCH`, or settings that
+ * affect what gets analyzed or reported yields a new fingerprint, which
+ * forces a full review. The Warden version alone is left out, so a release
+ * that does not touch review source keeps earlier baselines. The base branch
+ * is included because baselines are rebuilt against the current base: after
+ * a retarget, an old baseline would describe a diff that was never reviewed.
+ * The PR number is included for the same reason: a commit merged in from a
+ * stacked PR carries that PR's checks, which reviewed a different diff.
+ *
+ * Throws when a skill file cannot be hashed; callers then review the full PR.
+ */
+function runFingerprint(trigger, skill, policy, pr) {
     const payload = JSON.stringify({
-        warden: (0,_utils_version_js__WEBPACK_IMPORTED_MODULE_3__/* .getVersion */ .H)(),
-        base: baseBranch,
+        pr: pr.number,
+        epoch: REVIEW_EPOCH,
+        sources: REVIEW_SOURCES_HASH,
+        base: pr.baseBranch,
         skill: skill.name,
+        description: skill.description ?? null,
+        tools: skill.tools ?? null,
         prompt: sha256(skill.prompt),
-        // Added only for plugins, so existing skill fingerprints stay the same.
-        ...(trigger.plugin && { plugin: trigger.plugin }),
+        resources: skillResourcesHash(skill.rootDir),
+        plugin: trigger.plugin ?? null,
         remote: trigger.remote ?? null,
         filters: trigger.filters,
         ignore: trigger.ignore ?? null,
         scan: trigger.scan ?? null,
-        // Keeps its pre-rename name, so baselines recorded before the rename stay valid.
-        chunking: trigger.slicing ?? null,
+        slicing: trigger.slicing ?? null,
         model: trigger.model ?? null,
         auxiliaryModel: trigger.auxiliaryModel ?? null,
         auxiliaryEffort: trigger.auxiliaryEffort ?? null,
@@ -1398,6 +2050,9 @@ function runFingerprint(trigger, skill, policy, baseBranch) {
         runtime: trigger.runtime ?? null,
         effort: trigger.effort ?? null,
         maxTurns: trigger.maxTurns ?? null,
+        maxOutputTokens: trigger.maxOutputTokens ?? null,
+        turnTimeoutMs: trigger.turnTimeoutMs ?? null,
+        auxiliaryMaxRetries: trigger.auxiliaryMaxRetries ?? null,
         verifyFindings: trigger.verifyFindings ?? null,
         failOn: policy.failOn ?? null,
         reportOn: policy.reportOn ?? null,
@@ -1409,21 +2064,22 @@ function runFingerprint(trigger, skill, policy, baseBranch) {
     return sha256(payload).slice(0, 32);
 }
 /** Build the check run external_id that marks a run as an incremental baseline. */
-function incrementalExternalId(trigger, skill, policy, baseBranch) {
-    return `${EXTERNAL_ID_PREFIX}${runFingerprint(trigger, skill, policy, baseBranch)}`;
+function incrementalExternalId(trigger, skill, policy, pr) {
+    return `${EXTERNAL_ID_PREFIX}${runFingerprint(trigger, skill, policy, pr)}`;
 }
 /**
  * Build the check run external_id that marks a run as covering the PR for a
  * push-scoped gate. It shares the fingerprint with the incremental id, so a
  * complete incremental baseline also counts as covered.
  */
-function gateScopeMarker(trigger, skill, policy, baseBranch) {
-    return `${SCOPE_ID_PREFIX}${runFingerprint(trigger, skill, policy, baseBranch)}`;
+function gateScopeMarker(trigger, skill, policy, pr) {
+    return `${SCOPE_ID_PREFIX}${runFingerprint(trigger, skill, policy, pr)}`;
 }
 /**
- * Skip reasons decided by path alone. Paths are part of the hunk fingerprint
- * and ignore config is part of the external_id, so these files stay skipped
- * for as long as a baseline matches.
+ * Skip reasons decided by path alone. Paths are part of the file fingerprint,
+ * ignore config is part of the external_id, and the built-in ignore list is
+ * review source (`REVIEW_SOURCES_HASH`), so these files stay skipped for as
+ * long as a baseline matches.
  */
 const PATH_ONLY_SKIPS = new Set(['ignored:builtin', 'ignored:user']);
 function plural(count, noun) {
@@ -1437,14 +2093,20 @@ function plural(count, noun) {
  */
 function gateIncompleteReason(report) {
     if (report.error)
-        return 'the run failed';
-    if ((report.failedHunks ?? 0) > 0)
-        return `${plural(report.failedHunks ?? 0, 'hunk')} failed to analyze`;
+        return { code: 'run_failed', message: 'the run failed' };
+    if ((report.failedHunks ?? 0) > 0) {
+        return { code: 'hunks_failed', message: `${plural(report.failedHunks ?? 0, 'hunk')} failed to analyze` };
+    }
     if ((report.failedExtractions ?? 0) > 0) {
-        return `findings could not be read for ${plural(report.failedExtractions ?? 0, 'hunk')}`;
+        return {
+            code: 'extractions_failed',
+            message: `findings could not be read for ${plural(report.failedExtractions ?? 0, 'hunk')}`,
+        };
     }
     const skipped = report.skippedFiles?.find((file) => !PATH_ONLY_SKIPS.has(file.reason));
-    return skipped ? `${skipped.filename} was skipped (${skipped.reason})` : undefined;
+    return skipped
+        ? { code: 'file_skipped', message: `${skipped.filename} was skipped (${skipped.reason})` }
+        : undefined;
 }
 /**
  * Why a run cannot be a baseline for the next push, or undefined when it
@@ -1458,12 +2120,36 @@ function incompleteReason(report) {
     if (gateReason)
         return gateReason;
     const gateSkipped = report.hunkGate?.skippedHunks ?? 0;
-    if (gateSkipped > 0)
-        return `the skill gate skipped ${plural(gateSkipped, 'hunk')}`;
+    if (gateSkipped > 0) {
+        return { code: 'gate_skipped_hunks', message: `the skill gate skipped ${plural(gateSkipped, 'hunk')}` };
+    }
     const uncovered = report.plugin?.uncoveredHunks ?? 0;
-    if (uncovered > 0)
-        return `the reviewer left ${plural(uncovered, 'hunk')} out of covered`;
+    if (uncovered > 0) {
+        return { code: 'uncovered_hunks', message: `the reviewer left ${plural(uncovered, 'hunk')} out of covered` };
+    }
     return undefined;
+}
+/**
+ * Files a run did not fully review, or undefined when the gap cannot be tied
+ * to files. Content-based file skips and failed hunks name their file, so the
+ * rest of the run can still be a baseline: the next push reviews those files
+ * again and carries the others. A failed run, skill gate skips, and hunks a
+ * plugin left out of `covered` carry no file, so they leave no baseline.
+ */
+function uncoveredFiles(report) {
+    if (report.error)
+        return undefined;
+    if ((report.hunkGate?.skippedHunks ?? 0) > 0 || (report.plugin?.uncoveredHunks ?? 0) > 0)
+        return undefined;
+    const failures = report.hunkFailures ?? [];
+    if (failures.length < (report.failedHunks ?? 0) + (report.failedExtractions ?? 0))
+        return undefined;
+    const files = new Set(failures.map((failure) => failure.filename));
+    for (const file of report.skippedFiles ?? []) {
+        if (!PATH_ONLY_SKIPS.has(file.reason))
+            files.add(file.filename);
+    }
+    return [...files].sort();
 }
 /** Whether a run analyzed every hunk its gate passed. See `gateIncompleteReason`. */
 function gateCoveredEverything(report) {
@@ -1488,13 +2174,69 @@ const UNDELIVERED_SKIPS = new Set([
     'pull_request_changed',
     'review_not_posted',
 ]);
+function undelivered(o) {
+    return o.outcome === 'failed' || (o.outcome === 'skipped' && UNDELIVERED_SKIPS.has(o.skippedReason));
+}
 /**
  * Whether every reportable finding from one trigger reached the PR, either as
  * a new comment or as a match on an existing one. Skipped hunks are never
  * re-reported, so a run whose findings did not reach the PR is not a baseline.
  */
 function feedbackDelivered(observations) {
-    return observations.every((o) => o.outcome !== 'failed' && !(o.outcome === 'skipped' && UNDELIVERED_SKIPS.has(o.skippedReason)));
+    return !observations.some(undelivered);
+}
+/**
+ * Files holding a finding that did not reach the PR, or undefined when such a
+ * finding cannot be tied to the file whose hunks produced it. Leaving those
+ * files out of the baseline makes the next push review them again, so the
+ * finding is found and posted again. With the default review loop a finding
+ * sits in the file of the hunk that produced it, plus any locations merged
+ * into it. A plugin with its own `review` or `reviewSlice` can point a
+ * finding at any changed file, so it is all or nothing there.
+ */
+function undeliveredFiles(observations, options = {}) {
+    const files = new Set();
+    for (const o of observations.filter(undelivered)) {
+        const path = o.finding.location?.path;
+        if (!path || options.customReview)
+            return undefined;
+        files.add(path);
+        for (const location of o.finding.additionalLocations ?? [])
+            files.add(location.path);
+    }
+    return [...files];
+}
+const UNCOVERED_MARKER = /<!-- warden-incremental-uncovered:([A-Za-z0-9+/=]*) -->/;
+/** GitHub caps check run output text at 65535 characters. */
+const MAX_CHECK_TEXT = 65_000;
+/**
+ * Append the files a baseline did not cover to a check's output text, as a
+ * hidden marker the next push reads back. Returns undefined when the marker
+ * does not fit, so the caller records no baseline rather than a wrong one.
+ */
+function withUncoveredMarker(text, files) {
+    const marker = `<!-- warden-incremental-uncovered:${Buffer.from(JSON.stringify(files)).toString('base64')} -->`;
+    const next = text ? `${text.replace(UNCOVERED_MARKER, '').trimEnd()}\n\n${marker}` : marker;
+    return next.length <= MAX_CHECK_TEXT ? next : undefined;
+}
+/**
+ * Files a baseline check did not cover, read from its output text. Empty when
+ * the check has no marker. Undefined when the marker cannot be read, so the
+ * check is not used as a baseline.
+ */
+function readUncoveredMarker(text) {
+    const match = text ? UNCOVERED_MARKER.exec(text) : null;
+    if (!match)
+        return new Set();
+    try {
+        const files = JSON.parse(Buffer.from(match[1] ?? '', 'base64').toString('utf8'));
+        if (!Array.isArray(files) || !files.every((file) => typeof file === 'string'))
+            return undefined;
+        return new Set(files);
+    }
+    catch {
+        return undefined;
+    }
 }
 /** Carried ranges from all reports, tagged with the skill that carried them. */
 function collectCarriedRanges(reports) {
@@ -1529,110 +2271,6 @@ function hasOpenCarriedComment(comments, ranges) {
     if (comments === undefined)
         return true;
     return comments.some((c) => c.isWarden && !c.isResolved && isOnCarriedHunk(c, ranges));
-}
-/** Baselines are keyed by check id and the app that wrote the check. */
-function baselineKey(externalId, app) {
-    return `${app}\n${externalId}`;
-}
-/**
- * Create a check history source for one pull request. Commit and check
- * lookups run once per action run and are shared across skills.
- * Requires `pull-requests: read`, `checks: read`, and `contents: read`.
- */
-function createIncrementalBaselineSource(octokit, options) {
-    const warn = options.warn ?? ((message) => console.warn(message));
-    let baselineShas;
-    const indexes = new Map();
-    const findBaselineShas = async () => {
-        const found = new Map();
-        try {
-            const commits = await octokit.paginate(octokit.pulls.listCommits, {
-                owner: options.owner,
-                repo: options.repo,
-                pull_number: options.pullNumber,
-                per_page: 100,
-            });
-            const candidates = commits
-                .map((commit) => commit.sha)
-                .filter((sha) => sha !== options.headSha)
-                .reverse()
-                .slice(0, MAX_BASELINE_COMMITS);
-            for (const [rank, sha] of candidates.entries()) {
-                const { data } = await octokit.checks.listForRef({
-                    owner: options.owner,
-                    repo: options.repo,
-                    ref: sha,
-                    filter: 'latest',
-                    per_page: 100,
-                });
-                for (const check of data.check_runs) {
-                    const id = check.external_id;
-                    const app = check.app?.slug;
-                    if (!(id?.startsWith(EXTERNAL_ID_PREFIX) || id?.startsWith(SCOPE_ID_PREFIX)) || !app)
-                        continue;
-                    const key = baselineKey(id, app);
-                    if (found.has(key))
-                        continue;
-                    if (!check.name.startsWith('warden: ') || check.status !== 'completed')
-                        continue;
-                    if (check.conclusion !== 'success' && check.conclusion !== 'neutral')
-                        continue;
-                    found.set(key, { sha, rank });
-                }
-            }
-        }
-        catch (error) {
-            warn(`Incremental review: could not read earlier Warden checks, reviewing the full PR: ${error}`);
-        }
-        return found;
-    };
-    const loadIndex = async (sha) => {
-        try {
-            // Three-dot compare yields the PR diff as it stood at `sha`. Files are
-            // returned with the first page; per_page only limits the commit list.
-            const { data } = await octokit.repos.compareCommitsWithBasehead({
-                owner: options.owner,
-                repo: options.repo,
-                basehead: `${options.baseSha}...${sha}`,
-                per_page: 1,
-            });
-            return buildReviewedHunkIndex(data.files ?? []);
-        }
-        catch (error) {
-            warn(`Incremental review: could not load the diff at ${sha.slice(0, 7)}, reviewing the full PR: ${error}`);
-            return undefined;
-        }
-    };
-    return {
-        async baselineFor(externalId, trustedApp) {
-            baselineShas ??= findBaselineShas();
-            const sha = (await baselineShas).get(baselineKey(externalId, trustedApp))?.sha;
-            if (!sha)
-                return undefined;
-            let index = indexes.get(sha);
-            if (!index) {
-                index = loadIndex(sha);
-                indexes.set(sha, index);
-            }
-            const reviewed = await index;
-            return reviewed ? { sha, reviewed } : undefined;
-        },
-        async lastCoveredSha(marker, trustedApp) {
-            if (!marker.startsWith(SCOPE_ID_PREFIX))
-                return undefined;
-            baselineShas ??= findBaselineShas();
-            const found = await baselineShas;
-            const fingerprint = marker.slice(SCOPE_ID_PREFIX.length);
-            const matches = [SCOPE_ID_PREFIX, EXTERNAL_ID_PREFIX]
-                .map((prefix) => found.get(baselineKey(`${prefix}${fingerprint}`, trustedApp)))
-                .filter((match) => match !== undefined);
-            matches.sort((a, b) => a.rank - b.rank);
-            return matches[0]?.sha;
-        },
-        changesSince(sha) {
-            return (0,_event_context_js__WEBPACK_IMPORTED_MODULE_2__/* .fetchPushChanges */ .M$)(octokit, options.owner, options.repo, sha, options.headSha);
-        },
-    };
 }
 
 
@@ -2651,7 +3289,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _sdk_offline_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(8695);
 /* harmony import */ var _error_reporting_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(29547);
 /* harmony import */ var _sdk_integrity_gate_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(46967);
-/* harmony import */ var _incremental_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(13778);
+/* harmony import */ var _incremental_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(44006);
 var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_5__]);
 _cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_5__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
 /**
@@ -2735,7 +3373,15 @@ async function executeTrigger(trigger, deps) {
         // skill before the run, and a resolution error must surface from the run.
         let resolvedSkill;
         const resolveSkill = () => (resolvedSkill ??= trigger.plugin
-            ? Promise.resolve((0,_plugins_loader_js__WEBPACK_IMPORTED_MODULE_3__/* .pluginSkillIdentity */ .h0)(trigger.skill))
+            ? (0,_plugins_loader_js__WEBPACK_IMPORTED_MODULE_3__/* .loadPlugin */ .W3)(trigger.skill, trigger.plugin, { repoPath: context.repoPath })
+                .then(({ plugin }) => {
+                // Without its root the plugin's skills cannot be hashed, so the
+                // fingerprint would miss their edits. Failing here turns
+                // incremental review and gate scoping off for this run.
+                if (!plugin.root)
+                    throw new Error(`cannot fingerprint plugin ${trigger.plugin?.package}: its package root was not found`);
+                return (0,_plugins_loader_js__WEBPACK_IMPORTED_MODULE_3__/* .pluginSkillIdentity */ .h0)(trigger.skill, plugin.root);
+            })
             : (0,_skills_loader_js__WEBPACK_IMPORTED_MODULE_2__/* .resolveSkillAsync */ .Cy)(trigger.skill, skillRoot, {
                 remote: trigger.remote,
                 offline: (0,_sdk_offline_js__WEBPACK_IMPORTED_MODULE_13__/* .isWardenOffline */ .XK)(),
@@ -2815,17 +3461,32 @@ async function executeTrigger(trigger, deps) {
             // without recording them as failed, so an aborted run is never a baseline.
             const aborted = deps.abortController?.signal.aborted ?? false;
             if (incremental) {
-                const reason = aborted ? 'the run was stopped early' : (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .incompleteReason */ .D1)(report);
-                report.incremental = { ...incremental.review, complete: reason === undefined };
+                // A partial run can still be a baseline that leaves out the files it
+                // missed. Push-scoped gates also read the baseline as full coverage,
+                // so their runs must cover everything.
+                const uncovered = aborted || gateScope ? undefined : (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .uncoveredFiles */ .pL)(report);
+                const reason = aborted
+                    ? { code: 'run_stopped', message: 'the run was stopped early' }
+                    : uncovered ? undefined : (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .incompleteReason */ .D1)(report);
+                report.incremental = {
+                    ...incremental.review,
+                    complete: reason === undefined,
+                    ...(reason && { incompleteReason: reason.code }),
+                    ...(uncovered?.length && { uncoveredFiles: uncovered }),
+                };
+                // stdout: workflow commands, not Sentry logs. Report mode logs the final outcome.
                 if (reason) {
-                    console.error(`::notice::${trigger.name}: not recorded for the next push because ${reason}. The next push reviews these hunks again`);
+                    console.log(`::notice::${trigger.name}: not recorded for the next push because ${reason.message}. The next push reviews these hunks again`);
+                }
+                else if (uncovered?.length) {
+                    console.log(`::notice::${trigger.name}: ${uncovered.length} file(s) were not fully reviewed. The next push reviews them again`);
                 }
             }
-            if (gateScope) {
+            if (gateScope?.marker) {
                 report.gateScope = { marker: gateScope.marker, complete: !aborted && (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .gateCoveredEverything */ .VI)(report) };
             }
-            else if (!trigger.incrementalApp && report.hunkGate?.pushScoped) {
-                console.error(`::notice::${trigger.name} only checked hunks from this push. Set defaults.incrementalApp so it also covers pushes whose runs were skipped, cancelled, or failed`);
+            else if (!(trigger.incrementalApp && (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .isTrustableApp */ .Qx)(trigger.incrementalApp)) && report.hunkGate?.pushScoped) {
+                console.error(`::notice::${trigger.name} only checked hunks from this push. Set defaults.incrementalApp to a GitHub App that only Warden uses so it also covers pushes whose runs were skipped, cancelled, or failed`);
             }
             console.log(`Found ${report.findings.length} findings`);
             // Update skill check with results
@@ -2916,7 +3577,7 @@ function withPush(context, push) {
  */
 async function prepareGateScope(source, trigger, context, resolveSkill, policy) {
     const pr = context.pullRequest;
-    if (!pr || !trigger.incrementalApp)
+    if (!pr || !trigger.incrementalApp || !(0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .isTrustableApp */ .Qx)(trigger.incrementalApp))
         return undefined;
     let skill;
     try {
@@ -2927,7 +3588,14 @@ async function prepareGateScope(source, trigger, context, resolveSkill, policy) 
     }
     if (!(0,_sdk_integrity_gate_js__WEBPACK_IMPORTED_MODULE_11__/* .hasPushScopedGate */ .QZ)(skill))
         return undefined;
-    const marker = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .gateScopeMarker */ ._W)(trigger, skill, policy, pr.baseBranch);
+    let marker;
+    try {
+        marker = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .gateScopeMarker */ ._W)(trigger, skill, policy, pr);
+    }
+    catch (error) {
+        console.log(`${trigger.name}: could not fingerprint the skill, gating the full PR: ${error instanceof Error ? error.message : String(error)}`);
+        return { context: withPush(context, undefined) };
+    }
     // Other actions already gate the full PR.
     if (context.action !== 'synchronize')
         return { marker, context };
@@ -2952,8 +3620,19 @@ async function prepareGateScope(source, trigger, context, resolveSkill, policy) 
 async function prepareIncrementalReview(source, trigger, context, resolveSkill, policy) {
     if (!context.pullRequest)
         return undefined;
+    const fields = { trigger: trigger.name, skill: trigger.skill };
     if (!trigger.incrementalApp) {
         console.error(`::warning::Incremental review for ${trigger.name} needs defaults.incrementalApp to know which checks to trust, reviewing the full PR`);
+        (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .logIncremental */ .Tq)('off, defaults.incrementalApp is not set', { ...fields, outcome: 'disabled', reason: 'no_incremental_app' });
+        return undefined;
+    }
+    if (!(0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .isTrustableApp */ .Qx)(trigger.incrementalApp)) {
+        console.error(`::warning::Incremental review for ${trigger.name} cannot trust checks from ${trigger.incrementalApp}, since any workflow on the PR can write them. Set defaults.incrementalApp to a GitHub App that only Warden uses. Reviewing the full PR`);
+        (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .logIncremental */ .Tq)(`off, checks from ${trigger.incrementalApp} cannot be trusted`, {
+            ...fields,
+            outcome: 'disabled',
+            reason: 'untrusted_incremental_app',
+        });
         return undefined;
     }
     let skill;
@@ -2961,16 +3640,50 @@ async function prepareIncrementalReview(source, trigger, context, resolveSkill, 
         skill = await resolveSkill();
     }
     catch {
+        (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .logIncremental */ .Tq)('off, the skill could not be resolved', { ...fields, outcome: 'disabled', reason: 'skill_unresolved' });
         return undefined;
     }
-    const externalId = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .incrementalExternalId */ .Bc)(trigger, skill, policy, context.pullRequest.baseBranch);
-    const baseline = await source.baselineFor(externalId, trigger.incrementalApp);
+    let externalId;
+    try {
+        externalId = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .incrementalExternalId */ .Bc)(trigger, skill, policy, context.pullRequest);
+    }
+    catch (error) {
+        // A partial hash of the skill's files could match a baseline that read
+        // different ones, so review in full and record nothing.
+        const message = error instanceof Error ? error.message : String(error);
+        (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .logIncremental */ .Tq)(`off, the skill could not be fingerprinted: ${message}`, {
+            ...fields,
+            outcome: 'disabled',
+            reason: 'fingerprint_failed',
+        });
+        return undefined;
+    }
+    const lookup = await source.baselineFor(externalId, trigger.incrementalApp);
+    const baseline = lookup.baseline;
     if (!baseline) {
-        console.log('Incremental review: no earlier baseline for this skill config, reviewing the full PR');
+        (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .logIncremental */ .Tq)(`no earlier baseline for this skill config (${lookup.reason}), reviewing the full PR`, {
+            ...fields,
+            outcome: 'no_baseline',
+            reason: lookup.reason,
+            lookupPath: lookup.stats?.path,
+            githubCalls: lookup.stats?.githubCalls,
+            diffSource: lookup.stats?.diffSource,
+            fallbacks: lookup.stats?.fallbacks,
+        });
         return { skipHunks: new Map(), review: { externalId, carriedRanges: [] } };
     }
     const plan = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .planIncrementalReview */ .Cv)(context.pullRequest.files, baseline.reviewed);
-    console.log(`Incremental review: ${plan.carriedRanges.length} hunk(s) unchanged since ${baseline.sha.slice(0, 7)}`);
+    (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .logIncremental */ .Tq)(`${plan.carriedRanges.length} of ${plan.hunkCount} hunk(s) unchanged since ${baseline.sha.slice(0, 7)}`, {
+        ...fields,
+        outcome: 'matched',
+        baselineSha: baseline.sha,
+        hunkCount: plan.hunkCount,
+        carriedHunkCount: plan.carriedRanges.length,
+        lookupPath: lookup.stats?.path,
+        githubCalls: lookup.stats?.githubCalls,
+        diffSource: lookup.stats?.diffSource,
+        fallbacks: lookup.stats?.fallbacks,
+    });
     return {
         skipHunks: plan.skipHunks,
         review: { externalId, baselineSha: baseline.sha, carriedRanges: plan.carriedRanges },
@@ -3449,26 +4162,27 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _types_index_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(78481);
 /* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(82272);
 /* harmony import */ var _fix_evaluation_index_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(45154);
-/* harmony import */ var _sdk_usage_js__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(44759);
-/* harmony import */ var _cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(80029);
+/* harmony import */ var _sdk_usage_js__WEBPACK_IMPORTED_MODULE_27__ = __webpack_require__(44759);
+/* harmony import */ var _cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(80029);
 /* harmony import */ var _cli_output_formatters_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(43171);
 /* harmony import */ var _review_state_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(52552);
 /* harmony import */ var _service_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(19197);
-/* harmony import */ var _triggers_executor_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(19533);
-/* harmony import */ var _plugins_loader_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(67869);
-/* harmony import */ var _incremental_js__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(13778);
-/* harmony import */ var _review_poster_js__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(44602);
-/* harmony import */ var _review_coordination_js__WEBPACK_IMPORTED_MODULE_28__ = __webpack_require__(48352);
-/* harmony import */ var _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(6643);
-/* harmony import */ var _sdk_offline_js__WEBPACK_IMPORTED_MODULE_27__ = __webpack_require__(8695);
-/* harmony import */ var _sdk_extract_js__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(29709);
-/* harmony import */ var _sdk_circuit_breaker_js__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(71794);
-/* harmony import */ var _checks_manager_js__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(47423);
-/* harmony import */ var _base_js__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(98514);
-/* harmony import */ var _output_renderer_js__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(21242);
-/* harmony import */ var _reporting_output_js__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(4169);
-var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_triggers_executor_js__WEBPACK_IMPORTED_MODULE_14__]);
-_triggers_executor_js__WEBPACK_IMPORTED_MODULE_14__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
+/* harmony import */ var _check_history_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(46663);
+/* harmony import */ var _triggers_executor_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(19533);
+/* harmony import */ var _plugins_loader_js__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(67869);
+/* harmony import */ var _incremental_js__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(44006);
+/* harmony import */ var _review_poster_js__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(44602);
+/* harmony import */ var _review_coordination_js__WEBPACK_IMPORTED_MODULE_29__ = __webpack_require__(48352);
+/* harmony import */ var _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(6643);
+/* harmony import */ var _sdk_offline_js__WEBPACK_IMPORTED_MODULE_28__ = __webpack_require__(8695);
+/* harmony import */ var _sdk_extract_js__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(29709);
+/* harmony import */ var _sdk_circuit_breaker_js__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(71794);
+/* harmony import */ var _checks_manager_js__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(47423);
+/* harmony import */ var _base_js__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(98514);
+/* harmony import */ var _output_renderer_js__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(21242);
+/* harmony import */ var _reporting_output_js__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(4169);
+var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_triggers_executor_js__WEBPACK_IMPORTED_MODULE_15__]);
+_triggers_executor_js__WEBPACK_IMPORTED_MODULE_15__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
 /**
  * PR Workflow
  *
@@ -3477,6 +4191,7 @@ _triggers_executor_js__WEBPACK_IMPORTED_MODULE_14__ = (__webpack_async_dependenc
  * artifact creation, while report owns GitHub writes and must only replay an
  * artifact that matches the current PR context.
  */
+
 
 
 
@@ -3617,7 +4332,7 @@ function toSkillExecutions(results) {
         // returns 'cancelled' — that value exists on CheckConclusion for actual
         // check-run API responses (aborted runs), which this export doesn't
         // currently read from.
-        checkConclusion: (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .determineConclusion */ .Hx)((0,_types_index_js__WEBPACK_IMPORTED_MODULE_8__/* .filterFindings */ .Ni)(r.report.findings, undefined, r.minConfidence), r.failOn, r.failCheck),
+        checkConclusion: (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .determineConclusion */ .Hx)((0,_types_index_js__WEBPACK_IMPORTED_MODULE_8__/* .filterFindings */ .Ni)(r.report.findings, undefined, r.minConfidence), r.failOn, r.failCheck),
         findingProcessingEvents: r.findingProcessingEvents,
     }));
 }
@@ -3648,13 +4363,13 @@ function logFixEvaluation(ev, index, total) {
     const verdict = ev.verdict;
     const line = `  [${index + 1}/${total}] ${idPrefix}${ev.path}:${ev.line} → ${verdict} (${(0,_cli_output_formatters_js__WEBPACK_IMPORTED_MODULE_11__/* .formatDuration */ .a3)(ev.durationMs)}, ${(0,_cli_output_formatters_js__WEBPACK_IMPORTED_MODULE_11__/* .formatTokens */ ._y)(totalTokens)} tok${costStr})`;
     if (ev.usedFallback) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(line);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(line);
     }
     else {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(line);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(line);
     }
     if (ev.verdict === 'attempted_failed' && ev.reasoning) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`        reason: "${ev.reasoning}"`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`        reason: "${ev.reasoning}"`);
     }
 }
 function groupCommentsForFixEvaluation(comments, headSha) {
@@ -3691,7 +4406,7 @@ function mergeFixEvaluationResults(results) {
         uniqueFindingsEvaluated: results.reduce((total, result) => total + result.uniqueFindingsEvaluated, 0),
         uniqueFindingsCodeChanged: results.reduce((total, result) => total + result.uniqueFindingsCodeChanged, 0),
         uniqueFindingsResolved: results.reduce((total, result) => total + result.uniqueFindingsResolved, 0),
-        usage: (0,_sdk_usage_js__WEBPACK_IMPORTED_MODULE_26__/* .aggregateUsage */ .Z$)(results.map((result) => result.usage)),
+        usage: (0,_sdk_usage_js__WEBPACK_IMPORTED_MODULE_27__/* .aggregateUsage */ .Z$)(results.map((result) => result.usage)),
         evaluations: results.flatMap((result) => result.evaluations),
     };
 }
@@ -3708,22 +4423,22 @@ async function initializeWorkflow(octokit, inputs, eventName, eventPath, repoPat
     }
     catch (error) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'read_event_payload' } });
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Failed to read event payload: ${error}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)(`Failed to read event payload: ${error}`);
     }
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroup */ .QT)('Building event context');
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .logGroup */ .QT)('Building event context');
     console.log(`Event: ${eventName}`);
     console.log(`Workspace: ${repoPath}`);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .logGroupEnd */ .TN)();
     let context;
     try {
         context = await (0,_event_context_js__WEBPACK_IMPORTED_MODULE_4__/* .buildEventContext */ .eU)(eventName, eventPayload, repoPath, octokit);
     }
     catch (error) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'build_event_context' } });
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Failed to build event context: ${error}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)(`Failed to build event context: ${error}`);
     }
     (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .setRepositoryScope */ .vx)(context.repository.fullName);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroup */ .QT)('Loading configuration');
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .logGroup */ .QT)('Loading configuration');
     if (inputs.baseConfigPath) {
         console.log(`Base config path: ${inputs.baseConfigPath}`);
     }
@@ -3731,7 +4446,7 @@ async function initializeWorkflow(octokit, inputs, eventName, eventPath, repoPat
         console.log(`Base skill root: ${inputs.baseSkillRoot}`);
     }
     console.log(`Repo config path: ${inputs.configPath}`);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .logGroupEnd */ .TN)();
     let runnerConcurrency;
     let auxiliaryOptions = { runtime: 'pi' };
     let skillRootsByName;
@@ -3741,7 +4456,7 @@ async function initializeWorkflow(octokit, inputs, eventName, eventPath, repoPat
             configPath: inputs.configPath,
             onWarning: (message) => console.log(`::warning::${message}`),
         });
-        (0,_sdk_offline_js__WEBPACK_IMPORTED_MODULE_27__/* .configureWardenOffline */ .zV)(layered.baseConfig?.defaults?.offline === true
+        (0,_sdk_offline_js__WEBPACK_IMPORTED_MODULE_28__/* .configureWardenOffline */ .zV)(layered.baseConfig?.defaults?.offline === true
             || layered.repoConfig?.defaults?.offline === true
             || layered.config.defaults?.offline === true);
         // The org base config is an enforced baseline. Repo config extends the run
@@ -3763,16 +4478,16 @@ async function initializeWorkflow(octokit, inputs, eventName, eventPath, repoPat
         const resolvedTriggers = (0,_config_loader_js__WEBPACK_IMPORTED_MODULE_3__/* .resolveLayeredSkillConfigs */ .Ln)(layered, undefined, skillRootsByName);
         // Install and check every plugin now, so a bad plugin or option fails the run before any review.
         if (inputs.mode !== 'report') {
-            await (0,_plugins_loader_js__WEBPACK_IMPORTED_MODULE_15__/* .loadConfiguredPlugins */ .fG)(resolvedTriggers, { repoPath });
+            await (0,_plugins_loader_js__WEBPACK_IMPORTED_MODULE_16__/* .loadConfiguredPlugins */ .fG)(resolvedTriggers, { repoPath });
         }
         const matchedTriggers = resolvedTriggers.filter((t) => (0,_triggers_matcher_js__WEBPACK_IMPORTED_MODULE_5__/* .matchTrigger */ .QW)(t, context, 'github'));
         const skippedTriggers = resolvedTriggers.filter((t) => reportsPullRequestCheck(t, context) && !matchedTriggers.includes(t));
         if (matchedTriggers.length > 0) {
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroup */ .QT)('Matched triggers');
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .logGroup */ .QT)('Matched triggers');
             for (const trigger of matchedTriggers) {
                 console.log(`- ${trigger.name}: ${trigger.skill}`);
             }
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .logGroupEnd */ .TN)();
         }
         else {
             console.log('No triggers matched for this event');
@@ -3826,9 +4541,9 @@ async function fetchPreviousReviewInfo(octokit, context) {
         return null;
     }
     try {
-        const botLogin = await (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .getAuthenticatedBotLogin */ .Uf)(octokit);
+        const botLogin = await (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .getAuthenticatedBotLogin */ .Uf)(octokit);
         if (!botLogin) {
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Skipping dismiss flow: cannot identify bot (using PAT or GITHUB_TOKEN instead of GitHub App)');
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)('Skipping dismiss flow: cannot identify bot (using PAT or GITHUB_TOKEN instead of GitHub App)');
             return null;
         }
         // Note: No pagination. PRs with 100+ reviews are rare; if Warden's review
@@ -3842,7 +4557,7 @@ async function fetchPreviousReviewInfo(octokit, context) {
         return (0,_review_state_js__WEBPACK_IMPORTED_MODULE_12__/* .findBotReviewState */ .a)(reviews, botLogin);
     }
     catch (error) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to fetch previous review info: ${error}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to fetch previous review info: ${error}`);
         return null;
     }
 }
@@ -3859,18 +4574,18 @@ async function setupGitHubState(octokit, context, postChecks) {
     const checkOptions = checkOptionsForPullRequest(context, postChecks);
     if (checkOptions) {
         try {
-            const coreCheck = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createCoreCheck */ .c)(octokit, checkOptions);
+            const coreCheck = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .createCoreCheck */ .c)(octokit, checkOptions);
             coreCheckId = coreCheck.checkRunId;
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Created core check: ${coreCheck.url}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Created core check: ${coreCheck.url}`);
         }
         catch (error) {
             _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'create_core_check' } });
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to create core check: ${error}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to create core check: ${error}`);
         }
     }
     previousReviewInfo = await fetchPreviousReviewInfo(octokit, context);
     if (previousReviewInfo) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Previous Warden review state: ${previousReviewInfo.state}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Previous Warden review state: ${previousReviewInfo.state}`);
     }
     return { coreCheckId, previousReviewInfo };
 }
@@ -3885,15 +4600,15 @@ function createTriggerCheckReporter(octokit, context, postChecks) {
     }
     return {
         async start(skillName) {
-            const check = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createSkillCheck */ .uP)(octokit, skillName, checkOptions);
+            const check = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .createSkillCheck */ .uP)(octokit, skillName, checkOptions);
             return {
                 url: check.url,
                 checkRunId: check.checkRunId,
-                complete: (report, options) => (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .updateSkillCheck */ .Zv)(octokit, check.checkRunId, report, {
+                complete: (report, options) => (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .updateSkillCheck */ .Zv)(octokit, check.checkRunId, report, {
                     ...checkOptions,
                     ...options,
                 }),
-                fail: (error) => (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .failSkillCheck */ .OZ)(octokit, check.checkRunId, error, checkOptions),
+                fail: (error) => (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .failSkillCheck */ .OZ)(octokit, check.checkRunId, error, checkOptions),
             };
         },
     };
@@ -3908,25 +4623,32 @@ function checkHistoryFor(octokit, context, matchedTriggers) {
         return undefined;
     if (!matchedTriggers.some((trigger) => trigger.incremental || trigger.incrementalApp))
         return undefined;
-    return (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .createIncrementalBaselineSource */ .P7)(octokit, {
+    return (0,_check_history_js__WEBPACK_IMPORTED_MODULE_14__/* .createIncrementalBaselineSource */ .P7)(octokit, {
         owner: context.repository.owner,
         repo: context.repository.name,
         pullNumber: context.pullRequest.number,
         headSha: context.pullRequest.headSha,
         baseSha: context.pullRequest.baseSha,
-        warn: _cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6,
+        baseBranch: context.pullRequest.baseBranch,
+        action: context.action,
+        beforeSha: context.action === 'synchronize'
+            ? context.pullRequest.push?.beforeSha ?? (0,_check_history_js__WEBPACK_IMPORTED_MODULE_14__/* .readEventBeforeSha */ .Mg)(process.env['GITHUB_EVENT_PATH'])
+            : undefined,
+        // Only the checkout itself, never a parent repository git would find above it.
+        git: (0,node_fs__WEBPACK_IMPORTED_MODULE_0__.existsSync)((0,node_path__WEBPACK_IMPORTED_MODULE_1__.join)(context.repoPath, '.git')) ? (0,_check_history_js__WEBPACK_IMPORTED_MODULE_14__/* .createGitRunner */ .ho)(context.repoPath) : undefined,
+        warn: _cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6,
     });
 }
 async function executeAllTriggers(matchedTriggers, context, runnerConcurrency, inputs, options = {}) {
     const concurrency = runnerConcurrency ?? inputs.parallel;
-    const runtimeEnv = await (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .prepareRuntimeEnvironment */ .bZ)(matchedTriggers, inputs);
+    const runtimeEnv = await (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .prepareRuntimeEnvironment */ .bZ)(matchedTriggers, inputs);
     const analysisQueue = new _utils_index_js__WEBPACK_IMPORTED_MODULE_9__/* .AsyncWorkQueue */ .Z_(concurrency);
     const abortController = new AbortController();
-    const circuitBreaker = new _sdk_circuit_breaker_js__WEBPACK_IMPORTED_MODULE_20__/* .ProviderFailureCircuitBreaker */ .j({ abortController });
+    const circuitBreaker = new _sdk_circuit_breaker_js__WEBPACK_IMPORTED_MODULE_21__/* .ProviderFailureCircuitBreaker */ .j({ abortController });
     const completedSoFar = [];
     // Limit trigger dispatch too; the analysis queue only gates work after a trigger starts.
     const results = await (0,_utils_index_js__WEBPACK_IMPORTED_MODULE_9__/* .runPool */ .kD)(matchedTriggers, concurrency, async (trigger) => {
-        const result = await (0,_triggers_executor_js__WEBPACK_IMPORTED_MODULE_14__/* .executeTrigger */ .k)(trigger, {
+        const result = await (0,_triggers_executor_js__WEBPACK_IMPORTED_MODULE_15__/* .executeTrigger */ .k)(trigger, {
             context,
             anthropicApiKey: inputs.anthropicApiKey,
             claudePath: runtimeEnv.pathToClaudeCodeExecutable,
@@ -3983,33 +4705,85 @@ function requestsChanges(result) {
  * its findings reached the PR. A run that requested changes is never marked:
  * skipping its hunks later would let the blocking review be dismissed without
  * the finding being checked again. A write failure leaves no baseline, so the
- * next run is full.
+ * next run is full. Every outcome of a run with incremental on is logged.
  */
 async function recordIncrementalBaseline(octokit, context, result, observations) {
-    const externalId = result.report ? (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .baselineExternalId */ .qw)(result.report) : undefined;
-    if (!externalId || !result.report || result.checkRunId === undefined)
+    const report = result.report;
+    if (!report || (!report.incremental && !report.gateScope))
         return;
-    if (!(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .isBaselineConclusion */ .TR)(result.report, result)) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; the check did not pass`);
+    const incremental = report.incremental;
+    const fields = { trigger: result.triggerName, skill: result.skillName };
+    const notSaved = (message, reason) => {
+        if (incremental) {
+            (0,_incremental_js__WEBPACK_IMPORTED_MODULE_17__/* .logIncremental */ .Tq)(`not saved for the next push: ${message}`, { ...fields, outcome: 'not_saved', reason });
+        }
+        else {
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`${result.triggerName}: not recording a gate scope; ${message}`);
+        }
+    };
+    const incompleteCode = incremental?.incompleteReason ?? 'incomplete';
+    const externalId = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_17__/* .baselineExternalId */ .qw)(report);
+    if (!externalId) {
+        notSaved('the run did not review every hunk', incompleteCode);
+        return;
+    }
+    const baseSha = context.pullRequest?.baseSha;
+    if (result.checkRunId === undefined || !baseSha) {
+        notSaved('no skill check was created', 'no_check_run');
+        return;
+    }
+    if (!(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .isBaselineConclusion */ .TR)(report, result)) {
+        notSaved('the check did not pass', 'check_failed');
         return;
     }
     if (requestsChanges(result)) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; findings requested changes`);
+        notSaved('findings requested changes', 'requested_changes');
         return;
     }
-    if (!(0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .feedbackDelivered */ .GR)(observations)) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; some findings did not reach the PR`);
+    // A baseline that leaves files out only works for the incremental marker.
+    // A gate scope marker means the whole PR was covered.
+    const partial = externalId === incremental?.externalId && !report.gateScope;
+    const missed = partial
+        ? (0,_incremental_js__WEBPACK_IMPORTED_MODULE_17__/* .undeliveredFiles */ .DX)(observations, { customReview: report.plugin?.customReview })
+        : (0,_incremental_js__WEBPACK_IMPORTED_MODULE_17__/* .feedbackDelivered */ .GR)(observations) ? [] : undefined;
+    if (!missed) {
+        notSaved('some findings did not reach the PR', 'findings_not_delivered');
         return;
     }
+    const uncovered = [...new Set([...(incremental?.uncoveredFiles ?? []), ...missed])].sort();
+    const repo = { owner: context.repository.owner, repo: context.repository.name };
     try {
-        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .markSkillCheckBaseline */ .Y9)(octokit, result.checkRunId, externalId, {
-            owner: context.repository.owner,
-            repo: context.repository.name,
-        });
+        let output;
+        if (partial && uncovered.length > 0) {
+            const { data } = await octokit.checks.get({ ...repo, check_run_id: result.checkRunId });
+            const text = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_17__/* .withUncoveredMarker */ .qN)(data.output.text, uncovered);
+            if (!text) {
+                notSaved(`${uncovered.length} files were not reviewed, too many to record`, 'too_many_uncovered_files');
+                return;
+            }
+            output = { title: data.output.title ?? result.skillName, summary: data.output.summary ?? '', text };
+        }
+        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .markSkillCheckBaseline */ .Y9)(octokit, result.checkRunId, (0,_incremental_js__WEBPACK_IMPORTED_MODULE_17__/* .recordedCheckId */ .ut)(externalId, baseSha), { ...repo, output });
     }
     catch (error) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'mark_incremental_baseline' } });
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to record incremental baseline for ${result.triggerName}: ${error}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to record incremental baseline for ${result.triggerName}: ${error}`);
+        notSaved('the check could not be updated', 'write_failed');
+        return;
+    }
+    if (!incremental)
+        return;
+    if (externalId === incremental.externalId) {
+        const except = uncovered.length > 0 ? `, except ${uncovered.length} file(s) the next push reviews again` : '';
+        (0,_incremental_js__WEBPACK_IMPORTED_MODULE_17__/* .logIncremental */ .Tq)(`saved for the next push${except}`, {
+            ...fields,
+            outcome: 'saved',
+            uncoveredFileCount: uncovered.length,
+        });
+    }
+    else {
+        // Only the gate scope was recorded, not the incremental baseline.
+        notSaved('the run did not review every hunk', incompleteCode);
     }
 }
 /**
@@ -4032,12 +4806,12 @@ async function postReviewsAndTrackFailures(octokit, context, results, inputs, au
             if (fetchedComments.length > 0) {
                 const wardenCount = fetchedComments.filter((c) => c.isWarden).length;
                 const externalCount = fetchedComments.length - wardenCount;
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Found ${fetchedComments.length} existing comments for deduplication (${wardenCount} Warden, ${externalCount} external)`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Found ${fetchedComments.length} existing comments for deduplication (${wardenCount} Warden, ${externalCount} external)`);
             }
         }
         catch (error) {
             _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'fetch_existing_comments' } });
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to fetch existing comments for deduplication: ${error}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to fetch existing comments for deduplication: ${error}`);
         }
     }
     // Post reviews to GitHub (sequentially to avoid rate limits)
@@ -4057,7 +4831,7 @@ async function postReviewsAndTrackFailures(octokit, context, results, inputs, au
             }
             let reviewPosted = false;
             if (writability === 'writable') {
-                const postResult = await (0,_review_poster_js__WEBPACK_IMPORTED_MODULE_17__/* .postTriggerReview */ .v)({
+                const postResult = await (0,_review_poster_js__WEBPACK_IMPORTED_MODULE_18__/* .postTriggerReview */ .v)({
                     result,
                     existingComments,
                     apiKey: inputs.anthropicApiKey,
@@ -4159,14 +4933,14 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
     // Comments on hunks that incremental review skipped were not re-checked,
     // so treat them like re-detected comments: no fix evaluation, no stale pass.
     const carriedCommentIds = new Set(wardenComments
-        .filter((c) => (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .isOnCarriedHunk */ .y3)(c, options.carriedRanges ?? []))
+        .filter((c) => (0,_incremental_js__WEBPACK_IMPORTED_MODULE_17__/* .isOnCarriedHunk */ .y3)(c, options.carriedRanges ?? []))
         .map((c) => c.id));
     if (carriedCommentIds.size > 0) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Incremental review: keeping ${carriedCommentIds.size} comment(s) on unchanged hunks open`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Incremental review: keeping ${carriedCommentIds.size} comment(s) on unchanged hunks open`);
     }
     const commentsForFixEvaluation = wardenComments.filter((c) => !activeWardenCommentIds.has(c.id) && !carriedCommentIds.has(c.id));
     const fixEvaluationRuntime = auxiliaryOptions.runtime ?? 'pi';
-    const canUseFixEvaluationRuntime = (0,_sdk_extract_js__WEBPACK_IMPORTED_MODULE_19__/* .canUseRuntimeAuth */ .ad)({
+    const canUseFixEvaluationRuntime = (0,_sdk_extract_js__WEBPACK_IMPORTED_MODULE_20__/* .canUseRuntimeAuth */ .ad)({
         apiKey: anthropicApiKey,
         runtime: fixEvaluationRuntime,
     });
@@ -4175,15 +4949,15 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
     let writability = 'blocked';
     if (wardenComments.length > 0) {
         if (!canResolveStale) {
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Skipping stale comment resolution due to trigger failures');
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)('Skipping stale comment resolution due to trigger failures');
         }
         else if (context.pullRequest) {
             writability = await gate.check();
             if (writability === 'blocked') {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Skipping stale comment resolution because this run is no longer analyzing the current PR head');
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)('Skipping stale comment resolution because this run is no longer analyzing the current PR head');
             }
             else if (writability === 'unknown') {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Skipping stale comment resolution because the current PR head could not be verified');
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)('Skipping stale comment resolution because the current PR head could not be verified');
             }
         }
     }
@@ -4194,7 +4968,7 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
         canMutateFeedback &&
         canUseFixEvaluationRuntime) {
         try {
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroup */ .QT)('Fix evaluation');
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .logGroup */ .QT)('Fix evaluation');
             // Only evaluate comments that were posted on an earlier commit. If a comment was
             // posted on the current headSha there are no follow-up changes to evaluate yet, and
             // running fix evaluation would compare the entire PR diff (PR base to head) against a
@@ -4205,10 +4979,10 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
                 .flat()
                 .filter((c) => !c.isResolved && c.threadId).length;
             if (unresolvedCount > 0) {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Fix evaluation: evaluating ${unresolvedCount} unresolved comments`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Fix evaluation: evaluating ${unresolvedCount} unresolved comments`);
             }
             else {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Fix evaluation: no eligible comments (${currentHeadCount} current head, ` +
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Fix evaluation: no eligible comments (${currentHeadCount} current head, ` +
                     `${missingOriginalCommitCount} missing original commit)`);
             }
             const groupResults = [];
@@ -4226,7 +5000,7 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
             // Resolve successful fixes
             if (fixEvaluation.toResolve.length > 0) {
                 if (!await gate.canWrite()) {
-                    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
+                    (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .logGroupEnd */ .TN)();
                     return blockedReviewFeedbackWriteResult();
                 }
                 const { resolvedCount, resolvedIds } = await (0,_output_stale_js__WEBPACK_IMPORTED_MODULE_7__/* .resolveStaleComments */ .AG)(octokit, fixEvaluation.toResolve, { failOnError: options.failOnWriteError }).catch((error) => {
@@ -4236,7 +5010,7 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
                     throw error;
                 });
                 if (resolvedCount > 0) {
-                    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Resolved ${resolvedCount} comments via fix evaluation`);
+                    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Resolved ${resolvedCount} comments via fix evaluation`);
                 }
                 // Track only actually resolved comments for allResolved check
                 resolvedIds.forEach((id) => commentsResolvedByFixEval.add(id));
@@ -4253,7 +5027,7 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
             }
             // Post replies for failed fixes and track them so stale pass doesn't override
             if (fixEvaluation.toReply.length > 0 && !await gate.canWrite()) {
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .logGroupEnd */ .TN)();
                 return blockedReviewFeedbackWriteResult();
             }
             for (const reply of fixEvaluation.toReply) {
@@ -4276,21 +5050,21 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
                 if (totalTokens > 0) {
                     usageStr = `, ${(0,_cli_output_formatters_js__WEBPACK_IMPORTED_MODULE_11__/* .formatTokens */ ._y)(totalTokens)} tok, ${(0,_cli_output_formatters_js__WEBPACK_IMPORTED_MODULE_11__/* .formatCost */ .BD)(fixEvaluation.usage.costUSD)}`;
                 }
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Fix evaluation: ${fixEvaluation.toResolve.length} resolved, ` +
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Fix evaluation: ${fixEvaluation.toResolve.length} resolved, ` +
                     `${fixEvaluation.toReply.length} need attention, ` +
                     `${fixEvaluation.skipped} skipped` +
                     usageStr);
             }
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .logGroupEnd */ .TN)();
         }
         catch (error) {
             _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'evaluate_fix_attempts' } });
             if (error instanceof ReportWriteError) {
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .logGroupEnd */ .TN)();
                 throw error;
             }
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to evaluate fix attempts: ${error}`);
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .logGroupEnd */ .TN)();
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to evaluate fix attempts: ${error}`);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .logGroupEnd */ .TN)();
         }
     }
     // Resolve stale Warden comments (comments that no longer have matching findings)
@@ -4314,7 +5088,7 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
                     throw error;
                 });
                 if (resolvedCount > 0) {
-                    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Resolved ${resolvedCount} stale Warden comments`);
+                    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Resolved ${resolvedCount} stale Warden comments`);
                     (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .emitStaleResolutionMetric */ .fL)(resolvedCount);
                     // Emit per-skill breakdown (only count actually resolved comments)
                     const bySkill = new Map();
@@ -4348,7 +5122,7 @@ async function evaluateFixesAndResolveStale(octokit, context, fetchedComments, a
             if (error instanceof ReportWriteError) {
                 throw error;
             }
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to resolve stale comments: ${error}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to resolve stale comments: ${error}`);
         }
     }
     // Determine if all unresolved Warden comments were resolved during this run
@@ -4377,7 +5151,7 @@ async function dismissPreviousReviewIfResolved(octokit, context, previousReviewI
         !wouldRequestChanges &&
         hasActiveFailOn) {
         if (options.carriedFindingsOpen) {
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Keeping previous CHANGES_REQUESTED review: comments on unchanged hunks are still open');
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)('Keeping previous CHANGES_REQUESTED review: comments on unchanged hunks are still open');
             return;
         }
         if (!await gate.canWrite()) {
@@ -4391,14 +5165,14 @@ async function dismissPreviousReviewIfResolved(octokit, context, previousReviewI
                 review_id: previousReviewInfo.reviewId,
                 message: 'All previously reported issues have been resolved.',
             });
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Dismissed previous CHANGES_REQUESTED review');
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)('Dismissed previous CHANGES_REQUESTED review');
         }
         catch (error) {
             _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'dismiss_review' } });
             if (options.failOnWriteError) {
                 throw new ReportWriteError('Failed to dismiss previous review', error);
             }
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to dismiss previous review: ${error}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to dismiss previous review: ${error}`);
         }
     }
 }
@@ -4408,47 +5182,47 @@ async function dismissPreviousReviewIfResolved(octokit, context, previousReviewI
 async function finalizeWorkflow(octokit, context, previousReviewInfo, coreCheckId, results, reports, findingObservations, shouldFailAction, failureReasons, canResolveStale, gate, triggerErrors, skippedTriggers, inputs, service, memoryRecall, postChecks, matchedTriggers, resolvedTriggers, carriedFindingsOpen = false) {
     await dismissPreviousReviewIfResolved(octokit, context, previousReviewInfo, results, canResolveStale, gate, { carriedFindingsOpen });
     // Set outputs
-    const outputs = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .computeWorkflowOutputs */ .dV)(reports);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setWorkflowOutputs */ .wZ)(outputs);
+    const outputs = (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .computeWorkflowOutputs */ .dV)(reports);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setWorkflowOutputs */ .wZ)(outputs);
     // Write structured findings to file for external export (GCS, S3, etc.)
     const findingsOptions = {
         triggerResults: toReplayTriggerResults(results),
-        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, [
+        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildBaseOutputOptions */ .vM)(inputs, [
             ...toSkippedTriggers(skippedTriggers, context),
             ...toErroredSkippedTriggers(results),
         ]),
         skillExecutions: toSkillExecutions(results),
         recalledMemories: memoryRecall?.memories.map(({ id, version }) => ({ id, version })),
         memoryRecallId: memoryRecall?.clientRecallId,
-        configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+        configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
     };
     try {
-        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)(reports, context, findingObservations, findingsOptions);
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
+        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .writeFindingsOutput */ .JR)(reports, context, findingObservations, findingsOptions);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
     }
     catch (error) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
     }
     // Update core check with overall summary
     if (coreCheckId) {
         const checkOptions = checkOptionsForPullRequest(context, postChecks);
         if (checkOptions) {
             try {
-                const summaryData = (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .buildCoreSummaryData */ .YX)(results, reports);
-                const coreConclusion = (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .determineCoreConclusion */ .ar)(shouldFailAction || triggerErrors.length > 0, outputs.findingsCount);
-                await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .updateCoreCheck */ .R2)(octokit, coreCheckId, summaryData, coreConclusion, checkOptions);
+                const summaryData = (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .buildCoreSummaryData */ .YX)(results, reports);
+                const coreConclusion = (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .determineCoreConclusion */ .ar)(shouldFailAction || triggerErrors.length > 0, outputs.findingsCount);
+                await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .updateCoreCheck */ .R2)(octokit, coreCheckId, summaryData, coreConclusion, checkOptions);
             }
             catch (error) {
                 _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'update_core_check' } });
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to update core check: ${error}`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to update core check: ${error}`);
             }
         }
     }
-    await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)(reports, context, findingObservations, findingsOptions));
+    await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildFindingsOutput */ .Cs)(reports, context, findingObservations, findingsOptions));
     if (shouldFailAction) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(failureReasons.join('; '));
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)(failureReasons.join('; '));
     }
-    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Analysis complete: ${outputs.findingsCount} total findings`);
+    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Analysis complete: ${outputs.findingsCount} total findings`);
 }
 /** Complete the core check for a PR run that intentionally skipped analysis. */
 async function completeSkippedCoreCheck(octokit, context, coreCheckId, skipped, postChecks) {
@@ -4457,15 +5231,15 @@ async function completeSkippedCoreCheck(octokit, context, coreCheckId, skipped, 
         return;
     }
     try {
-        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .updateCoreCheck */ .R2)(octokit, coreCheckId, {
-            ...(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .buildCoreSummaryData */ .YX)([], []),
+        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .updateCoreCheck */ .R2)(octokit, coreCheckId, {
+            ...(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .buildCoreSummaryData */ .YX)([], []),
             title: skipped.title,
             message: skipped.message,
         }, 'neutral', options);
     }
     catch (error) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'update_core_check_skipped' } });
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to update core check: ${error}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to update core check: ${error}`);
     }
 }
 /** Complete per-skill checks for configured PR triggers that did not run. */
@@ -4476,8 +5250,8 @@ async function completeSkippedSkillChecks(octokit, context, skippedTriggers, pos
     }
     for (const trigger of skippedTriggers) {
         try {
-            const skillCheck = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createSkillCheck */ .uP)(octokit, trigger.skill, options);
-            await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .updateSkillCheck */ .Zv)(octokit, skillCheck.checkRunId, {
+            const skillCheck = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .createSkillCheck */ .uP)(octokit, trigger.skill, options);
+            await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .updateSkillCheck */ .Zv)(octokit, skillCheck.checkRunId, {
                 skill: trigger.skill,
                 summary: 'Trigger did not run for this event.',
                 findings: [],
@@ -4499,7 +5273,7 @@ async function completeSkippedSkillChecks(octokit, context, skippedTriggers, pos
                     skill_name: trigger.skill,
                 },
             });
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to update skipped skill check for ${trigger.skill}: ${error}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to update skipped skill check for ${trigger.skill}: ${error}`);
         }
     }
 }
@@ -4513,8 +5287,8 @@ async function failUndispatchedSkillChecks(octokit, context, triggers, error, po
     }
     for (const trigger of triggers) {
         try {
-            const skillCheck = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createSkillCheck */ .uP)(octokit, trigger.skill, options);
-            await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .failSkillCheck */ .OZ)(octokit, skillCheck.checkRunId, error, options);
+            const skillCheck = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .createSkillCheck */ .uP)(octokit, trigger.skill, options);
+            await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .failSkillCheck */ .OZ)(octokit, skillCheck.checkRunId, error, options);
         }
         catch (checkError) {
             _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(checkError, {
@@ -4524,7 +5298,7 @@ async function failUndispatchedSkillChecks(octokit, context, triggers, error, po
                     skill_name: trigger.skill,
                 },
             });
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to mark skill check as failed for ${trigger.skill}: ${checkError}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to mark skill check as failed for ${trigger.skill}: ${checkError}`);
         }
     }
 }
@@ -4538,15 +5312,15 @@ async function failCoreCheck(octokit, context, coreCheckId, error, postChecks) {
     }
     const errorMessage = error instanceof Error ? error.message : String(error);
     try {
-        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .updateCoreCheck */ .R2)(octokit, coreCheckId, {
-            ...(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .buildCoreSummaryData */ .YX)([], []),
+        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .updateCoreCheck */ .R2)(octokit, coreCheckId, {
+            ...(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .buildCoreSummaryData */ .YX)([], []),
             title: 'Warden failed',
             message: `Error: ${errorMessage}`,
         }, 'failure', options);
     }
     catch (checkError) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(checkError, { tags: { operation: 'fail_core_check' } });
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to mark core check as failed: ${checkError}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to mark core check as failed: ${checkError}`);
     }
 }
 async function runOrFailCore(octokit, context, coreCheckId, postChecks, operation) {
@@ -4560,7 +5334,7 @@ async function runOrFailCore(octokit, context, coreCheckId, postChecks, operatio
 }
 function resolveFindingsFilePath(inputPath, repoPath) {
     if (!inputPath) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)('findings-file is required when mode is report');
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)('findings-file is required when mode is report');
     }
     return (0,node_path__WEBPACK_IMPORTED_MODULE_1__.isAbsolute)(inputPath) ? inputPath : (0,node_path__WEBPACK_IMPORTED_MODULE_1__.join)(repoPath, inputPath);
 }
@@ -4570,10 +5344,10 @@ function resolveFindingsFilePath(inputPath, repoPath) {
 function readFindingsFile(inputPath, repoPath) {
     const filePath = resolveFindingsFilePath(inputPath, repoPath);
     try {
-        return _reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .FindingsOutputSchema */ .DF.parse(JSON.parse((0,node_fs__WEBPACK_IMPORTED_MODULE_0__.readFileSync)(filePath, 'utf-8')));
+        return _reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .FindingsOutputSchema */ .DF.parse(JSON.parse((0,node_fs__WEBPACK_IMPORTED_MODULE_0__.readFileSync)(filePath, 'utf-8')));
     }
     catch (error) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Failed to read findings file ${filePath}: ${error}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)(`Failed to read findings file ${filePath}: ${error}`);
     }
 }
 /**
@@ -4582,22 +5356,22 @@ function readFindingsFile(inputPath, repoPath) {
  */
 function validateFindingsMatchContext(output, context) {
     if (output.repository.fullName !== context.repository.fullName) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Findings file is for ${output.repository.fullName}, but this workflow is for ${context.repository.fullName}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)(`Findings file is for ${output.repository.fullName}, but this workflow is for ${context.repository.fullName}`);
     }
     if (output.event !== context.eventType) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Findings file event ${output.event} does not match ${context.eventType}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)(`Findings file event ${output.event} does not match ${context.eventType}`);
     }
     if (!context.pullRequest) {
         return;
     }
     if (!output.pullRequest) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)('Findings file is missing pull request metadata');
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)('Findings file is missing pull request metadata');
     }
     if (output.pullRequest.number !== context.pullRequest.number) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Findings file is for PR #${output.pullRequest.number}, but this workflow is for PR #${context.pullRequest.number}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)(`Findings file is for PR #${output.pullRequest.number}, but this workflow is for PR #${context.pullRequest.number}`);
     }
     if (output.pullRequest.headSha !== context.pullRequest.headSha) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Findings file head SHA ${output.pullRequest.headSha} does not match current head SHA ${context.pullRequest.headSha}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)(`Findings file head SHA ${output.pullRequest.headSha} does not match current head SHA ${context.pullRequest.headSha}`);
     }
 }
 function deserializeTriggerError(error, fallback) {
@@ -4637,7 +5411,7 @@ function toReplayTriggerResults(results) {
  */
 function buildReportModeResults(output, matchedTriggers, inputs) {
     if (!output.triggerResults) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)('Findings file was not produced by mode: analyze; missing triggerResults');
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)('Findings file was not produced by mode: analyze; missing triggerResults');
     }
     const outputResults = new Map();
     for (const result of output.triggerResults) {
@@ -4753,7 +5527,7 @@ function withRenderedReviewResult(result) {
     return {
         ...result,
         renderResult: result.reportOn !== 'off'
-            ? (0,_output_renderer_js__WEBPACK_IMPORTED_MODULE_23__/* .renderSkillReport */ .K)(result.report, {
+            ? (0,_output_renderer_js__WEBPACK_IMPORTED_MODULE_24__/* .renderSkillReport */ .K)(result.report, {
                 maxFindings: result.maxFindings,
                 reportOn: result.reportOn,
                 minConfidence: result.minConfidence,
@@ -4776,7 +5550,7 @@ async function createCompletedSkillChecksForReport(octokit, context, results, po
     const updatedResults = [];
     for (const result of results) {
         if (result.report) {
-            const check = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createCompletedSkillCheck */ .$R)(octokit, result.report, {
+            const check = await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .createCompletedSkillCheck */ .$R)(octokit, result.report, {
                 ...options,
                 checkName: result.skillName,
                 failOn: result.failOn,
@@ -4787,7 +5561,7 @@ async function createCompletedSkillChecksForReport(octokit, context, results, po
             updatedResults.push(withRenderedReviewResult({ ...result, checkRunUrl: check.url, checkRunId: check.checkRunId }));
             continue;
         }
-        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createFailedSkillCheck */ .xB)(octokit, result.skillName, result.error ?? new Error('Trigger did not produce a report'), options);
+        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .createFailedSkillCheck */ .xB)(octokit, result.skillName, result.error ?? new Error('Trigger did not produce a report'), options);
         updatedResults.push(result);
     }
     return updatedResults;
@@ -4801,7 +5575,7 @@ async function createCompletedSkippedSkillChecks(octokit, context, skippedTrigge
         return;
     }
     for (const trigger of skippedTriggers) {
-        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createCompletedSkillCheck */ .$R)(octokit, {
+        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .createCompletedSkillCheck */ .$R)(octokit, {
             skill: trigger.skill,
             summary: 'Trigger did not run for this event.',
             findings: [],
@@ -4824,10 +5598,10 @@ async function createCompletedCoreCheckForReport(octokit, context, results, repo
     if (!options) {
         return;
     }
-    await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .createCompletedCoreCheck */ .RR)(octokit, {
-        ...(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .buildCoreSummaryData */ .YX)(results, reports),
+    await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .createCompletedCoreCheck */ .RR)(octokit, {
+        ...(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .buildCoreSummaryData */ .YX)(results, reports),
         ...overrides,
-    }, conclusion ?? (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .determineCoreConclusion */ .ar)(shouldFailAction, outputs.findingsCount), options);
+    }, conclusion ?? (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_22__/* .determineCoreConclusion */ .ar)(shouldFailAction, outputs.findingsCount), options);
 }
 /**
  * Create the report-mode core failure check directly as a completed check run.
@@ -4842,7 +5616,7 @@ async function createFailedCoreCheckForReport(octokit, context, error, postCheck
     }
     catch (checkError) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(checkError, { tags: { operation: 'create_failed_core_check_report' } });
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to create failed core check: ${checkError}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to create failed core check: ${checkError}`);
     }
 }
 /**
@@ -4851,35 +5625,35 @@ async function createFailedCoreCheckForReport(octokit, context, error, postCheck
  */
 async function finalizeReportWorkflow(octokit, context, previousReviewInfo, results, reports, findingObservations, shouldFailAction, failureReasons, canResolveStale, gate, triggerErrors, options) {
     await dismissPreviousReviewIfResolved(octokit, context, previousReviewInfo, results, canResolveStale, gate, { failOnWriteError: options.failOnWriteError, carriedFindingsOpen: options.carriedFindingsOpen });
-    const outputs = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .computeWorkflowOutputs */ .dV)(reports);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setWorkflowOutputs */ .wZ)(outputs);
+    const outputs = (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .computeWorkflowOutputs */ .dV)(reports);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setWorkflowOutputs */ .wZ)(outputs);
     const findingsOptions = {
         triggerResults: toReplayTriggerResults(results),
-        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(options.inputs, [
+        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildBaseOutputOptions */ .vM)(options.inputs, [
             ...toSkippedTriggers(options.skippedTriggers ?? [], context),
             ...toErroredSkippedTriggers(results),
         ]),
         skillExecutions: toSkillExecutions(results),
         recalledMemories: options.recalledMemories,
         memoryRecallId: options.memoryRecallId,
-        configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({
+        configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildConfiguredSkillsList */ .BA)({
             allTriggers: options.resolvedTriggers,
             matchedTriggers: options.matchedTriggers,
         }),
     };
     try {
-        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)(reports, context, findingObservations, findingsOptions);
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
+        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .writeFindingsOutput */ .JR)(reports, context, findingObservations, findingsOptions);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
     }
     catch (error) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
     }
     await createCompletedCoreCheckForReport(octokit, context, results, reports, shouldFailAction || triggerErrors.length > 0, outputs, options.postChecks);
-    await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(options.service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)(reports, context, findingObservations, findingsOptions));
+    await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(options.service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildFindingsOutput */ .Cs)(reports, context, findingObservations, findingsOptions));
     if (shouldFailAction) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(failureReasons.join('; '));
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)(failureReasons.join('; '));
     }
-    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Analysis complete: ${outputs.findingsCount} total findings`);
+    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Analysis complete: ${outputs.findingsCount} total findings`);
 }
 /**
  * Clean up orphaned Warden comments when no triggers matched.
@@ -4897,10 +5671,10 @@ async function cleanupOrphanedComments(octokit, context, inputs, auxiliaryOption
         return [];
     }
     if (!skippedTriggers.some((t) => deriveSkippedReason(t, context) === 'path_filter')) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('No trigger reviews this event. Leaving existing Warden comments as-is.');
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)('No trigger reviews this event. Leaving existing Warden comments as-is.');
         return [];
     }
-    const gate = new _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_18__/* .ReviewFeedbackGate */ .d(octokit, context);
+    const gate = new _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_19__/* .ReviewFeedbackGate */ .d(octokit, context);
     if (!await gate.canWrite()) {
         return [];
     }
@@ -4909,7 +5683,7 @@ async function cleanupOrphanedComments(octokit, context, inputs, auxiliaryOption
         existingComments = await (0,_output_dedup_js__WEBPACK_IMPORTED_MODULE_6__/* .fetchExistingComments */ .kX)(octokit, context.repository.owner, context.repository.name, context.pullRequest.number);
     }
     catch (error) {
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to fetch existing comments for cleanup: ${error}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to fetch existing comments for cleanup: ${error}`);
         return [];
     }
     const wardenComments = existingComments.filter((c) => c.isWarden);
@@ -4917,9 +5691,9 @@ async function cleanupOrphanedComments(octokit, context, inputs, auxiliaryOption
         return [];
     }
     if ((auxiliaryOptions.runtime ?? 'pi') === 'claude') {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .ensureClaudeAuth */ .$m)(inputs);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .ensureClaudeAuth */ .$m)(inputs);
     }
-    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`No triggers matched, but found ${wardenComments.length} existing Warden comments. Running cleanup.`);
+    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`No triggers matched, but found ${wardenComments.length} existing Warden comments. Running cleanup.`);
     const { allResolved, autoResolvedByFixEvaluation, autoResolvedByStaleCheck, findingObservations } = await evaluateFixesAndResolveStale(octokit, context, existingComments, [], new Set(), true, inputs.anthropicApiKey, auxiliaryOptions, gate, {
         failOnWriteError: options.failOnWriteError,
     });
@@ -4941,10 +5715,10 @@ async function cleanupOrphanedComments(octokit, context, inputs, auxiliaryOption
                     review_id: previousReviewInfo.reviewId,
                     message: 'All previously reported issues have been resolved.',
                 });
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Dismissed previous CHANGES_REQUESTED review');
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)('Dismissed previous CHANGES_REQUESTED review');
             }
             catch (error) {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to dismiss previous review: ${error}`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to dismiss previous review: ${error}`);
                 if (options.failOnWriteError) {
                     throw new ReportWriteError('Failed to dismiss previous review', error);
                 }
@@ -4960,21 +5734,21 @@ async function cleanupOrphanedComments(octokit, context, inputs, auxiliaryOption
 async function runAnalyzeMode(octokit, inputs, initResult, span) {
     const { context, runnerConcurrency, resolvedTriggers, matchedTriggers, skippedTriggers, skipCoreCheck, memoryRecall, } = initResult;
     if (skipCoreCheck || matchedTriggers.length === 0) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('findings-count', 0);
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('high-count', 0);
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('summary', skipCoreCheck?.title ?? 'No triggers matched');
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setOutput */ .uH)('findings-count', 0);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setOutput */ .uH)('high-count', 0);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setOutput */ .uH)('summary', skipCoreCheck?.title ?? 'No triggers matched');
         try {
-            const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)([], context, [], {
+            const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .writeFindingsOutput */ .JR)([], context, [], {
                 triggerResults: [],
-                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
-                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
+                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
             });
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
         }
         catch (error) {
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Failed to write findings output: ${error}`);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)(`Failed to write findings output: ${error}`);
         }
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Analysis complete: 0 total findings');
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)('Analysis complete: 0 total findings');
         return;
     }
     const results = await _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({
@@ -4986,39 +5760,39 @@ async function runAnalyzeMode(octokit, inputs, initResult, span) {
         checkHistory: checkHistoryFor(octokit, context, matchedTriggers),
         onTriggerComplete: (completedSoFar) => {
             const reportsSoFar = completedSoFar.flatMap((r) => (r.report ? [r.report] : []));
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutputLive */ .ZU)(reportsSoFar, context, [], {
-                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, [
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .writeFindingsOutputLive */ .ZU)(reportsSoFar, context, [], {
+                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildBaseOutputOptions */ .vM)(inputs, [
                     ...toSkippedTriggers(skippedTriggers, context),
                     ...toErroredSkippedTriggers(completedSoFar),
                 ]),
                 skillExecutions: toSkillExecutions(completedSoFar),
-                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
             });
         },
     }));
     const reports = results.flatMap((result) => (result.report ? [result.report] : []));
-    const outputs = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .computeWorkflowOutputs */ .dV)(reports);
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setWorkflowOutputs */ .wZ)(outputs);
+    const outputs = (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .computeWorkflowOutputs */ .dV)(reports);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setWorkflowOutputs */ .wZ)(outputs);
     span.setAttribute('warden.finding.count', reports.flatMap((r) => r.findings).length);
     try {
-        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)(reports, context, [], {
+        const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .writeFindingsOutput */ .JR)(reports, context, [], {
             triggerResults: toReplayTriggerResults(results),
-            ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, [
+            ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildBaseOutputOptions */ .vM)(inputs, [
                 ...toSkippedTriggers(skippedTriggers, context),
                 ...toErroredSkippedTriggers(results),
             ]),
             skillExecutions: toSkillExecutions(results),
             recalledMemories: memoryRecall?.memories.map(({ id, version }) => ({ id, version })),
             memoryRecallId: memoryRecall?.clientRecallId,
-            configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+            configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
         });
-        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
     }
     catch (error) {
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setFailed */ .C1)(`Failed to write findings output: ${error}`);
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setFailed */ .C1)(`Failed to write findings output: ${error}`);
     }
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .handleTriggerErrors */ .a3)((0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .collectTriggerErrors */ .sl)(results), matchedTriggers.length, { failAll: false });
-    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Analysis complete: ${outputs.findingsCount} total findings`);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .handleTriggerErrors */ .a3)((0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .collectTriggerErrors */ .sl)(results), matchedTriggers.length, { failAll: false });
+    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Analysis complete: ${outputs.findingsCount} total findings`);
 }
 /**
  * Run the reporting phase without rerunning skills.
@@ -5042,66 +5816,66 @@ async function runReportMode(octokit, inputs, initResult, repoPath, span) {
         await createCompletedSkippedSkillChecks(octokit, context, skippedTriggers, postChecks);
         if (skipCoreCheck) {
             const outputs = { findingsCount: 0, highCount: 0, summary: skipCoreCheck.title };
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setWorkflowOutputs */ .wZ)(outputs);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setWorkflowOutputs */ .wZ)(outputs);
             const findingsOptions = {
                 triggerResults: [],
-                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
+                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
                 ...replayMemoryOptions,
-                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
             };
             try {
-                const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
+                const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
             }
             catch (error) {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
             }
             await createCompletedCoreCheckForReport(octokit, context, [], [], false, outputs, postChecks, {
                 title: skipCoreCheck.title,
                 message: skipCoreCheck.message,
             }, 'neutral');
-            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Analysis complete: 0 total findings');
+            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)('Analysis complete: 0 total findings');
             return;
         }
         if (matchedTriggers.length === 0) {
             const cleanupFindingObservations = await cleanupOrphanedComments(octokit, context, inputs, auxiliaryOptions, skippedTriggers, { failOnWriteError: true });
             const outputs = { findingsCount: 0, highCount: 0, summary: 'No triggers matched' };
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setWorkflowOutputs */ .wZ)(outputs);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setWorkflowOutputs */ .wZ)(outputs);
             const findingsOptions = {
                 triggerResults: [],
-                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
+                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
                 ...replayMemoryOptions,
-                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
             };
             try {
-                const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)([], context, cleanupFindingObservations, findingsOptions);
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
+                const findingsPath = (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .writeFindingsOutput */ .JR)([], context, cleanupFindingObservations, findingsOptions);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Findings written to ${findingsPath}`);
             }
             catch (error) {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
             }
             await createCompletedCoreCheckForReport(octokit, context, [], [], false, outputs, postChecks, {
                 title: 'No triggers matched',
                 message: 'No triggers matched for this event.',
             }, 'neutral');
-            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)([], context, cleanupFindingObservations, findingsOptions));
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)('Analysis complete: 0 total findings');
+            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildFindingsOutput */ .Cs)([], context, cleanupFindingObservations, findingsOptions));
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)('Analysis complete: 0 total findings');
             return;
         }
         results = await createCompletedSkillChecksForReport(octokit, context, results, postChecks);
         previousReviewInfo = await fetchPreviousReviewInfo(octokit, context);
         if (previousReviewInfo) {
-            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .logAction */ .d5)(`Previous Warden review state: ${previousReviewInfo.state}`);
+            (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .logAction */ .d5)(`Previous Warden review state: ${previousReviewInfo.state}`);
         }
-        const gate = new _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_18__/* .ReviewFeedbackGate */ .d(octokit, context);
+        const gate = new _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_19__/* .ReviewFeedbackGate */ .d(octokit, context);
         reviewPhase = await _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.review', name: 'post reviews' }, () => postReviewsAndTrackFailures(octokit, context, results, inputs, auxiliaryOptions, gate, {
             failOnPostError: true,
         }));
-        triggerErrors = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .collectTriggerErrors */ .sl)(results);
-        canResolveStale = (0,_review_coordination_js__WEBPACK_IMPORTED_MODULE_28__/* .shouldResolveStaleComments */ .t)(results);
+        triggerErrors = (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .collectTriggerErrors */ .sl)(results);
+        canResolveStale = (0,_review_coordination_js__WEBPACK_IMPORTED_MODULE_29__/* .shouldResolveStaleComments */ .t)(results);
         const allFindings = reviewPhase.reports.flatMap((r) => r.findings);
-        const carriedRanges = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .collectCarriedRanges */ .Z5)(reviewPhase.reports);
+        const carriedRanges = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_17__/* .collectCarriedRanges */ .Z5)(reviewPhase.reports);
         span.setAttribute('warden.finding.count', allFindings.length);
         await _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.resolve', name: 'resolve stale comments' }, async (resolveSpan) => {
             const resolutionResult = await evaluateFixesAndResolveStale(octokit, context, reviewPhase.fetchedComments, allFindings, reviewPhase.activeWardenCommentIds, canResolveStale, inputs.anthropicApiKey, auxiliaryOptions, gate, {
@@ -5122,17 +5896,17 @@ async function runReportMode(octokit, inputs, initResult, repoPath, span) {
             postChecks,
             matchedTriggers,
             resolvedTriggers,
-            carriedFindingsOpen: (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .hasOpenCarriedComment */ .SW)(reviewPhase.commentsFetched ? reviewPhase.fetchedComments : undefined, carriedRanges),
+            carriedFindingsOpen: (0,_incremental_js__WEBPACK_IMPORTED_MODULE_17__/* .hasOpenCarriedComment */ .SW)(reviewPhase.commentsFetched ? reviewPhase.fetchedComments : undefined, carriedRanges),
         });
     }
     catch (error) {
-        if (error instanceof _base_js__WEBPACK_IMPORTED_MODULE_22__/* .ActionFailedError */ .Ah) {
+        if (error instanceof _base_js__WEBPACK_IMPORTED_MODULE_23__/* .ActionFailedError */ .Ah) {
             throw error;
         }
         await createFailedCoreCheckForReport(octokit, context, error, postChecks);
         throw error;
     }
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .handleTriggerErrors */ .a3)(triggerErrors, matchedTriggers.length);
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .handleTriggerErrors */ .a3)(triggerErrors, matchedTriggers.length);
 }
 // -----------------------------------------------------------------------------
 // Main PR Workflow
@@ -5145,8 +5919,8 @@ async function runPRWorkflow(octokit, inputs, eventName, eventPath, repoPath) {
         ? resolveFindingsFilePath(inputs.findingsFile, repoPath)
         : undefined;
     const preservePayload = reportInputPath !== undefined
-        && (0,node_path__WEBPACK_IMPORTED_MODULE_1__.resolve)(reportInputPath) === (0,node_path__WEBPACK_IMPORTED_MODULE_1__.resolve)((0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .getFindingsOutputPath */ .Rr)(repoPath));
-    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .clearStaleFindingsOutput */ .mG)(repoPath, { preservePayload });
+        && (0,node_path__WEBPACK_IMPORTED_MODULE_1__.resolve)(reportInputPath) === (0,node_path__WEBPACK_IMPORTED_MODULE_1__.resolve)((0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .getFindingsOutputPath */ .Rr)(repoPath));
+    (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .clearStaleFindingsOutput */ .mG)(repoPath, { preservePayload });
     return _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.run', name: 'review pull_request' }, async (span) => {
         const initResult = await _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.init', name: 'initialize workflow' }, () => initializeWorkflow(octokit, inputs, eventName, eventPath, repoPath));
         const { context, service, runnerConcurrency, auxiliaryOptions, resolvedTriggers, matchedTriggers, skippedTriggers, skipCoreCheck, memoryRecall, postChecks, } = initResult;
@@ -5181,44 +5955,44 @@ async function runPRWorkflow(octokit, inputs, eventName, eventPath, repoPath) {
         const { coreCheckId, previousReviewInfo } = await _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.setup', name: 'setup github state' }, () => setupGitHubState(octokit, context, postChecks));
         await completeSkippedSkillChecks(octokit, context, skippedTriggers, postChecks);
         if (skipCoreCheck) {
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('findings-count', 0);
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('high-count', 0);
-            (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('summary', skipCoreCheck.title);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setOutput */ .uH)('findings-count', 0);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setOutput */ .uH)('high-count', 0);
+            (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setOutput */ .uH)('summary', skipCoreCheck.title);
             const findingsOptions = {
-                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
-                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
+                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
             };
             try {
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
             }
             catch (error) {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
             }
             await completeSkippedCoreCheck(octokit, context, coreCheckId, skipCoreCheck, postChecks);
-            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
+            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
             return;
         }
         if (matchedTriggers.length === 0) {
             await runOrFailCore(octokit, context, coreCheckId, postChecks, async () => {
                 const cleanupFindingObservations = await cleanupOrphanedComments(octokit, context, inputs, auxiliaryOptions, skippedTriggers);
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('findings-count', 0);
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('high-count', 0);
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .setOutput */ .uH)('summary', 'No triggers matched');
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setOutput */ .uH)('findings-count', 0);
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setOutput */ .uH)('high-count', 0);
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .setOutput */ .uH)('summary', 'No triggers matched');
                 const findingsOptions = {
-                    ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
-                    configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                    ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildBaseOutputOptions */ .vM)(inputs, toSkippedTriggers(skippedTriggers, context)),
+                    configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
                 };
                 try {
-                    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)([], context, cleanupFindingObservations, findingsOptions);
+                    (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .writeFindingsOutput */ .JR)([], context, cleanupFindingObservations, findingsOptions);
                 }
                 catch (error) {
-                    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
+                    (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to write findings output: ${error}`);
                 }
                 await completeSkippedCoreCheck(octokit, context, coreCheckId, {
                     title: 'No triggers matched',
                     message: 'No triggers matched for this event.',
                 }, postChecks);
-                await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)([], context, cleanupFindingObservations, findingsOptions));
+                await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionRunFailOpen */ .pp)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildFindingsOutput */ .Cs)([], context, cleanupFindingObservations, findingsOptions));
             });
             return;
         }
@@ -5234,13 +6008,13 @@ async function runPRWorkflow(octokit, inputs, eventName, eventPath, repoPath) {
                 checkHistory: checkHistoryFor(octokit, context, matchedTriggers),
                 onTriggerComplete: (completedSoFar) => {
                     const reportsSoFar = completedSoFar.flatMap((r) => (r.report ? [r.report] : []));
-                    (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutputLive */ .ZU)(reportsSoFar, context, [], {
-                        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, [
+                    (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .writeFindingsOutputLive */ .ZU)(reportsSoFar, context, [], {
+                        ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildBaseOutputOptions */ .vM)(inputs, [
                             ...toSkippedTriggers(skippedTriggers, context),
                             ...toErroredSkippedTriggers(completedSoFar),
                         ]),
                         skillExecutions: toSkillExecutions(completedSoFar),
-                        configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                        configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
                     });
                 },
             }));
@@ -5256,7 +6030,7 @@ async function runPRWorkflow(octokit, inputs, eventName, eventPath, repoPath) {
             }));
             const findingsOptions = {
                 triggerResults,
-                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildBaseOutputOptions */ .vM)(inputs, [
+                ...(0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildBaseOutputOptions */ .vM)(inputs, [
                     ...toSkippedTriggers(skippedTriggers, context),
                     ...matchedTriggers.map((trigger) => ({
                         skillName: trigger.skill,
@@ -5265,23 +6039,23 @@ async function runPRWorkflow(octokit, inputs, eventName, eventPath, repoPath) {
                         reason: 'error',
                     })),
                 ]),
-                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
+                configuredSkills: (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildConfiguredSkillsList */ .BA)({ allTriggers: resolvedTriggers, matchedTriggers }),
             };
             try {
-                (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
+                (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .writeFindingsOutput */ .JR)([], context, [], findingsOptions);
             }
             catch (writeError) {
-                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_25__/* .warnAction */ .T6)(`Failed to write findings output: ${writeError}`);
+                (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_26__/* .warnAction */ .T6)(`Failed to write findings output: ${writeError}`);
             }
-            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionEarlyFailureFailOpen */ .P$)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_24__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
+            await (0,_service_js__WEBPACK_IMPORTED_MODULE_13__/* .publishActionEarlyFailureFailOpen */ .P$)(service, () => (0,_reporting_output_js__WEBPACK_IMPORTED_MODULE_25__/* .buildFindingsOutput */ .Cs)([], context, [], findingsOptions));
             throw error;
         }
-        const gate = new _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_18__/* .ReviewFeedbackGate */ .d(octokit, context);
+        const gate = new _review_review_feedback_gate_js__WEBPACK_IMPORTED_MODULE_19__/* .ReviewFeedbackGate */ .d(octokit, context);
         const reviewPhase = await runOrFailCore(octokit, context, coreCheckId, postChecks, () => _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.review', name: 'post reviews' }, () => postReviewsAndTrackFailures(octokit, context, results, inputs, auxiliaryOptions, gate)));
-        const triggerErrors = (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .collectTriggerErrors */ .sl)(results);
-        const canResolveStale = (0,_review_coordination_js__WEBPACK_IMPORTED_MODULE_28__/* .shouldResolveStaleComments */ .t)(results);
+        const triggerErrors = (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .collectTriggerErrors */ .sl)(results);
+        const canResolveStale = (0,_review_coordination_js__WEBPACK_IMPORTED_MODULE_29__/* .shouldResolveStaleComments */ .t)(results);
         const allFindings = reviewPhase.reports.flatMap((r) => r.findings);
-        const carriedRanges = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .collectCarriedRanges */ .Z5)(reviewPhase.reports);
+        const carriedRanges = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_17__/* .collectCarriedRanges */ .Z5)(reviewPhase.reports);
         span.setAttribute('warden.finding.count', allFindings.length);
         await runOrFailCore(octokit, context, coreCheckId, postChecks, () => _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({ op: 'workflow.resolve', name: 'resolve stale comments' }, async (resolveSpan) => {
             const resolutionResult = await evaluateFixesAndResolveStale(octokit, context, reviewPhase.fetchedComments, allFindings, reviewPhase.activeWardenCommentIds, canResolveStale, inputs.anthropicApiKey, auxiliaryOptions, gate, { partialScopeSkills: pushScopedSkills(reviewPhase.reports), carriedRanges });
@@ -5289,8 +6063,8 @@ async function runPRWorkflow(octokit, inputs, eventName, eventPath, repoPath) {
             resolveSpan.setAttribute('warden.feedback.auto_resolve.stale_count', resolutionResult.autoResolvedByStaleCheck);
             reviewPhase.findingObservations.push(...resolutionResult.findingObservations);
         }));
-        await finalizeWorkflow(octokit, context, previousReviewInfo, coreCheckId, results, reviewPhase.reports, reviewPhase.findingObservations, reviewPhase.shouldFailAction, reviewPhase.failureReasons, canResolveStale, gate, triggerErrors, skippedTriggers, inputs, service, memoryRecall, postChecks, matchedTriggers, resolvedTriggers, (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .hasOpenCarriedComment */ .SW)(reviewPhase.commentsFetched ? reviewPhase.fetchedComments : undefined, carriedRanges));
-        (0,_base_js__WEBPACK_IMPORTED_MODULE_22__/* .handleTriggerErrors */ .a3)(triggerErrors, matchedTriggers.length);
+        await finalizeWorkflow(octokit, context, previousReviewInfo, coreCheckId, results, reviewPhase.reports, reviewPhase.findingObservations, reviewPhase.shouldFailAction, reviewPhase.failureReasons, canResolveStale, gate, triggerErrors, skippedTriggers, inputs, service, memoryRecall, postChecks, matchedTriggers, resolvedTriggers, (0,_incremental_js__WEBPACK_IMPORTED_MODULE_17__/* .hasOpenCarriedComment */ .SW)(reviewPhase.commentsFetched ? reviewPhase.fetchedComments : undefined, carriedRanges));
+        (0,_base_js__WEBPACK_IMPORTED_MODULE_23__/* .handleTriggerErrors */ .a3)(triggerErrors, matchedTriggers.length);
     });
 }
 
@@ -10553,7 +11327,8 @@ const DefaultsSchema = schemas/* object */.Ikc({
      * Slug of the GitHub App that writes Warden's check runs. Only its checks
      * count as incremental baselines or as runs that covered the PR for a
      * push-scoped gate. Required for incremental review; without it,
-     * `integrity-review` scopes each push to that push alone.
+     * `integrity-review` scopes each push to that push alone. `github-actions`
+     * is ignored, since any workflow on the PR can write checks as it.
      */
     incrementalApp: schemas/* string */.YjP().min(1).optional(),
     /** Create/update GitHub Check runs (core + per-skill). Default: true */
@@ -10762,6 +11537,9 @@ function parsePatch(patch) {
     const lines = patch.split('\n');
     const hunks = [];
     let currentHunk = null;
+    // Lines of the current hunk not yet read, per side, from its header.
+    let oldLeft = 0;
+    let newLeft = 0;
     for (const line of lines) {
         const header = parseHunkHeader(line);
         if (header) {
@@ -10778,16 +11556,29 @@ function parsePatch(patch) {
                 contentParts: [line],
                 lines: [],
             };
+            oldLeft = header.oldCount;
+            newLeft = header.newCount;
         }
         else if (currentHunk) {
-            // Add line to current hunk (skip diff metadata lines)
-            if (!line.startsWith('diff --git') &&
-                !line.startsWith('index ') &&
-                !line.startsWith('--- ') &&
-                !line.startsWith('+++ ') &&
-                !line.startsWith('\\ No newline')) {
+            // A removed `-- x` or added `++ x` line starts with `--- ` or `+++ `.
+            // Those prefixes are file headers only once the hunk's line counts run
+            // out, as between the files of a multi-file diff.
+            const inHunk = oldLeft > 0 || newLeft > 0;
+            const metadata = line.startsWith('diff --git') ||
+                line.startsWith('index ') ||
+                (!inHunk && (line.startsWith('--- ') || line.startsWith('+++ '))) ||
+                line.startsWith('\\ No newline');
+            if (!metadata) {
                 currentHunk.contentParts.push(line);
                 currentHunk.lines.push(line);
+                if (line.startsWith('+'))
+                    newLeft--;
+                else if (line.startsWith('-'))
+                    oldLeft--;
+                else {
+                    oldLeft--;
+                    newLeft--;
+                }
             }
         }
     }
@@ -11374,7 +12165,8 @@ function splitLargeHunks(hunks, options = {}) {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   M$: () => (/* binding */ fetchPushChanges),
-/* harmony export */   eU: () => (/* binding */ buildEventContext)
+/* harmony export */   eU: () => (/* binding */ buildEventContext),
+/* harmony export */   jn: () => (/* binding */ headBlobOf)
 /* harmony export */ });
 /* unused harmony export EventContextError */
 /* harmony import */ var zod__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(51737);
@@ -11508,12 +12300,22 @@ async function fetchPushChanges(octokit, owner, repo, beforeSha, headSha) {
                 additions: file.additions,
                 deletions: file.deletions,
                 patch: file.patch,
+                headBlob: headBlobOf(file),
             })),
         };
     }
     catch {
         return undefined;
     }
+}
+/**
+ * The head blob of a file GitHub lists: its `sha`, or null for a deleted
+ * file. Undefined when GitHub gives none.
+ */
+function headBlobOf(file) {
+    if (file.status === 'removed')
+        return null;
+    return file.sha || undefined;
 }
 async function fetchPullRequestFiles(octokit, owner, repo, pullNumber) {
     const files = await octokit.paginate(octokit.pulls.listFiles, {
@@ -11528,6 +12330,7 @@ async function fetchPullRequestFiles(octokit, owner, repo, pullNumber) {
         additions: file.additions,
         deletions: file.deletions,
         patch: file.patch,
+        headBlob: headBlobOf(file),
     }));
 }
 
@@ -12896,11 +13699,12 @@ async function resolveStaleComments(octokit, staleComments, options = {}) {
 // EXPORTS
 __webpack_require__.d(__webpack_exports__, {
   fG: () => (/* binding */ loadConfiguredPlugins),
+  W3: () => (/* binding */ loadPlugin),
   mu: () => (/* binding */ pluginReviewerTask),
   h0: () => (/* binding */ pluginSkillIdentity)
 });
 
-// UNUSED EXPORTS: BUNDLED_PLUGINS, PluginLoadError, loadPlugin
+// UNUSED EXPORTS: BUNDLED_PLUGINS, PluginLoadError
 
 // EXTERNAL MODULE: external "node:fs"
 var external_node_fs_ = __webpack_require__(73024);
@@ -12942,11 +13746,14 @@ const securityReviewPlugin = (0,dist/* defineWardenPlugin */.is)({
 var schema = __webpack_require__(96120);
 // EXTERNAL MODULE: ./src/skills/loader.ts
 var loader = __webpack_require__(34691);
+// EXTERNAL MODULE: ./src/skills/resources.ts
+var resources = __webpack_require__(18771);
 // EXTERNAL MODULE: ./src/utils/exec.ts
 var exec = __webpack_require__(82224);
 // EXTERNAL MODULE: ./src/sdk/offline.ts
 var offline = __webpack_require__(8695);
 ;// CONCATENATED MODULE: ./src/plugins/loader.ts
+
 
 
 
@@ -13117,11 +13924,14 @@ function pluginReviewerTask(trigger, options) {
 }
 /**
  * Stand-in skill for a plugin trigger, for code that keys on a skill, such as
- * the incremental fingerprint. The plugin package and version are keyed
- * separately, so the prompt is empty.
+ * the incremental fingerprint. The package and version are keyed separately.
+ * Bundled plugins have no version of their own, so the prompt carries a hash
+ * of the plugin's `skills/` tree: editing a shipped skill starts a new
+ * baseline, the way editing a SKILL.md skill does.
  */
-function pluginSkillIdentity(name) {
-    return { name, description: `Warden plugin ${name}`, prompt: '' };
+function pluginSkillIdentity(name, root) {
+    const prompt = root ? `skills:${(0,resources/* hashFileTree */.Jf)(root, ['skills'])}` : '';
+    return { name, description: `Warden plugin ${name}`, prompt };
 }
 
 
@@ -13837,8 +14647,13 @@ function notifyHunkFailed(callbacks, lineRange, message) {
     }
     console.error(`Hunk analysis failed for ${lineRange}.`);
 }
-function isAbortRequested(error, abortController) {
-    return (abortController?.signal.aborted ?? false) || (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .classifyError */ .fe)(error).code === 'aborted';
+/**
+ * Whether the run itself asked this hunk to stop. An error that only looks
+ * aborted, such as a provider `AbortError` or `TimeoutError`, is retried and
+ * then counted as a failed hunk, so the hunk is never treated as reviewed.
+ */
+function isAbortRequested(abortController) {
+    return abortController?.signal.aborted ?? false;
 }
 function isCircuitBreakerCode(code) {
     return code === 'auth_failed' || code === 'provider_unavailable' || code === 'invalid_model_selector';
@@ -14339,7 +15154,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
             }
             catch (error) {
                 lastError = error;
-                if (isAbortRequested(error, abortController)) {
+                if (isAbortRequested(abortController)) {
                     callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted');
                     return {
                         findings: [],
@@ -16060,9 +16875,9 @@ function formatIndexedFindingsForPrompt(findings, options = {}) {
 /* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_fs__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(76760);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_1__);
-/* harmony import */ var _skills_resources_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(18771);
-/* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(96497);
-/* harmony import */ var _prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(49893);
+/* harmony import */ var _skills_resources_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(18771);
+/* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(96497);
+/* harmony import */ var _prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(49893);
 
 
 
@@ -16097,7 +16912,7 @@ The following defines the ONLY criteria you should evaluate. Do not report findi
 
 ${skill.prompt}
 </skill_instructions>`,
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .buildJsonOutputSection */ .j2)(`
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__/* .buildJsonOutputSection */ .j2)(`
 Example response format:
 {"findings": [{"id": "example-1", "severity": "medium", "confidence": "high", "title": "Issue title", "description": "Description", "location": {"path": "file.ts", "startLine": 10}, "verification": "- \`startRun()\` passes the changed value into \`finishRun()\`.\\n- The caller does not guard this case before calling \`startRun()\`."}]}
 
@@ -16144,7 +16959,7 @@ function buildSkillResourcesSection(skill) {
     const { rootDir } = skill;
     if (!rootDir)
         return undefined;
-    const resourceDirs = _skills_resources_js__WEBPACK_IMPORTED_MODULE_4__/* .SKILL_RESOURCE_DIRECTORIES */ .j.filter((dir) => (0,node_fs__WEBPACK_IMPORTED_MODULE_0__.existsSync)((0,node_path__WEBPACK_IMPORTED_MODULE_1__.join)(rootDir, dir)));
+    const resourceDirs = _skills_resources_js__WEBPACK_IMPORTED_MODULE_2__/* .SKILL_RESOURCE_DIRECTORIES */ .jK.filter((dir) => (0,node_fs__WEBPACK_IMPORTED_MODULE_0__.existsSync)((0,node_path__WEBPACK_IMPORTED_MODULE_1__.join)(rootDir, dir)));
     if (resourceDirs.length === 0)
         return undefined;
     const dirList = resourceDirs.map((d) => `${d}/`).join(', ');
@@ -16157,14 +16972,14 @@ You can read files from ${dirList} subdirectories using the Read tool with the f
  * Builds the user prompt for a single hunk.
  */
 function buildHunkUserPrompt(skill, hunkCtx, prContext, historicalEvidence) {
-    return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .joinPromptSections */ .hZ)([
+    return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__/* .joinPromptSections */ .hZ)([
         `<task>
 Analyze this code change according to the "${skill.name}" skill criteria.
 </task>`,
         historicalEvidence,
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .buildPullRequestContextSection */ .Dg)(prContext),
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .buildChangedFilesSection */ .Pq)(prContext, hunkCtx.filename),
-        (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_2__/* .formatHunkForAnalysis */ .xP)(hunkCtx),
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__/* .buildPullRequestContextSection */ .Dg)(prContext),
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__/* .buildChangedFilesSection */ .Pq)(prContext, hunkCtx.filename),
+        (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_3__/* .formatHunkForAnalysis */ .xP)(hunkCtx),
         `<scope_reminder>
 Only report findings that are explicitly covered by the skill instructions. Do not report general code quality issues, bugs, or improvements unless the skill specifically asks for them. Return an empty findings array if no issues match the skill's criteria.
 </scope_reminder>`,
@@ -16226,6 +17041,8 @@ __webpack_require__.d(__webpack_exports__, {
   lU: () => (/* binding */ reviewWith),
   FO: () => (/* binding */ runReviewer)
 });
+
+// UNUSED EXPORTS: hasCustomReview
 
 // EXTERNAL MODULE: ../warden-plugin-api/dist/index.js + 1 modules
 var dist = __webpack_require__(21479);
@@ -17216,10 +18033,15 @@ function countUncovered(pr, covered) {
     }
     return uncovered;
 }
-/** Turn one reviewed slice into the failure entry the report lists, if it failed. */
-function sliceFailure(slice) {
+/**
+ * Turn one reviewed slice into the failure entry the report lists, if it
+ * failed. An aborted slice is left out only when the run itself was stopped,
+ * which keeps the run from being recorded at all; any other abort-looking
+ * error is a failure, so its file is reviewed again on the next push.
+ */
+function sliceFailure(slice, runStopped) {
     const { result, filename, lineRange } = slice;
-    if (result.failed && result.failureCode !== 'aborted') {
+    if (result.failed && !(result.failureCode === 'aborted' && runStopped)) {
         return {
             type: 'analysis',
             filename,
@@ -17240,6 +18062,32 @@ function sliceFailure(slice) {
         };
     }
     return undefined;
+}
+/**
+ * Failure entries for slices `warden.slice` planned that never reached the
+ * model, per file. With the default hooks every planned slice is reviewed or
+ * skipped by a gate, so a gap means hunks nobody read. Plugins with their own
+ * `review` or `reviewSlice` report coverage through `covered` instead.
+ */
+function unreviewedSlices(ledger) {
+    const failures = [];
+    for (const [filename, planned] of ledger.plannedSlices) {
+        const reviewed = ledger.slices.filter((slice) => slice.filename === filename).length;
+        if (reviewed >= planned)
+            continue;
+        failures.push({
+            type: 'analysis',
+            filename,
+            lineRange: 'unknown',
+            code: 'aborted',
+            message: `${planned - reviewed} planned slice(s) were never analyzed`,
+        });
+    }
+    return failures;
+}
+/** Whether a reviewer replaces the default review loop, so its findings can point at any reviewed file. */
+function hasCustomReview(plugin) {
+    return plugin.review !== dist/* defaultHooks */.se.review || plugin.reviewSlice !== dist/* defaultHooks */.se.reviewSlice;
 }
 /**
  * Per-file timing and usage for the report, from the slices reviewed in each
@@ -17296,7 +18144,15 @@ async function reviewWith(plugin, context, options = {}) {
         const runtime = options.runtime ?? 'pi';
         const pluginBlock = (dropped, uncovered) => options.skillReviewer
             ? {}
-            : { plugin: { name: plugin.name, ...(options.pluginVersion ? { version: options.pluginVersion } : {}), droppedFindings: dropped, uncoveredHunks: uncovered } };
+            : {
+                plugin: {
+                    name: plugin.name,
+                    ...(options.pluginVersion ? { version: options.pluginVersion } : {}),
+                    droppedFindings: dropped,
+                    uncoveredHunks: uncovered,
+                    ...(hasCustomReview(plugin) && { customReview: true }),
+                },
+            };
         const warden = createToolkit({
             plugin,
             options: pluginOptions,
@@ -17317,7 +18173,10 @@ async function reviewWith(plugin, context, options = {}) {
             warden.log(`Warden dropped ${dropped} findings that point outside the changed files`);
         const uncoveredHunks = countUncovered(pr, result.covered);
         const slices = [...ledger.slices].sort((a, b) => a.order - b.order);
-        const hunkFailures = slices.flatMap((slice) => sliceFailure(slice) ?? []);
+        const runStopped = runner.abortController?.signal.aborted ?? false;
+        const customReview = hasCustomReview(plugin);
+        const sliceFailures = slices.flatMap((slice) => sliceFailure(slice, runStopped) ?? []);
+        const hunkFailures = [...sliceFailures, ...(runStopped || customReview ? [] : unreviewedSlices(ledger))];
         const failedHunks = hunkFailures.filter((failure) => failure.type === 'analysis').length;
         const failedExtractions = hunkFailures.length - failedHunks;
         const traces = slices.flatMap((slice) => (slice.result.trace ? [slice.result.trace] : []));
@@ -17363,10 +18222,12 @@ async function reviewWith(plugin, context, options = {}) {
         }
         const rawFindings = slices.reduce((total, slice) => total + slice.result.findings.length, 0);
         const reviewedSlices = ledger.sliceCalls;
-        const failed = rawFindings === 0 && kept.length === 0 && hunkFailures.length > 0
-            && (options.circuitBreaker?.reason !== undefined || hunkFailures.length === reviewedSlices);
+        const failed = rawFindings === 0 && kept.length === 0 && sliceFailures.length > 0
+            && (options.circuitBreaker?.reason !== undefined || sliceFailures.length === reviewedSlices);
         if (failed) {
-            return { report, reviewedSlices, failure: { slices: reviewedSlices, hunkFailures, traces, scope: runner } };
+            // Count only the slices that ran, so a dropped slice cannot hide that
+            // every one of them failed.
+            return { report, reviewedSlices, failure: { slices: reviewedSlices, hunkFailures: sliceFailures, traces, scope: runner } };
         }
         (0,sentry/* emitSkillMetrics */.s7)(report);
         return { report, reviewedSlices };
