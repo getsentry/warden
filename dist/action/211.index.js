@@ -2641,7 +2641,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _sentry_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(30340);
 /* harmony import */ var _workflow_base_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(98514);
 /* harmony import */ var _skills_loader_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(34691);
-/* harmony import */ var _plugins_loader_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(76154);
+/* harmony import */ var _plugins_loader_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(53315);
 /* harmony import */ var _triggers_matcher_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(49431);
 /* harmony import */ var _cli_output_tasks_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(5836);
 /* harmony import */ var _output_renderer_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(21242);
@@ -3453,7 +3453,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _review_state_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(52552);
 /* harmony import */ var _service_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(19197);
 /* harmony import */ var _triggers_executor_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(19533);
-/* harmony import */ var _plugins_loader_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(76154);
+/* harmony import */ var _plugins_loader_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(53315);
 /* harmony import */ var _incremental_js__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(13778);
 /* harmony import */ var _review_poster_js__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(44602);
 /* harmony import */ var _review_coordination_js__WEBPACK_IMPORTED_MODULE_28__ = __webpack_require__(48352);
@@ -5308,7 +5308,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _event_schedule_context_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(65997);
 /* harmony import */ var _sdk_runner_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(45452);
 /* harmony import */ var _sdk_reviewer_run_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(14276);
-/* harmony import */ var _plugins_loader_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(76154);
+/* harmony import */ var _plugins_loader_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(53315);
 /* harmony import */ var _sdk_runtimes_model_selectors_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(85286);
 /* harmony import */ var _sdk_offline_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(8695);
 /* harmony import */ var _output_github_issues_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(67034);
@@ -10440,8 +10440,8 @@ const PluginConfigSchema = SkillConfigSchema.omit({ name: true, remote: true }).
     options: schemas/* record */.g1P(schemas/* string */.YjP(), schemas/* unknown */.L5J()).optional(),
 });
 /** Plugin packages bundled with Warden. Their version is the Warden version. */
-const BUNDLED_PLUGIN_PACKAGES = ['@sentry/warden-plugin-security', '@sentry/warden-plugin-code-review'];
-/** The monorepo directory of a bundled plugin package, such as `warden-plugin-security`. */
+const BUNDLED_PLUGIN_PACKAGES = ['@sentry/warden-plugin-security-review', '@sentry/warden-plugin-code-review'];
+/** The monorepo directory of a bundled plugin package, such as `warden-plugin-security-review`. */
 function bundledPluginDir(packageName) {
     return packageName.slice(packageName.indexOf('/') + 1);
 }
@@ -10629,7 +10629,7 @@ const WardenConfigSchema = schemas/* object */.Ikc({
         if (!PLUGIN_NAME_PATTERN.test(name)) {
             ctx.addIssue({
                 code: compat/* ZodIssueCode */.eq.custom,
-                message: `Plugin name "${name}" must be a lowercase id, such as "security"`,
+                message: `Plugin name "${name}" must be a lowercase id, such as "security-review"`,
                 path: ['plugins', name],
             });
         }
@@ -12857,7 +12857,7 @@ async function resolveStaleComments(octokit, staleComments, options = {}) {
 
 /***/ }),
 
-/***/ 76154:
+/***/ 53315:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
 
@@ -12897,7 +12897,7 @@ const codeReviewPlugin = (0,dist/* defineWardenPlugin */.is)({
 });
 /* harmony default export */ const warden_plugin_code_review_dist = (codeReviewPlugin);
 //# sourceMappingURL=index.js.map
-;// CONCATENATED MODULE: ../warden-plugin-security/dist/select.js
+;// CONCATENATED MODULE: ../warden-plugin-security-review/dist/select.js
 // Skips only files that the security-review skill is told to return nothing
 // for. Each skip is guaranteed waste: a model call that can only end in "no
 // findings". Anything less certain goes to the model. Comment-only hunks are
@@ -12936,23 +12936,23 @@ function selectSecurityHunk(path) {
     return securitySkipReason(path) === undefined;
 }
 //# sourceMappingURL=select.js.map
-;// CONCATENATED MODULE: ../warden-plugin-security/dist/index.js
+;// CONCATENATED MODULE: ../warden-plugin-security-review/dist/index.js
 
 
 /**
- * The Warden security plugin: runs the `security-review` skill with the
- * default review, on the hunks it can find something in. The rest are
+ * The Warden security-review plugin: runs the `security-review` skill with
+ * the default review, on the hunks it can find something in. The rest are
  * skipped without a model call.
  */
-const securityPlugin = (0,dist/* defineWardenPlugin */.is)({
-    name: 'security',
+const securityReviewPlugin = (0,dist/* defineWardenPlugin */.is)({
+    name: 'security-review',
     skill: 'security-review',
     root: import.meta.url,
     select(_hunk, file) {
         return selectSecurityHunk(file.path);
     },
 });
-/* harmony default export */ const warden_plugin_security_dist = (securityPlugin);
+/* harmony default export */ const warden_plugin_security_review_dist = (securityReviewPlugin);
 //# sourceMappingURL=index.js.map
 // EXTERNAL MODULE: ./src/config/schema.ts + 1 modules
 var schema = __webpack_require__(96120);
@@ -12988,7 +12988,7 @@ class PluginLoadError extends Error {
  * `root` points into dist/, and `bundledRoot` finds their skills/ instead.
  */
 const BUNDLED_PLUGINS = {
-    '@sentry/warden-plugin-security': warden_plugin_security_dist,
+    '@sentry/warden-plugin-security-review': warden_plugin_security_review_dist,
     '@sentry/warden-plugin-code-review': warden_plugin_code_review_dist,
 };
 const loaded = new Map();
