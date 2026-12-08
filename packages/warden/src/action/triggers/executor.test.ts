@@ -226,6 +226,33 @@ describe('executeTrigger', () => {
       info.mockRestore();
     });
 
+    it('carries a hunk whose context the base branch changed only when the skill matches on changes', async () => {
+      vi.mocked(runSkillTask).mockResolvedValue({ name: 'test-trigger', report: createReport() });
+      const { buildReviewedHunkIndex } = await import('../incremental.js');
+      // A merge from the base branch changed the context line next to the PR's change.
+      const drifted = '@@ -4,1 +4,2 @@\n context changed on main\n+added';
+      const driftContext: EventContext = {
+        ...incrementalContext,
+        pullRequest: {
+          ...incrementalContext.pullRequest!,
+          files: [{ filename: 'src/a.ts', status: 'modified', additions: 1, deletions: 0, patch: drifted, chunks: 1 }],
+        },
+      };
+      const incremental = {
+        baselineFor: async () => ({
+          baseline: { sha: 'prev123', reviewed: buildReviewedHunkIndex([{ filename: 'src/a.ts', patch }]) },
+        }),
+      };
+
+      await executeTrigger({ ...incrementalTrigger, incrementalMatch: 'changes' }, { ...mockDeps, context: driftContext, incremental });
+      await executeTrigger(incrementalTrigger, { ...mockDeps, context: driftContext, incremental });
+
+      const skipped = vi.mocked(runSkillTask).mock.calls.map(
+        (call) => [...(call[0].runnerOptions?.skipHunks?.get('src/a.ts') ?? [])]
+      );
+      expect(skipped).toEqual([[0], []]);
+    });
+
     it('logs why no baseline was found', async () => {
       vi.mocked(runSkillTask).mockResolvedValue({ name: 'test-trigger', report: createReport() });
       const info = vi.spyOn(Sentry.logger, 'info');

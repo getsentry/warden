@@ -127,6 +127,88 @@ describe('planIncrementalReview', () => {
   });
 });
 
+/**
+ * AUTH_PATCH after a merge from the base branch, which shifted both hunks and
+ * changed a line next to the PR's first change. The PR's own lines are the same.
+ */
+const AUTH_PATCH_BASE_DRIFT = AUTH_PATCH_SHIFTED.replace(
+  '   const token = readToken();',
+  '   const token = readToken(request);'
+);
+
+describe('planIncrementalReview match rules', () => {
+  const reviewed = buildReviewedHunkIndex([{ filename: 'src/auth.ts', patch: AUTH_PATCH }]);
+
+  it('carries a hunk whose context the base branch changed under the changes rule', () => {
+    const plan = planIncrementalReview([{ filename: 'src/auth.ts', patch: AUTH_PATCH_BASE_DRIFT }], reviewed, 'changes');
+
+    expect([...(plan.skipHunks.get('src/auth.ts') ?? [])]).toEqual([0, 1]);
+    expect(plan.driftCount).toBe(1);
+  });
+
+  it('reviews that hunk again under the exact rule', () => {
+    const plan = planIncrementalReview([{ filename: 'src/auth.ts', patch: AUTH_PATCH_BASE_DRIFT }], reviewed, 'exact');
+
+    expect([...(plan.skipHunks.get('src/auth.ts') ?? [])]).toEqual([1]);
+    expect(plan.driftCount).toBe(0);
+  });
+
+  it('defaults to the exact rule', () => {
+    const plan = planIncrementalReview([{ filename: 'src/auth.ts', patch: AUTH_PATCH_BASE_DRIFT }], reviewed);
+    expect(plan.driftCount).toBe(0);
+  });
+
+  it('reviews a hunk whose own lines changed under either rule', () => {
+    const edited = AUTH_PATCH_BASE_DRIFT.replace('if (!token) return false;', 'if (!token) return true;');
+    for (const match of ['changes', 'exact'] as const) {
+      const plan = planIncrementalReview([{ filename: 'src/auth.ts', patch: edited }], reviewed, match);
+      expect([...(plan.skipHunks.get('src/auth.ts') ?? [])]).toEqual([1]);
+    }
+  });
+
+  it('reviews a change that moved into another function', () => {
+    const moved = AUTH_PATCH_BASE_DRIFT.replace('export function authorize(user) {', 'export function impersonate(user) {');
+    const plan = planIncrementalReview([{ filename: 'src/auth.ts', patch: moved }], reviewed, 'changes');
+
+    expect([...(plan.skipHunks.get('src/auth.ts') ?? [])]).toEqual([1]);
+  });
+
+  it('does not match a repeated change on its changes alone', () => {
+    // Regression guard: the same added line in two places must not let a new copy inherit the reviewed copy.
+    const once = '@@ -1,2 +1,3 @@\n a\n+  return null;\n b';
+    const base = buildReviewedHunkIndex([{ filename: 'a.ts', patch: once }]);
+    const twice = [
+      '@@ -1,2 +1,3 @@', ' a2', '+  return null;', ' b',
+      '@@ -20,2 +21,3 @@', ' c', '+  return null;', ' d',
+    ].join('\n');
+    const plan = planIncrementalReview([{ filename: 'a.ts', patch: twice }], base, 'changes');
+
+    expect(plan.skipHunks.size).toBe(0);
+  });
+
+  it('reviews a hunk whose context changed on both sides', () => {
+    const both = AUTH_PATCH_BASE_DRIFT.replace('   return verify(token);', '   return verify(token, request);');
+    const plan = planIncrementalReview([{ filename: 'src/auth.ts', patch: both }], reviewed, 'changes');
+
+    expect([...(plan.skipHunks.get('src/auth.ts') ?? [])]).toEqual([1]);
+  });
+
+  it('does not match the same change somewhere else in the file', () => {
+    // Regression guard: a one-line change in a generated bundle matched a reviewed hunk thousands of lines away.
+    const base = buildReviewedHunkIndex([{ filename: 'dist/index.js', patch: '@@ -10,3 +10,3 @@\n a\n-v1\n+v2\n b' }]);
+    const elsewhere = '@@ -6010,3 +6010,3 @@\n c\n-v1\n+v2\n d';
+    const plan = planIncrementalReview([{ filename: 'dist/index.js', patch: elsewhere }], base, 'changes');
+
+    expect(plan.skipHunks.size).toBe(0);
+  });
+
+  it('prefers a whole-hunk match over a changes-only one', () => {
+    const plan = planIncrementalReview([{ filename: 'src/auth.ts', patch: AUTH_PATCH_SHIFTED }], reviewed, 'changes');
+    expect(plan.carriedRanges).toHaveLength(2);
+    expect(plan.driftCount).toBe(0);
+  });
+});
+
 describe('incrementalExternalId', () => {
   const policy = { failOn: 'high', reportOn: 'medium' };
 

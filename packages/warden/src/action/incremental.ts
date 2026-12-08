@@ -5,10 +5,12 @@
  * its effective config in the check run `external_id`. On a later push, Warden
  * finds the newest earlier head with a matching check, rebuilds that head's PR
  * diff, and skips current hunks whose content was already reviewed there.
- * `check-history.ts` does the lookup, cheapest first. Hunks match on file path
- * plus hunk body, context lines included, not line numbers, so code a rebase
- * or merge from the base branch only moved is not reviewed again. Only checks
- * written by the GitHub App named in
+ * `check-history.ts` does the lookup, cheapest first. Hunks match on content,
+ * not line numbers, so code a rebase or merge from the base branch only moved
+ * is not reviewed again. The default `exact` rule includes context lines, so a
+ * hunk next to a base-branch change is reviewed again. The opt-in `changes`
+ * rule also carries such a hunk when its own lines, its scope, and the context
+ * on one side are unchanged. Only checks written by the GitHub App named in
  * `incrementalApp` count, so look-alike checks from other apps cannot skip review.
  *
  * Every lookup fails open: if the baseline cannot be found or read, the skill
@@ -24,7 +26,7 @@
 import { createHash } from 'node:crypto';
 import type { ResolvedTrigger } from '../config/loader.js';
 import type { SkillDefinition } from '../config/schema.js';
-import { parsePatch } from '../diff/index.js';
+import { parsePatch, type DiffHunk } from '../diff/index.js';
 import type { ExistingComment } from '../output/dedup.js';
 import type { FindingObservation, SkippedReason } from '../reporting/outcomes.js';
 import type { CarriedHunkRange, FileChange, PullRequestContext, SkillReport } from '../types/index.js';
@@ -46,8 +48,38 @@ export const SCOPE_ID_PREFIX = 'warden-scope:v1:';
  */
 const REVIEW_EPOCH = 1;
 
-/** Content fingerprints of reviewed hunks, with a count for repeated identical hunks. */
+/**
+ * Content fingerprints of reviewed hunks, with a count for repeated identical
+ * hunks. Holds the whole-hunk key of each hunk, plus the changes-only and
+ * one-sided context keys the `changes` rule uses.
+ */
 export type ReviewedHunkIndex = ReadonlyMap<string, number>;
+
+/**
+ * How a current hunk must match a reviewed one to be skipped.
+ * - `exact`: file, added and removed lines, and context lines all match, so
+ *   any change next to the reviewed code, including one from the base branch,
+ *   is reviewed again.
+ * - `changes`: file, added and removed lines, and scope header match, and the
+ *   context on at least one side of the change matches. A PR diff's context
+ *   lines are lines the PR did not change, so only the base branch can change
+ *   them. The one-sided anchor keeps a matching change elsewhere in the file,
+ *   such as in a generated bundle, from inheriting the review.
+ */
+export type IncrementalMatch = 'changes' | 'exact';
+
+/**
+ * Matching rule when a skill does not set `incrementalMatch`. Exact, because
+ * a wrong skip costs more than a re-review: in a sample of merges and rebases,
+ * about one in ten hunks whose context the base branch changed could change a
+ * security verdict, such as a new guard or changed call arguments next to the
+ * PR's lines.
+ */
+export const DEFAULT_INCREMENTAL_MATCH: IncrementalMatch = 'exact';
+
+const CHANGES_KEY_PREFIX = 'changes:';
+const LEAD_KEY_PREFIX = 'lead:';
+const TRAIL_KEY_PREFIX = 'trail:';
 
 /** Reporting policy that changes what a carried-forward finding means. */
 export interface IncrementalPolicy {
@@ -65,6 +97,8 @@ export interface IncrementalPlan {
   carriedRanges: CarriedHunkRange[];
   /** Hunks in the current PR diff, carried or not. */
   hunkCount: number;
+  /** Carried hunks whose context lines differed from the reviewed hunk. */
+  driftCount: number;
 }
 
 /** A baseline commit and the hunks of its PR diff that its run reviewed. */
@@ -138,6 +172,8 @@ export interface IncrementalLogFields {
   baselineSha?: string;
   hunkCount?: number;
   carriedHunkCount?: number;
+  /** Carried hunks whose context lines had changed on the base branch. */
+  driftCarriedHunkCount?: number;
   /** Files a saved baseline left out because the run did not review them. */
   uncoveredFileCount?: number;
   lookupPath?: BaselineLookupPath;
@@ -163,6 +199,9 @@ export function logIncremental(message: string, fields: IncrementalLogFields): v
     ...(fields.carriedHunkCount !== undefined && {
       'warden.incremental.carried_hunk_count': fields.carriedHunkCount,
     }),
+    ...(fields.driftCarriedHunkCount !== undefined && {
+      'warden.incremental.drift_carried_hunk_count': fields.driftCarriedHunkCount,
+    }),
     ...(fields.uncoveredFileCount !== undefined && {
       'warden.incremental.uncovered_file_count': fields.uncoveredFileCount,
     }),
@@ -183,6 +222,38 @@ export function hunkFingerprint(filename: string, lines: readonly string[]): str
   return sha256(`${filename}\0${lines.slice(0, end).join('\n')}`);
 }
 
+const isChange = (line: string) => line.startsWith('+') || line.startsWith('-');
+
+/** Keys for the context before the first change and after the last one, tied to the change. */
+function anchorKeys(changesKey: string, lines: readonly string[]): { lead: string; trail: string } {
+  let end = lines.length;
+  while (end > 0 && lines[end - 1] === '') end--;
+  const body = lines.slice(0, end);
+  const first = body.findIndex(isChange);
+  let last = body.length - 1;
+  while (last >= 0 && !isChange(body[last] ?? '')) last--;
+  const lead = first < 0 ? body : body.slice(0, first);
+  const trail = body.slice(last + 1);
+  return {
+    lead: `${LEAD_KEY_PREFIX}${sha256(`${changesKey}\0${lead.join('\n')}`)}`,
+    trail: `${TRAIL_KEY_PREFIX}${sha256(`${changesKey}\0${trail.join('\n')}`)}`,
+  };
+}
+
+/**
+ * Fingerprint a hunk's own changes: its added and removed lines in order and
+ * its scope header (the enclosing function or class git names after `@@`).
+ * Context lines and line numbers are ignored.
+ */
+export function hunkChangesFingerprint(filename: string, hunk: Pick<DiffHunk, 'lines' | 'header'>): string {
+  const changed = hunk.lines.filter(isChange);
+  return `${CHANGES_KEY_PREFIX}${sha256(`${filename}\0${hunk.header ?? ''}\0${changed.join('\n')}`)}`;
+}
+
+function addKey(index: Map<string, number>, key: string): void {
+  index.set(key, (index.get(key) ?? 0) + 1);
+}
+
 /** Index every hunk in a set of file patches, except files the run did not cover. */
 export function buildReviewedHunkIndex(
   files: readonly Pick<FileChange, 'filename' | 'patch'>[],
@@ -192,50 +263,91 @@ export function buildReviewedHunkIndex(
   for (const file of files) {
     if (!file.patch || uncovered.has(file.filename)) continue;
     for (const hunk of parsePatch(file.patch)) {
-      const key = hunkFingerprint(file.filename, hunk.lines);
-      index.set(key, (index.get(key) ?? 0) + 1);
+      addKey(index, hunkFingerprint(file.filename, hunk.lines));
+      const changesKey = hunkChangesFingerprint(file.filename, hunk);
+      const anchors = anchorKeys(changesKey, hunk.lines);
+      addKey(index, changesKey);
+      addKey(index, anchors.lead);
+      addKey(index, anchors.trail);
     }
   }
   return index;
 }
 
+interface PlannedHunk {
+  filename: string;
+  index: number;
+  hunk: DiffHunk;
+  exactKey: string;
+  changesKey: string;
+  carried?: 'exact' | 'drift';
+}
+
 /**
  * Decide which current hunks were already reviewed.
- * Each baseline hunk covers at most one current hunk with the same content.
+ * Each baseline hunk covers at most one current hunk. Whole-hunk matches go
+ * first. Under the `changes` rule, a remaining hunk then matches on its
+ * changes plus the context on one side, but only when that change appears
+ * exactly once in the baseline and once in the current diff, so a repeated
+ * edit elsewhere in the file can never inherit another copy's review.
  */
 export function planIncrementalReview(
   files: readonly Pick<FileChange, 'filename' | 'patch'>[],
-  reviewed: ReviewedHunkIndex
+  reviewed: ReviewedHunkIndex,
+  match: IncrementalMatch = 'exact'
 ): IncrementalPlan {
   const remaining = new Map(reviewed);
-  const skipHunks = new Map<string, Set<number>>();
-  const carriedRanges: CarriedHunkRange[] = [];
-  let hunkCount = 0;
-
+  const hunks: PlannedHunk[] = [];
+  const currentChanges = new Map<string, number>();
   for (const file of files) {
     if (!file.patch) continue;
     parsePatch(file.patch).forEach((hunk, index) => {
-      hunkCount++;
-      const key = hunkFingerprint(file.filename, hunk.lines);
-      const available = remaining.get(key) ?? 0;
-      if (available === 0) return;
-      remaining.set(key, available - 1);
-
-      let skipped = skipHunks.get(file.filename);
-      if (!skipped) {
-        skipped = new Set();
-        skipHunks.set(file.filename, skipped);
-      }
-      skipped.add(index);
-      carriedRanges.push({
-        path: file.filename,
-        startLine: hunk.newStart,
-        endLine: hunk.newStart + Math.max(hunk.newCount, 1) - 1,
-      });
+      const changesKey = hunkChangesFingerprint(file.filename, hunk);
+      addKey(currentChanges, changesKey);
+      hunks.push({ filename: file.filename, index, hunk, exactKey: hunkFingerprint(file.filename, hunk.lines), changesKey });
     });
   }
 
-  return { skipHunks, carriedRanges, hunkCount };
+  for (const planned of hunks) {
+    const available = remaining.get(planned.exactKey) ?? 0;
+    if (available === 0) continue;
+    remaining.set(planned.exactKey, available - 1);
+    remaining.set(planned.changesKey, (remaining.get(planned.changesKey) ?? 1) - 1);
+    planned.carried = 'exact';
+  }
+
+  if (match === 'changes') {
+    for (const planned of hunks) {
+      if (planned.carried) continue;
+      const unique = reviewed.get(planned.changesKey) === 1 && currentChanges.get(planned.changesKey) === 1;
+      if (!unique || remaining.get(planned.changesKey) !== 1) continue;
+      const anchors = anchorKeys(planned.changesKey, planned.hunk.lines);
+      if (!reviewed.has(anchors.lead) && !reviewed.has(anchors.trail)) continue;
+      remaining.set(planned.changesKey, 0);
+      planned.carried = 'drift';
+    }
+  }
+
+  const skipHunks = new Map<string, Set<number>>();
+  const carriedRanges: CarriedHunkRange[] = [];
+  let driftCount = 0;
+  for (const { filename, index, hunk, carried } of hunks) {
+    if (!carried) continue;
+    if (carried === 'drift') driftCount++;
+    let skipped = skipHunks.get(filename);
+    if (!skipped) {
+      skipped = new Set();
+      skipHunks.set(filename, skipped);
+    }
+    skipped.add(index);
+    carriedRanges.push({
+      path: filename,
+      startLine: hunk.newStart,
+      endLine: hunk.newStart + Math.max(hunk.newCount, 1) - 1,
+    });
+  }
+
+  return { skipHunks, carriedRanges, hunkCount: hunks.length, driftCount };
 }
 
 /** The skill fields that go into a run fingerprint. */

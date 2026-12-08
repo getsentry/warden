@@ -207,6 +207,35 @@ describe('resolveSkillConfigs', () => {
     ]);
   });
 
+  it('incrementalMatch comes from the skill, then defaults', () => {
+    const config: WardenConfig = {
+      version: 1,
+      defaults: { incremental: true, incrementalMatch: 'changes' },
+      skills: [
+        { name: 'from-defaults' },
+        { name: 'strict', incrementalMatch: 'exact', triggers: [{ type: 'pull_request', actions: ['opened'] }] },
+      ],
+    };
+
+    expect(resolveSkillConfigs(config).map((t) => [t.name, t.incrementalMatch])).toEqual([
+      ['from-defaults', 'changes'],
+      ['strict', 'exact'],
+    ]);
+  });
+
+  it('lets repo skills inherit the base incrementalMatch', () => {
+    const baseConfig: WardenConfig = { version: 1, defaults: { incrementalMatch: 'exact' }, skills: [] };
+    const repoConfig: WardenConfig = { version: 1, skills: [{ name: 'repo-skill' }] };
+
+    const resolved = resolveLayeredSkillConfigs({
+      config: mergeWardenConfigs(baseConfig, repoConfig),
+      baseConfig,
+      repoConfig,
+    });
+
+    expect(resolved.map((t) => [t.name, t.incrementalMatch])).toEqual([['repo-skill', 'exact']]);
+  });
+
   it('requestChanges and failCheck use defaults when not set at skill or trigger level', () => {
     const config: WardenConfig = {
       ...baseConfig,

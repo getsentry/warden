@@ -218,9 +218,14 @@ It rebuilds the pull request diff at that commit, with git in the checkout when
 it can fetch it and with the GitHub compare API otherwise, and skips any current
 hunk with the same file and content.
 Line numbers are ignored, so code that merging the base branch or rebasing
-only moved is not reviewed again. A hunk whose surrounding lines changed, for
-example because the base branch edited a line next to it, is reviewed again.
-Skipped hunks do not count against scan limits.
+only moved is not reviewed again. By default a hunk whose surrounding lines
+changed, for example because the base branch edited a line next to it, is
+reviewed again. A skill that sets `incrementalMatch = "changes"` also skips
+such a hunk when its added and removed lines and its enclosing function or
+class are the same, the lines on one side of the change are the same, and the
+change appears once in each diff. Keep the default for skills where a nearby
+change should force a second look, such as security review. Skipped hunks do
+not count against scan limits.
 
 Warden falls back to a full review when:
 

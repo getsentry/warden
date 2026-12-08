@@ -12,6 +12,11 @@ import {
 } from './check-history.js';
 import { withUncoveredMarker } from './incremental.js';
 
+/** Reviewed hunks in an index, which also holds changes-only and anchor keys. */
+function hunkCount(index: ReadonlyMap<string, number> | undefined): number {
+  return [...(index?.keys() ?? [])].filter((key) => /^[0-9a-f]{64}$/.test(key)).length;
+}
+
 const AUTH_PATCH = [
   '@@ -10,3 +10,4 @@ export function authorize(user) {',
   '   const token = readToken();',
@@ -112,7 +117,7 @@ describe('createIncrementalBaselineSource', () => {
       const lookup = await source.baselineFor(externalId, trustedApp);
 
       expect(lookup.baseline?.sha).toBe('c3');
-      expect(lookup.baseline?.reviewed.size).toBe(2);
+      expect(hunkCount(lookup.baseline?.reviewed)).toBe(2);
       expect(lookup.stats).toEqual({ path: 'fast', githubCalls: 1, diffSource: 'git' });
       expect(paginate).not.toHaveBeenCalled();
       expect(graphql).not.toHaveBeenCalled();
@@ -131,7 +136,7 @@ describe('createIncrementalBaselineSource', () => {
 
       const lookup = await source.baselineFor(externalId, trustedApp);
 
-      expect(lookup.baseline?.reviewed.size).toBe(2);
+      expect(hunkCount(lookup.baseline?.reviewed)).toBe(2);
       expect(lookup.stats).toEqual({ path: 'fast', githubCalls: 2, diffSource: 'api' });
       expect(compareCommitsWithBasehead).toHaveBeenCalledWith(expect.objectContaining({ basehead: 'base...c3' }));
     });
@@ -204,7 +209,7 @@ describe('createIncrementalBaselineSource', () => {
       const lookup = await source.baselineFor(externalId, trustedApp);
 
       expect(lookup.baseline?.sha).toBe('c2');
-      expect(lookup.baseline?.reviewed.size).toBe(2);
+      expect(hunkCount(lookup.baseline?.reviewed)).toBe(2);
       expect(compareCommitsWithBasehead).toHaveBeenCalledWith(expect.objectContaining({ basehead: 'base...c2' }));
       // One commit list page, c3 and c2, one compare.
       expect(lookup.stats).toEqual({ path: 'slow', githubCalls: 4, diffSource: 'api' });
@@ -304,9 +309,9 @@ describe('createIncrementalBaselineSource', () => {
       ]);
 
       expect(own.baseline?.sha).toBe('c3');
-      expect(own.baseline?.reviewed.size).toBe(0);
+      expect(hunkCount(own.baseline?.reviewed)).toBe(0);
       // Another skill's baseline on a commit with the same diff keeps its own coverage.
-      expect(other.baseline?.reviewed.size).toBe(2);
+      expect(hunkCount(other.baseline?.reviewed)).toBe(2);
     });
 
     it('skips a baseline whose uncovered marker cannot be read', async () => {

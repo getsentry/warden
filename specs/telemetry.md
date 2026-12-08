@@ -465,6 +465,7 @@ gets the same line in plain text.
 | `warden.incremental.lookup_path` | string | `no_baseline`, `matched`: how the baseline was looked up, `fast` (the head the push replaced), `slow` (walk earlier PR commits and force-pushed heads), or `none` (newly opened PR) |
 | `warden.incremental.github_calls` | number | `no_baseline`, `matched`: GitHub API calls the run's check history made so far; the largest value in a trace is the run's total |
 | `warden.incremental.diff_source` | string | `matched`: how the baseline's PR diff was rebuilt, `git` or `api` |
+| `warden.incremental.drift_carried_hunk_count` | number | `matched`: carried hunks whose context lines the base branch changed (`incrementalMatch = "changes"`) |
 | `warden.incremental.uncovered_file_count` | number | `saved`: files left out of the baseline for the next push to review again |
 
 Reasons: `no_incremental_app`, `skill_unresolved` (disabled);

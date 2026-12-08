@@ -1651,9 +1651,10 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 /* harmony export */   q1: () => (/* binding */ readUncoveredMarker),
 /* harmony export */   qN: () => (/* binding */ withUncoveredMarker),
 /* harmony export */   qw: () => (/* binding */ baselineExternalId),
+/* harmony export */   tV: () => (/* binding */ DEFAULT_INCREMENTAL_MATCH),
 /* harmony export */   y3: () => (/* binding */ isOnCarriedHunk)
 /* harmony export */ });
-/* unused harmony exports hunkFingerprint, gateIncompleteReason */
+/* unused harmony exports hunkFingerprint, hunkChangesFingerprint, gateIncompleteReason */
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77598);
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
@@ -1666,10 +1667,12 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
  * its effective config in the check run `external_id`. On a later push, Warden
  * finds the newest earlier head with a matching check, rebuilds that head's PR
  * diff, and skips current hunks whose content was already reviewed there.
- * `check-history.ts` does the lookup, cheapest first. Hunks match on file path
- * plus hunk body, context lines included, not line numbers, so code a rebase
- * or merge from the base branch only moved is not reviewed again. Only checks
- * written by the GitHub App named in
+ * `check-history.ts` does the lookup, cheapest first. Hunks match on content,
+ * not line numbers, so code a rebase or merge from the base branch only moved
+ * is not reviewed again. The default `exact` rule includes context lines, so a
+ * hunk next to a base-branch change is reviewed again. The opt-in `changes`
+ * rule also carries such a hunk when its own lines, its scope, and the context
+ * on one side are unchanged. Only checks written by the GitHub App named in
  * `incrementalApp` count, so look-alike checks from other apps cannot skip review.
  *
  * Every lookup fails open: if the baseline cannot be found or read, the skill
@@ -1698,6 +1701,17 @@ const SCOPE_ID_PREFIX = 'warden-scope:v1:';
  */
 const REVIEW_EPOCH = 1;
 /**
+ * Matching rule when a skill does not set `incrementalMatch`. Exact, because
+ * a wrong skip costs more than a re-review: in a sample of merges and rebases,
+ * about one in ten hunks whose context the base branch changed could change a
+ * security verdict, such as a new guard or changed call arguments next to the
+ * PR's lines.
+ */
+const DEFAULT_INCREMENTAL_MATCH = 'exact';
+const CHANGES_KEY_PREFIX = 'changes:';
+const LEAD_KEY_PREFIX = 'lead:';
+const TRAIL_KEY_PREFIX = 'trail:';
+/**
  * Log an incremental review outcome to the Action log and to Sentry Logs.
  * Sentry captures only console warnings and errors, so the plain Action line
  * never reaches it; the structured log does, with attributes that let a
@@ -1714,6 +1728,9 @@ function logIncremental(message, fields) {
         ...(fields.hunkCount !== undefined && { 'warden.incremental.hunk_count': fields.hunkCount }),
         ...(fields.carriedHunkCount !== undefined && {
             'warden.incremental.carried_hunk_count': fields.carriedHunkCount,
+        }),
+        ...(fields.driftCarriedHunkCount !== undefined && {
+            'warden.incremental.drift_carried_hunk_count': fields.driftCarriedHunkCount,
         }),
         ...(fields.uncoveredFileCount !== undefined && {
             'warden.incremental.uncovered_file_count': fields.uncoveredFileCount,
@@ -1733,6 +1750,36 @@ function hunkFingerprint(filename, lines) {
         end--;
     return sha256(`${filename}\0${lines.slice(0, end).join('\n')}`);
 }
+const isChange = (line) => line.startsWith('+') || line.startsWith('-');
+/** Keys for the context before the first change and after the last one, tied to the change. */
+function anchorKeys(changesKey, lines) {
+    let end = lines.length;
+    while (end > 0 && lines[end - 1] === '')
+        end--;
+    const body = lines.slice(0, end);
+    const first = body.findIndex(isChange);
+    let last = body.length - 1;
+    while (last >= 0 && !isChange(body[last] ?? ''))
+        last--;
+    const lead = first < 0 ? body : body.slice(0, first);
+    const trail = body.slice(last + 1);
+    return {
+        lead: `${LEAD_KEY_PREFIX}${sha256(`${changesKey}\0${lead.join('\n')}`)}`,
+        trail: `${TRAIL_KEY_PREFIX}${sha256(`${changesKey}\0${trail.join('\n')}`)}`,
+    };
+}
+/**
+ * Fingerprint a hunk's own changes: its added and removed lines in order and
+ * its scope header (the enclosing function or class git names after `@@`).
+ * Context lines and line numbers are ignored.
+ */
+function hunkChangesFingerprint(filename, hunk) {
+    const changed = hunk.lines.filter(isChange);
+    return `${CHANGES_KEY_PREFIX}${sha256(`${filename}\0${hunk.header ?? ''}\0${changed.join('\n')}`)}`;
+}
+function addKey(index, key) {
+    index.set(key, (index.get(key) ?? 0) + 1);
+}
 /** Index every hunk in a set of file patches, except files the run did not cover. */
 function buildReviewedHunkIndex(files, uncovered = new Set()) {
     const index = new Map();
@@ -1740,45 +1787,80 @@ function buildReviewedHunkIndex(files, uncovered = new Set()) {
         if (!file.patch || uncovered.has(file.filename))
             continue;
         for (const hunk of (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_1__/* .parsePatch */ .iz)(file.patch)) {
-            const key = hunkFingerprint(file.filename, hunk.lines);
-            index.set(key, (index.get(key) ?? 0) + 1);
+            addKey(index, hunkFingerprint(file.filename, hunk.lines));
+            const changesKey = hunkChangesFingerprint(file.filename, hunk);
+            const anchors = anchorKeys(changesKey, hunk.lines);
+            addKey(index, changesKey);
+            addKey(index, anchors.lead);
+            addKey(index, anchors.trail);
         }
     }
     return index;
 }
 /**
  * Decide which current hunks were already reviewed.
- * Each baseline hunk covers at most one current hunk with the same content.
+ * Each baseline hunk covers at most one current hunk. Whole-hunk matches go
+ * first. Under the `changes` rule, a remaining hunk then matches on its
+ * changes plus the context on one side, but only when that change appears
+ * exactly once in the baseline and once in the current diff, so a repeated
+ * edit elsewhere in the file can never inherit another copy's review.
  */
-function planIncrementalReview(files, reviewed) {
+function planIncrementalReview(files, reviewed, match = 'exact') {
     const remaining = new Map(reviewed);
-    const skipHunks = new Map();
-    const carriedRanges = [];
-    let hunkCount = 0;
+    const hunks = [];
+    const currentChanges = new Map();
     for (const file of files) {
         if (!file.patch)
             continue;
         (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_1__/* .parsePatch */ .iz)(file.patch).forEach((hunk, index) => {
-            hunkCount++;
-            const key = hunkFingerprint(file.filename, hunk.lines);
-            const available = remaining.get(key) ?? 0;
-            if (available === 0)
-                return;
-            remaining.set(key, available - 1);
-            let skipped = skipHunks.get(file.filename);
-            if (!skipped) {
-                skipped = new Set();
-                skipHunks.set(file.filename, skipped);
-            }
-            skipped.add(index);
-            carriedRanges.push({
-                path: file.filename,
-                startLine: hunk.newStart,
-                endLine: hunk.newStart + Math.max(hunk.newCount, 1) - 1,
-            });
+            const changesKey = hunkChangesFingerprint(file.filename, hunk);
+            addKey(currentChanges, changesKey);
+            hunks.push({ filename: file.filename, index, hunk, exactKey: hunkFingerprint(file.filename, hunk.lines), changesKey });
         });
     }
-    return { skipHunks, carriedRanges, hunkCount };
+    for (const planned of hunks) {
+        const available = remaining.get(planned.exactKey) ?? 0;
+        if (available === 0)
+            continue;
+        remaining.set(planned.exactKey, available - 1);
+        remaining.set(planned.changesKey, (remaining.get(planned.changesKey) ?? 1) - 1);
+        planned.carried = 'exact';
+    }
+    if (match === 'changes') {
+        for (const planned of hunks) {
+            if (planned.carried)
+                continue;
+            const unique = reviewed.get(planned.changesKey) === 1 && currentChanges.get(planned.changesKey) === 1;
+            if (!unique || remaining.get(planned.changesKey) !== 1)
+                continue;
+            const anchors = anchorKeys(planned.changesKey, planned.hunk.lines);
+            if (!reviewed.has(anchors.lead) && !reviewed.has(anchors.trail))
+                continue;
+            remaining.set(planned.changesKey, 0);
+            planned.carried = 'drift';
+        }
+    }
+    const skipHunks = new Map();
+    const carriedRanges = [];
+    let driftCount = 0;
+    for (const { filename, index, hunk, carried } of hunks) {
+        if (!carried)
+            continue;
+        if (carried === 'drift')
+            driftCount++;
+        let skipped = skipHunks.get(filename);
+        if (!skipped) {
+            skipped = new Set();
+            skipHunks.set(filename, skipped);
+        }
+        skipped.add(index);
+        carriedRanges.push({
+            path: filename,
+            startLine: hunk.newStart,
+            endLine: hunk.newStart + Math.max(hunk.newCount, 1) - 1,
+        });
+    }
+    return { skipHunks, carriedRanges, hunkCount: hunks.length, driftCount };
 }
 /**
  * Hash of the files a skill can read while it reviews (`references/` and the
@@ -3395,7 +3477,7 @@ async function prepareIncrementalReview(source, trigger, context, resolveSkill, 
         });
         return { skipHunks: new Map(), review: { externalId, carriedRanges: [] } };
     }
-    const plan = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .planIncrementalReview */ .Cv)(context.pullRequest.files, baseline.reviewed);
+    const plan = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .planIncrementalReview */ .Cv)(context.pullRequest.files, baseline.reviewed, trigger.incrementalMatch ?? _incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .DEFAULT_INCREMENTAL_MATCH */ .tV);
     (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .logIncremental */ .Tq)(`${plan.carriedRanges.length} of ${plan.hunkCount} hunk(s) unchanged since ${baseline.sha.slice(0, 7)}`, {
         ...fields,
         outcome: 'matched',
@@ -3405,6 +3487,7 @@ async function prepareIncrementalReview(source, trigger, context, resolveSkill, 
         lookupPath: lookup.stats?.path,
         githubCalls: lookup.stats?.githubCalls,
         diffSource: lookup.stats?.diffSource,
+        driftCarriedHunkCount: plan.driftCount,
     });
     return {
         skipHunks: plan.skipHunks,
@@ -10388,6 +10471,9 @@ function inheritRepoLayerDefaults(base, repo) {
     if (base?.incremental !== undefined && inherited.incremental === undefined) {
         inherited.incremental = base.incremental;
     }
+    if (base?.incrementalMatch !== undefined && inherited.incrementalMatch === undefined) {
+        inherited.incrementalMatch = base.incrementalMatch;
+    }
     // Offline is sticky across layers: either layer can force offline for the run.
     if (base?.offline === true || repo?.offline === true) {
         inherited.offline = true;
@@ -10671,6 +10757,7 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
                 requestChanges: skill.requestChanges ?? defaults?.requestChanges,
                 failCheck: skill.failCheck ?? defaults?.failCheck,
                 incremental: skill.incremental ?? defaults?.incremental,
+                incrementalMatch: skill.incrementalMatch ?? defaults?.incrementalMatch,
                 incrementalApp: defaults?.incrementalApp,
                 model: baseModel,
                 maxTurns: baseMaxTurns,
@@ -10707,6 +10794,7 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
                     requestChanges: trigger.requestChanges ?? skill.requestChanges ?? defaults?.requestChanges,
                     failCheck: trigger.failCheck ?? skill.failCheck ?? defaults?.failCheck,
                     incremental: trigger.incremental ?? skill.incremental ?? defaults?.incremental,
+                    incrementalMatch: skill.incrementalMatch ?? defaults?.incrementalMatch,
                     incrementalApp: defaults?.incrementalApp,
                     model: emptyToUndefined(trigger.model) ?? baseModel,
                     maxTurns: trigger.maxTurns ?? baseMaxTurns,
@@ -10763,7 +10851,7 @@ __webpack_require__.d(__webpack_exports__, {
   Dv: () => (/* binding */ pluginPackageName)
 });
 
-// UNUSED EXPORTS: AgentRuntimeConfigSchema, AuxiliaryRuntimeConfigSchema, BUNDLED_PLUGIN_PACKAGES, CoalesceConfigSchema, DefaultsSchema, EffortSchema, FilePatternSchema, IgnoreConfigSchema, LogCleanupModeSchema, LogsConfigSchema, PLUGIN_NAME_PATTERN, PluginConfigSchema, RunnerConfigSchema, RuntimeNameSchema, ScanConfigSchema, ScheduleConfigSchema, SkillConfigSchema, SkillDefinitionSchema, SkillTriggerSchema, SlicingConfigSchema, SynthesisRuntimeConfigSchema, ToolConfigSchema, ToolNameSchema, TriggerTypeSchema, VerificationConfigSchema
+// UNUSED EXPORTS: AgentRuntimeConfigSchema, AuxiliaryRuntimeConfigSchema, BUNDLED_PLUGIN_PACKAGES, CoalesceConfigSchema, DefaultsSchema, EffortSchema, FilePatternSchema, IgnoreConfigSchema, IncrementalMatchSchema, LogCleanupModeSchema, LogsConfigSchema, PLUGIN_NAME_PATTERN, PluginConfigSchema, RunnerConfigSchema, RuntimeNameSchema, ScanConfigSchema, ScheduleConfigSchema, SkillConfigSchema, SkillDefinitionSchema, SkillTriggerSchema, SlicingConfigSchema, SynthesisRuntimeConfigSchema, ToolConfigSchema, ToolNameSchema, TriggerTypeSchema, VerificationConfigSchema
 
 // EXTERNAL MODULE: ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/schemas.js + 7 modules
 var schemas = __webpack_require__(51737);
@@ -10796,6 +10884,8 @@ var types = __webpack_require__(78481);
 
 
 
+/** Incremental review hunk matching rule. See `incrementalMatch`. */
+const IncrementalMatchSchema = schemas/* enum */.k5n(['changes', 'exact']);
 // Tool names that can be allowed/denied
 const ToolNameSchema = schemas/* enum */.k5n([
     'Read',
@@ -10919,6 +11009,8 @@ const SkillConfigSchema = schemas/* object */.Ikc({
     failCheck: schemas/* boolean */.zMY().optional(),
     /** Skip hunks an earlier clean run on this PR already reviewed. Overrides defaults.incremental. */
     incremental: schemas/* boolean */.zMY().optional(),
+    /** Hunk matching rule for incremental review. Overrides defaults.incrementalMatch. */
+    incrementalMatch: IncrementalMatchSchema.optional(),
     /** Model to use for this skill (e.g., 'openai/gpt-5.5'). Uses SDK default if not specified. */
     model: schemas/* string */.YjP().optional(),
     /** Maximum agentic turns (API round-trips) per hunk analysis. Overrides defaults.maxTurns. */
@@ -11025,6 +11117,14 @@ const DefaultsSchema = schemas/* object */.Ikc({
      * skill config. Pull request runs in the GitHub Action only. Default: false
      */
     incremental: schemas/* boolean */.zMY().optional(),
+    /**
+     * How a hunk must match an already reviewed one to be skipped. `exact`
+     * (default) also requires its context lines to match. `changes` matches its
+     * added and removed lines, enclosing scope, and the context on one side, so
+     * context the base branch changed on the other side does not force a
+     * re-review.
+     */
+    incrementalMatch: IncrementalMatchSchema.optional(),
     /**
      * Slug of the GitHub App that writes Warden's check runs. Only its checks
      * count as incremental baselines or as runs that covered the PR for a

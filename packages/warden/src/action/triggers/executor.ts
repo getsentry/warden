@@ -45,6 +45,7 @@ import {
   incrementalExternalId,
   logIncremental,
   planIncrementalReview,
+  DEFAULT_INCREMENTAL_MATCH,
   uncoveredFiles,
   type IncompleteReason,
   type GateScopeSource,
@@ -528,7 +529,11 @@ async function prepareIncrementalReview(
     return { skipHunks: new Map(), review: { externalId, carriedRanges: [] } };
   }
 
-  const plan = planIncrementalReview(context.pullRequest.files, baseline.reviewed);
+  const plan = planIncrementalReview(
+    context.pullRequest.files,
+    baseline.reviewed,
+    trigger.incrementalMatch ?? DEFAULT_INCREMENTAL_MATCH
+  );
   logIncremental(
     `${plan.carriedRanges.length} of ${plan.hunkCount} hunk(s) unchanged since ${baseline.sha.slice(0, 7)}`,
     {
@@ -540,6 +545,7 @@ async function prepareIncrementalReview(
       lookupPath: lookup.stats?.path,
       githubCalls: lookup.stats?.githubCalls,
       diffSource: lookup.stats?.diffSource,
+      driftCarriedHunkCount: plan.driftCount,
     }
   );
   return {

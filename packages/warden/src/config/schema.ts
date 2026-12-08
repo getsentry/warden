@@ -3,6 +3,9 @@ import { DataProfileSchema } from '@sentry/warden-service-api';
 import { RuntimeNameSchema, type RuntimeName } from '../sdk/runtimes/types.js';
 import { SeverityThresholdSchema, ConfidenceThresholdSchema } from '../types/index.js';
 
+/** Incremental review hunk matching rule. See `incrementalMatch`. */
+export const IncrementalMatchSchema = z.enum(['changes', 'exact']);
+
 // Tool names that can be allowed/denied
 export const ToolNameSchema = z.enum([
   'Read',
@@ -151,6 +154,8 @@ export const SkillConfigSchema = z.object({
   failCheck: z.boolean().optional(),
   /** Skip hunks an earlier clean run on this PR already reviewed. Overrides defaults.incremental. */
   incremental: z.boolean().optional(),
+  /** Hunk matching rule for incremental review. Overrides defaults.incrementalMatch. */
+  incrementalMatch: IncrementalMatchSchema.optional(),
   /** Model to use for this skill (e.g., 'openai/gpt-5.5'). Uses SDK default if not specified. */
   model: z.string().optional(),
   /** Maximum agentic turns (API round-trips) per hunk analysis. Overrides defaults.maxTurns. */
@@ -279,6 +284,14 @@ export const DefaultsSchema = z.object({
    * skill config. Pull request runs in the GitHub Action only. Default: false
    */
   incremental: z.boolean().optional(),
+  /**
+   * How a hunk must match an already reviewed one to be skipped. `exact`
+   * (default) also requires its context lines to match. `changes` matches its
+   * added and removed lines, enclosing scope, and the context on one side, so
+   * context the base branch changed on the other side does not force a
+   * re-review.
+   */
+  incrementalMatch: IncrementalMatchSchema.optional(),
   /**
    * Slug of the GitHub App that writes Warden's check runs. Only its checks
    * count as incremental baselines or as runs that covered the PR for a

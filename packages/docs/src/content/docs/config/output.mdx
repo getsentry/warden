@@ -59,6 +59,13 @@ and runtime defaults live under [Models and Runtimes](/config/models/).
     </dt>
     <dd>Skip hunks that an earlier clean run on the same pull request already reviewed. GitHub Action pull request runs only. Needs <code>defaults.incrementalApp</code>. See <a href="/github/workflow/#incremental-review">Incremental Review</a>. Default: <code>false</code>.</dd>
   </div>
+  <div>
+    <dt>
+      <code>incrementalMatch</code>
+      <span class="sentry-property-meta">"changes" | "exact"</span>
+    </dt>
+    <dd>How a hunk must match an already reviewed one to be skipped. <code>exact</code> requires its added and removed lines and the surrounding context lines to match, so any nearby change, including one merged from the base branch, is reviewed again. <code>changes</code> also skips a hunk whose own lines and enclosing function or class are the same and whose context matches on at least one side, so a merge from the base branch that edited a line on the other side does not force a re-review. Keep <code>exact</code> for skills where nearby code can change the verdict, such as security review. Default: <code>exact</code>.</dd>
+  </div>
 </dl>
 
 ```toml title="warden.toml"

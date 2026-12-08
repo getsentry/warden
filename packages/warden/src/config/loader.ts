@@ -290,6 +290,9 @@ function inheritRepoLayerDefaults(base?: Defaults, repo?: Defaults): Defaults | 
   if (base?.incremental !== undefined && inherited.incremental === undefined) {
     inherited.incremental = base.incremental;
   }
+  if (base?.incrementalMatch !== undefined && inherited.incrementalMatch === undefined) {
+    inherited.incrementalMatch = base.incrementalMatch;
+  }
 
   // Offline is sticky across layers: either layer can force offline for the run.
   if (base?.offline === true || repo?.offline === true) {
@@ -537,6 +540,8 @@ export interface ResolvedTrigger {
   failCheck?: boolean;
   /** Incremental PR review (merged: trigger > skill > defaults) */
   incremental?: boolean;
+  /** Incremental hunk matching rule (merged: skill > defaults) */
+  incrementalMatch?: 'changes' | 'exact';
   /** GitHub App slug whose checks count as incremental baselines (defaults only) */
   incrementalApp?: string;
   /** Model (merged: trigger > skill > defaults > cli > env) */
@@ -758,6 +763,7 @@ export function resolveSkillConfigs(
         requestChanges: skill.requestChanges ?? defaults?.requestChanges,
         failCheck: skill.failCheck ?? defaults?.failCheck,
         incremental: skill.incremental ?? defaults?.incremental,
+        incrementalMatch: skill.incrementalMatch ?? defaults?.incrementalMatch,
         incrementalApp: defaults?.incrementalApp,
         model: baseModel,
         maxTurns: baseMaxTurns,
@@ -793,6 +799,7 @@ export function resolveSkillConfigs(
           requestChanges: trigger.requestChanges ?? skill.requestChanges ?? defaults?.requestChanges,
           failCheck: trigger.failCheck ?? skill.failCheck ?? defaults?.failCheck,
           incremental: trigger.incremental ?? skill.incremental ?? defaults?.incremental,
+          incrementalMatch: skill.incrementalMatch ?? defaults?.incrementalMatch,
           incrementalApp: defaults?.incrementalApp,
           model: emptyToUndefined(trigger.model) ?? baseModel,
           maxTurns: trigger.maxTurns ?? baseMaxTurns,
