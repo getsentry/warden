@@ -236,6 +236,9 @@ importers:
       '@sentry/node':
         specifier: ^11.18.0
         version: 11.18.0(rollup@4.60.4)
+      '@sentry/warden-plugin-api':
+        specifier: workspace:*
+        version: link:../warden-plugin-api
       '@sentry/warden-service-api':
         specifier: workspace:*
         version: link:../warden-service-api

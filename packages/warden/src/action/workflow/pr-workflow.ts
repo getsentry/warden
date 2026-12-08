@@ -754,7 +754,10 @@ async function recordIncrementalBaseline(
 ): Promise<void> {
   const externalId = result.report ? baselineExternalId(result.report) : undefined;
   if (!externalId || !result.report || result.checkRunId === undefined) return;
-  if (!isBaselineConclusion(result.report, result)) return;
+  if (!isBaselineConclusion(result.report, result)) {
+    logAction(`${result.triggerName}: not recording an incremental baseline; the check did not pass`);
+    return;
+  }
   if (requestsChanges(result)) {
     logAction(`${result.triggerName}: not recording an incremental baseline; findings requested changes`);
     return;

@@ -6,30 +6,20 @@
  */
 
 import { isExtractionErrorCode } from '../../types/index.js';
-import type { SkillReport, SeverityThreshold, ConfidenceThreshold, Finding, UsageStats, EventContext, HunkFailure, AuxiliaryUsageMap, ErrorCode, HunkTrace } from '../../types/index.js';
+import type { SkillReport, SeverityThreshold, ConfidenceThreshold, Finding, UsageStats, EventContext, HunkFailure, AuxiliaryUsageMap, ErrorCode } from '../../types/index.js';
 import type { SkillDefinition } from '../../config/schema.js';
-import { Sentry, emitSkillMetrics, logger } from '../../sentry.js';
+import { Sentry, logger } from '../../sentry.js';
 import { SkillRunnerError, WardenAuthenticationError, classifyError, type ProviderErrorContext } from '../../sdk/errors.js';
 import {
-  prepareSkillFiles,
-  emptyRunSummary,
-  analyzeFile,
   aggregateUsage,
-  aggregateAuxiliaryUsage,
-  resolveResponseModel,
-  postProcessFindings,
-  generateSummary,
-  type AuxiliaryUsageEntry,
+  reviewSkill,
+  type SkillRunnerCallbacks,
   type SkillRunnerOptions,
-  type FileAnalysisCallbacks,
-  type PreparedFile,
-  type PRPromptContext,
   type ChunkAnalysisResult,
   type FindingProcessingEvent,
 } from '../../sdk/runner.js';
 import { ProviderFailureCircuitBreaker } from '../../sdk/circuit-breaker.js';
 import { DEFAULT_ANALYSIS_CONCURRENCY } from '../../sdk/types.js';
-import { buildFileReports } from '../../sdk/report-files.js';
 import chalk from 'chalk';
 import figures from 'figures';
 import { Verbosity } from './verbosity.js';
@@ -38,21 +28,6 @@ import { ICON_CHECK, ICON_SKIPPED } from './icons.js';
 import { timestamp } from './tty.js';
 import { formatDuration, formatCost, formatLocation, formatSeverityPlain, formatFindingCountsPlain, countBySeverity, pluralize } from './formatters.js';
 import { AsyncWorkQueue, runPool } from '../../utils/index.js';
-
-/**
- * Result from processing a single file within a skill task.
- */
-interface FileProcessResult {
-  findings: Finding[];
-  usage?: UsageStats;
-  durationMs: number;
-  failedHunks: number;
-  failedExtractions: number;
-  hunkFailures: HunkFailure[];
-  auxiliaryUsage?: AuxiliaryUsageEntry[];
-  traces?: HunkTrace[];
-  responseModels?: string[];
-}
 
 function allAnalysisFailuresHaveCode(
   hunkFailures: HunkFailure[],
@@ -328,290 +303,131 @@ export async function runSkillTask(
           throw new SkillRunnerError(message, { cause: err, code: 'skill_resolution_failed' });
         }
 
-        // Prepare files (parse patches into hunks)
-        const { files: preparedFiles, skippedFiles, hunkGate } = prepareSkillFiles(skill, context, {
-          contextLines: runnerOptions.contextLines,
-          ignore: runnerOptions.ignore,
-          scan: runnerOptions.scan,
-          slicing: runnerOptions.slicing,
-          skipHunks: runnerOptions.skipHunks,
-        });
+        // File progress starts when the review sends its first chunk to the agent.
+        let fileStates: FileState[] = [];
+        let reviewStarted = false;
+        const fileStartTimes = new Map<string, number>();
+        const stateFor = (filename: string): FileState | undefined =>
+          fileStates.find((state) => state.filename === filename);
+        const finishFile = (state: FileState): void => {
+          const fileStart = fileStartTimes.get(state.filename);
+          const aborted = runnerOptions.abortController?.signal.aborted ?? false;
+          const noWork = !state.usage || (state.usage.inputTokens === 0 && state.usage.outputTokens === 0);
+          state.status = (aborted && noWork) ? 'skipped' : 'done';
+          callbacks.onFileUpdate(name, state.filename, {
+            status: state.status,
+            findings: state.findings,
+            usage: state.usage,
+            durationMs: fileStart === undefined ? 0 : Date.now() - fileStart,
+          });
+        };
 
-        if (preparedFiles.length === 0) {
-          // No files to analyze - skip
-          const skippedReport: SkillReport = {
-            skill: skill.name,
-            summary: emptyRunSummary(hunkGate),
-            findings: [],
-            usage: { inputTokens: 0, outputTokens: 0, costUSD: 0 },
-            durationMs: Date.now() - startTime,
-            model: runnerOptions?.model,
-            runtime,
-            skippedFiles: skippedFiles.length > 0 ? skippedFiles : undefined,
-            hunkGate,
-          };
+        const skillCallbacks: SkillRunnerCallbacks = {
+          skillStartTime: startTime,
+          onReviewStart: (files) => {
+            reviewStarted = true;
+            fileStates = files.map((file) => ({
+              filename: file.filename,
+              status: 'pending',
+              currentHunk: 0,
+              totalHunks: file.chunks,
+              findings: [],
+            }));
+            callbacks.onSkillStart({
+              name,
+              displayName,
+              status: 'running',
+              startTime,
+              files: fileStates,
+              findings: [],
+            });
+          },
+          onHunkStart: (filename, hunkNum, totalHunks, lineRange) => {
+            if (!fileStartTimes.has(filename)) {
+              fileStartTimes.set(filename, Date.now());
+              const state = stateFor(filename);
+              if (state) state.status = 'running';
+              callbacks.onFileUpdate(name, filename, { status: 'running', totalHunks });
+            }
+            callbacks.onHunkStart?.(name, filename, hunkNum, totalHunks, lineRange);
+          },
+          onHunkComplete: (filename, _hunkNum, findings, usage) => {
+            const current = stateFor(filename);
+            if (!current) return;
+            current.currentHunk++;
+            current.findings.push(...findings);
+            current.usage = current.usage ? aggregateUsage([current.usage, usage]) : { ...usage };
+            callbacks.onFileUpdate(name, filename, { currentHunk: current.currentHunk, usage: current.usage });
+          },
+          onFileComplete: (filename) => {
+            const state = stateFor(filename);
+            if (state) finishFile(state);
+          },
+          onLargePrompt: callbacks.onLargePrompt
+            && ((filename, lineRange, chars, tokens) => callbacks.onLargePrompt?.(name, filename, lineRange, chars, tokens)),
+          onPromptSize: callbacks.onPromptSize
+            && ((filename, lineRange, system, user, total, tokens) => callbacks.onPromptSize?.(name, filename, lineRange, system, user, total, tokens)),
+          onExtractionResult: callbacks.onExtractionResult
+            && ((filename, lineRange, count, method) => callbacks.onExtractionResult?.(name, filename, lineRange, count, method)),
+          onChunkComplete: callbacks.onChunkComplete && ((chunk) => callbacks.onChunkComplete?.(skill.name, chunk)),
+          onHunkFailed: callbacks.onHunkFailed
+            && ((filename, lineRange, error) => callbacks.onHunkFailed?.(name, filename, lineRange, error)),
+          onExtractionFailure: callbacks.onExtractionFailure
+            && ((filename, lineRange, error, preview) => callbacks.onExtractionFailure?.(name, filename, lineRange, error, preview)),
+          onRetry: callbacks.onRetry
+            && ((filename, lineRange, attempt, maxRetries, error, delayMs) => callbacks.onRetry?.(name, filename, lineRange, attempt, maxRetries, error, delayMs)),
+          onFindingProcessing: (event) => callbacks.onFindingProcessing?.(name, event),
+        };
+
+        // A skill runs through the same reviewer loop as a plugin; the shared queue limits model calls.
+        const { report, failure } = await reviewSkill(skill, context, {
+          ...runnerOptions,
+          analysisQueue,
+          callbacks: skillCallbacks,
+          span,
+        });
+        resolvedModel = report.model;
+
+        if (!reviewStarted) {
           span.setAttribute('warden.finding.count', 0);
           callbacks.onSkillSkipped(name);
           // Also fire onSkillComplete so the incremental JSONL writer records the skipped skill.
-          callbacks.onSkillComplete(name, skippedReport);
-          return {
-            name,
-            report: skippedReport,
-            failOn,
-            minConfidence,
-          };
+          callbacks.onSkillComplete(name, report);
+          return { name, report, failOn, minConfidence };
         }
 
-        // Initialize file states
-        const fileStates: FileState[] = preparedFiles.map((file) => ({
-          filename: file.filename,
-          status: 'pending',
-          currentHunk: 0,
-          totalHunks: file.hunks.length,
-          findings: [],
-        }));
-
-        // Notify skill start
-        callbacks.onSkillStart({
-          name,
-          displayName,
-          status: 'running',
-          startTime,
-          files: fileStates,
-          findings: [],
-        });
-
-        // Build PR context for inclusion in prompts (if available)
-        // For non-PR contexts (CLI file/diff mode), skip the "Other Files" list to avoid
-        // bloating every hunk prompt with thousands of filenames.
-        const isPullRequest = context.pullRequest ? context.pullRequest.number !== 0 : false;
-        const prContext: PRPromptContext | undefined = context.pullRequest
-          ? {
-              changedFiles: isPullRequest ? context.pullRequest.files.map((f) => f.filename) : [],
-              title: context.pullRequest.title,
-              body: context.pullRequest.body,
-              maxContextFiles: runnerOptions.maxContextFiles,
-            }
-          : undefined;
-
-        // Files aggregate hunk results; the shared queue owns concurrency.
-        const processFile = async (prepared: PreparedFile, index: number): Promise<FileProcessResult> => {
-          const filename = prepared.filename;
-          const localState = fileStates[index];
-          let fileStartTime: number | undefined;
-
-          const fileCallbacks: FileAnalysisCallbacks = {
-            skillStartTime: startTime,
-            onHunkStart: (hunkNum, totalHunks, lineRange) => {
-              if (fileStartTime === undefined) {
-                fileStartTime = Date.now();
-                if (localState) localState.status = 'running';
-                callbacks.onFileUpdate(name, filename, {
-                  status: 'running',
-                  totalHunks,
-                });
-              }
-              callbacks.onHunkStart?.(name, filename, hunkNum, totalHunks, lineRange);
-            },
-            onHunkComplete: (_hunkNum, findings, usage) => {
-              // Accumulate findings and usage for this file
-              const current = fileStates[index];
-              if (current) {
-                current.currentHunk++;
-                current.findings.push(...findings);
-                if (current.usage) {
-                  current.usage.inputTokens += usage.inputTokens;
-                  current.usage.outputTokens += usage.outputTokens;
-                  current.usage.costUSD += usage.costUSD;
-                  if (usage.cacheReadInputTokens) {
-                    current.usage.cacheReadInputTokens = (current.usage.cacheReadInputTokens ?? 0) + usage.cacheReadInputTokens;
-                  }
-                  if (usage.cacheCreationInputTokens) {
-                    current.usage.cacheCreationInputTokens = (current.usage.cacheCreationInputTokens ?? 0) + usage.cacheCreationInputTokens;
-                  }
-                  if (usage.cacheCreation5mInputTokens) {
-                    current.usage.cacheCreation5mInputTokens = (current.usage.cacheCreation5mInputTokens ?? 0) + usage.cacheCreation5mInputTokens;
-                  }
-                  if (usage.cacheCreation1hInputTokens) {
-                    current.usage.cacheCreation1hInputTokens = (current.usage.cacheCreation1hInputTokens ?? 0) + usage.cacheCreation1hInputTokens;
-                  }
-                  if (usage.webSearchRequests) {
-                    current.usage.webSearchRequests = (current.usage.webSearchRequests ?? 0) + usage.webSearchRequests;
-                  }
-                } else {
-                  current.usage = { ...usage };
-                }
-                callbacks.onFileUpdate(name, filename, {
-                  currentHunk: current.currentHunk,
-                  usage: current.usage,
-                });
-              }
-            },
-            onLargePrompt: callbacks.onLargePrompt
-              ? (lineRange, chars, estimatedTokens) => {
-                  callbacks.onLargePrompt?.(name, filename, lineRange, chars, estimatedTokens);
-                }
-              : undefined,
-            onPromptSize: callbacks.onPromptSize
-              ? (lineRange, systemChars, userChars, totalChars, estimatedTokens) => {
-                  callbacks.onPromptSize?.(name, filename, lineRange, systemChars, userChars, totalChars, estimatedTokens);
-                }
-              : undefined,
-            onExtractionResult: callbacks.onExtractionResult
-              ? (lineRange, findingsCount, method) => {
-                  callbacks.onExtractionResult?.(name, filename, lineRange, findingsCount, method);
-                }
-              : undefined,
-            onChunkComplete: callbacks.onChunkComplete
-              ? (chunk) => {
-                  callbacks.onChunkComplete?.(skill.name, chunk);
-                }
-              : undefined,
-            onHunkFailed: callbacks.onHunkFailed
-              ? (lineRange, error) => {
-                  callbacks.onHunkFailed?.(name, filename, lineRange, error);
-                }
-              : undefined,
-            onExtractionFailure: callbacks.onExtractionFailure
-              ? (lineRange, error, preview) => {
-                  callbacks.onExtractionFailure?.(name, filename, lineRange, error, preview);
-                }
-              : undefined,
-            onRetry: callbacks.onRetry
-              ? (lineRange, attempt, maxRetries, error, delayMs) => {
-                  callbacks.onRetry?.(name, filename, lineRange, attempt, maxRetries, error, delayMs);
-                }
-              : undefined,
-          };
-
-          const result = await analyzeFile(
-            skill,
-            prepared,
-            context.repoPath,
-            runnerOptions,
-            fileCallbacks,
-            prContext,
-            analysisQueue,
-          );
-
-          // Detect if this file was aborted before any real work happened
-          const fileDurationMs = fileStartTime === undefined ? 0 : Date.now() - fileStartTime;
-          const aborted = runnerOptions.abortController?.signal.aborted ?? false;
-          const noWork = !result.usage || (result.usage.inputTokens === 0 && result.usage.outputTokens === 0);
-          const fileStatus = (aborted && noWork) ? 'skipped' : 'done';
-
-          if (localState) localState.status = fileStatus;
-          callbacks.onFileUpdate(name, filename, {
-            status: fileStatus,
-            findings: result.findings,
-            usage: result.usage,
-            durationMs: fileDurationMs,
-          });
-
-          return {
-            findings: result.findings,
-            usage: result.usage,
-            durationMs: fileDurationMs,
-            failedHunks: result.failedHunks,
-            failedExtractions: result.failedExtractions,
-            hunkFailures: result.hunkFailures,
-            auxiliaryUsage: result.auxiliaryUsage,
-            traces: result.traces,
-            responseModels: result.responseModels,
-          };
-        };
-
-        // Files only group results and progress. The shared queue schedules every hunk.
-        const allResults = await Promise.all(
-          preparedFiles.map((file, index) => processFile(file, index)),
-        );
-
-        // Mark never-dispatched files as skipped
-        for (const fileState of fileStates) {
-          if (fileState.status === 'pending') {
-            callbacks.onFileUpdate(name, fileState.filename, { status: 'skipped' });
-          }
+        for (const state of fileStates) {
+          if (state.status === 'running') finishFile(state);
+          else if (state.status === 'pending') callbacks.onFileUpdate(name, state.filename, { status: 'skipped' });
         }
 
-        // Build report
         const duration = Date.now() - startTime;
-        const allFindings = allResults.flatMap((r) => r.findings);
-        const allUsage = allResults.map((r) => r.usage).filter((u): u is UsageStats => u !== undefined);
-        const allAuxEntries = allResults.flatMap((r) => r.auxiliaryUsage ?? []);
-        const allTraces = allResults.flatMap((r) => r.traces ?? []);
-        const allResponseModels = allResults.flatMap((r) => r.responseModels ?? []);
-        resolvedModel = resolveResponseModel(allResponseModels, runnerOptions?.model);
-        const totalFailedHunks = allResults.reduce((sum, r) => sum + r.failedHunks, 0);
-        const totalFailedExtractions = allResults.reduce((sum, r) => sum + r.failedExtractions, 0);
-        const allHunkFailures: HunkFailure[] = allResults.flatMap((r) => r.hunkFailures);
-        const totalHunks = preparedFiles.reduce((sum, f) => sum + f.hunks.length, 0);
-        // Each hunk contributes to at most one of failedHunks / failedExtractions
-        // (mutually exclusive in analyzeFile), so summing them gives the total
-        // failed-hunk count. Counting only analysis failures would miss the
-        // scenario where every hunk's SDK call succeeded but every extraction
-        // failed — a silent zero-findings run otherwise.
-        const totalAttemptFailures = totalFailedHunks + totalFailedExtractions;
-
-        const circuitReason = runnerOptions.circuitBreaker?.reason;
-        if (
-          totalHunks > 0
-          && allFindings.length === 0
-          && totalAttemptFailures > 0
-          && (
-            circuitReason
-            || (
-              totalAttemptFailures === totalHunks
-              && !(runnerOptions.abortController?.signal.aborted ?? false)
-            )
-          )
-        ) {
-          const auxUsage = aggregateAuxiliaryUsage(allAuxEntries);
+        const aborted = runnerOptions.abortController?.signal.aborted ?? false;
+        if (failure && (runnerOptions.circuitBreaker?.reason || !aborted)) {
           const error = summarizeRunFailure({
-            totalHunks,
-            hunkFailures: allHunkFailures,
+            totalHunks: failure.slices,
+            hunkFailures: failure.hunkFailures,
             circuitBreaker: runnerOptions.circuitBreaker,
             runtime: runnerOptions.runtime,
-            scope: runnerOptions,
+            scope: failure.scope,
           });
           const errorReport: SkillReport = {
-            skill: skill.name,
+            ...report,
             summary: `${skill.name}: failed (${error.code})`,
             findings: [],
-            usage: aggregateUsage(allUsage),
             durationMs: duration,
-            model: resolvedModel,
-            runtime,
-            // Preserve per-file metadata (timing, partial usage, attempted
-            // filenames) on failure runs too — `warden runs` and JSONL
-            // consumers iterate this array to count attempted files. Without
-            // it, a failed run shows totalFiles: 0.
-            files: preparedFiles.map((file, i) => {
-              const r = allResults[i];
-              return {
-                filename: file.filename,
-                findings: r?.findings.length ?? 0,
-                durationMs: r?.durationMs,
-                usage: r?.usage,
-              };
-            }),
-            failedHunks: totalFailedHunks,
-            hunkFailures: allHunkFailures,
+            failedHunks: report.failedHunks ?? 0,
             error: {
               code: error.code,
               message: error.message,
               timestamp: new Date().toISOString(),
             },
           };
-          if (totalFailedExtractions > 0) errorReport.failedExtractions = totalFailedExtractions;
-          if (skippedFiles.length > 0) errorReport.skippedFiles = skippedFiles;
-          if (auxUsage) errorReport.auxiliaryUsage = auxUsage;
-          if (runnerOptions.captureTraces && allTraces.length > 0) errorReport.traces = allTraces;
           span.setAttribute('warden.finding.count', 0);
           callbacks.onSkillError(name, error.message);
           // Mirror the success path: emit a final completion event with the
           // (errored) report so terminal renderers print the per-skill
-          // summary line. Without this, console mode shows the error string
-          // alone with no breakdown of timing, cost, or attempted files.
+          // summary line.
           callbacks.onSkillUpdate(name, {
             status: 'error',
             durationMs: duration,
@@ -625,81 +441,13 @@ export async function runSkillTask(
           const runnerError = new SkillRunnerError(error.message, {
             code: error.code,
             providerContext: error.providerContext,
-            hunkFailures: allHunkFailures,
+            hunkFailures: failure.hunkFailures,
           });
           return { name, report: errorReport, error: runnerError, failOn, minConfidence };
         }
 
-        const processed = await postProcessFindings(allFindings, {
-          skill,
-          repoPath: context.repoPath,
-          apiKey: runnerOptions.apiKey,
-          runtime: runnerOptions.runtime,
-          auxiliaryModel: runnerOptions.auxiliaryModel,
-          auxiliaryEffort: runnerOptions.auxiliaryEffort,
-          synthesisModel: runnerOptions.synthesisModel,
-          auxiliaryMaxRetries: runnerOptions.auxiliaryMaxRetries,
-          verifyFindings: runnerOptions.verifyFindings,
-          maxTurns: runnerOptions.maxTurns,
-          abortController: runnerOptions.abortController,
-          pathToClaudeCodeExecutable: runnerOptions.pathToClaudeCodeExecutable,
-          prContext,
-          onFindingProcessing: (event) => {
-            callbacks.onFindingProcessing?.(name, event);
-          },
-        });
-        const finalFindings = processed.findings;
-        allAuxEntries.push(...processed.auxiliaryUsage);
-
-        const report: SkillReport = {
-          skill: skill.name,
-          summary: generateSummary(skill.name, finalFindings),
-          findings: finalFindings,
-          usage: aggregateUsage(allUsage),
-          durationMs: duration,
-          model: resolvedModel,
-          runtime,
-          files: buildFileReports(
-            preparedFiles.map((file, i) => {
-              const r = allResults[i];
-              return {
-                filename: file.filename,
-                durationMs: r?.durationMs,
-                usage: r?.usage,
-              };
-            }),
-            finalFindings,
-          ),
-        };
-        if (skippedFiles.length > 0) {
-          report.skippedFiles = skippedFiles;
-        }
-        if (hunkGate) {
-          report.hunkGate = hunkGate;
-        }
-        if (totalFailedHunks > 0) {
-          report.failedHunks = totalFailedHunks;
-        }
-        if (totalFailedExtractions > 0) {
-          report.failedExtractions = totalFailedExtractions;
-        }
-        if (allHunkFailures.length > 0) {
-          report.hunkFailures = allHunkFailures;
-        }
-        if (runnerOptions.captureTraces && allTraces.length > 0) {
-          report.traces = allTraces;
-        }
-        const auxUsage = aggregateAuxiliaryUsage(allAuxEntries);
-        if (auxUsage) {
-          report.auxiliaryUsage = auxUsage;
-        }
-        if (processed.verifierRejections) {
-          report.verifierRejections = processed.verifierRejections;
-        }
+        report.durationMs = duration;
         span.setAttribute('warden.finding.count', report.findings.length);
-
-        // Emit metrics and log completion
-        emitSkillMetrics(report);
         logger.info(logger.fmt`Skill execution complete: ${displayName}`, {
           'warden.finding.count': report.findings.length,
           'duration_ms': report.durationMs,
@@ -709,7 +457,7 @@ export async function runSkillTask(
         callbacks.onSkillUpdate(name, {
           status: 'done',
           durationMs: duration,
-          findings: finalFindings,
+          findings: report.findings,
           usage: report.usage,
           auxiliaryUsage: report.auxiliaryUsage,
         });

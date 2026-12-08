@@ -355,6 +355,18 @@ export const HunkGateSchema = z.object({
   pushScoped: z.boolean(),
 });
 
+/** A plugin reviewer's run, as Warden recorded it. */
+export const PluginRunSchema = z.object({
+  /** Plugin name, which is also the reviewer name. */
+  name: z.string(),
+  /** Package version, for third-party plugins. */
+  version: z.string().optional(),
+  /** Findings dropped because they point outside the files the reviewer was given. */
+  droppedFindings: z.number().int().nonnegative(),
+  /** Hunks the reviewer left out of `covered`. Any of them keeps the run from being recorded for the next push. */
+  uncoveredHunks: z.number().int().nonnegative(),
+});
+
 /** New-side line range of a hunk that incremental review carried forward unchanged. */
 export const CarriedHunkRangeSchema = z.object({
   path: z.string(),
@@ -400,6 +412,8 @@ export const SkillReportSchema = z.object({
   skippedFiles: z.array(SkippedFileSchema).optional(),
   /** Hunks a skill's deterministic gate kept from the model. */
   hunkGate: HunkGateSchema.optional(),
+  /** Set when a plugin reviewer produced this report. */
+  plugin: PluginRunSchema.optional(),
   /** Number of hunks that failed to analyze (SDK errors, API errors, etc.) */
   failedHunks: z.number().int().nonnegative().optional(),
   /** Number of hunks where findings extraction failed (JSON parse errors) */

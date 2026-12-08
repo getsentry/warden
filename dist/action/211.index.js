@@ -1268,17 +1268,17 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   Bc: () => (/* binding */ incrementalExternalId),
 /* harmony export */   Cv: () => (/* binding */ planIncrementalReview),
+/* harmony export */   D1: () => (/* binding */ incompleteReason),
 /* harmony export */   GR: () => (/* binding */ feedbackDelivered),
 /* harmony export */   P7: () => (/* binding */ createIncrementalBaselineSource),
 /* harmony export */   SW: () => (/* binding */ hasOpenCarriedComment),
 /* harmony export */   VI: () => (/* binding */ gateCoveredEverything),
 /* harmony export */   Z5: () => (/* binding */ collectCarriedRanges),
 /* harmony export */   _W: () => (/* binding */ gateScopeMarker),
-/* harmony export */   lO: () => (/* binding */ reviewedEverything),
 /* harmony export */   qw: () => (/* binding */ baselineExternalId),
 /* harmony export */   y3: () => (/* binding */ isOnCarriedHunk)
 /* harmony export */ });
-/* unused harmony exports hunkFingerprint, buildReviewedHunkIndex */
+/* unused harmony exports hunkFingerprint, buildReviewedHunkIndex, gateIncompleteReason */
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77598);
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
@@ -1424,27 +1424,48 @@ function gateScopeMarker(trigger, skill, policy, baseBranch) {
  * for as long as a baseline matches.
  */
 const PATH_ONLY_SKIPS = new Set(['ignored:builtin', 'ignored:user']);
-/**
- * Whether a run analyzed every hunk its gate passed. Failed hunks and files
- * dropped by scan limits were never reviewed. Content-based skips such as
- * generated files also disqualify it: the file can stop looking generated
- * later, and nothing would bring its earlier hunks back.
- */
-function gateCoveredEverything(report) {
-    if (report.error)
-        return false;
-    if ((report.failedHunks ?? 0) > 0 || (report.failedExtractions ?? 0) > 0)
-        return false;
-    return !report.skippedFiles?.some((file) => !PATH_ONLY_SKIPS.has(file.reason));
+function plural(count, noun) {
+    return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 /**
- * Whether a run reviewed every hunk it was given, so it can be a baseline.
- * On top of `gateCoveredEverything`, hunks a skill gate skipped disqualify it:
- * they were never read, and the gate can pass them later when PR-wide context
- * (title, body, manifests) changes.
+ * Why a run did not analyze every hunk its gate passed, or undefined when it
+ * did. Failed hunks and files dropped by scan limits were never reviewed.
+ * Content-based skips such as generated files also count: the file can stop
+ * looking generated later, and nothing would bring its earlier hunks back.
  */
-function reviewedEverything(report) {
-    return gateCoveredEverything(report) && (report.hunkGate?.skippedHunks ?? 0) === 0;
+function gateIncompleteReason(report) {
+    if (report.error)
+        return 'the run failed';
+    if ((report.failedHunks ?? 0) > 0)
+        return `${plural(report.failedHunks ?? 0, 'hunk')} failed to analyze`;
+    if ((report.failedExtractions ?? 0) > 0) {
+        return `findings could not be read for ${plural(report.failedExtractions ?? 0, 'hunk')}`;
+    }
+    const skipped = report.skippedFiles?.find((file) => !PATH_ONLY_SKIPS.has(file.reason));
+    return skipped ? `${skipped.filename} was skipped (${skipped.reason})` : undefined;
+}
+/**
+ * Why a run cannot be a baseline for the next push, or undefined when it
+ * can. On top of `gateIncompleteReason`, hunks a skill gate skipped count:
+ * they were never read, and the gate can pass them later when PR-wide
+ * context (title, body, manifests) changes. So do hunks a plugin reviewer
+ * left out of `covered`.
+ */
+function incompleteReason(report) {
+    const gateReason = gateIncompleteReason(report);
+    if (gateReason)
+        return gateReason;
+    const gateSkipped = report.hunkGate?.skippedHunks ?? 0;
+    if (gateSkipped > 0)
+        return `the skill gate skipped ${plural(gateSkipped, 'hunk')}`;
+    const uncovered = report.plugin?.uncoveredHunks ?? 0;
+    if (uncovered > 0)
+        return `the reviewer left ${plural(uncovered, 'hunk')} out of covered`;
+    return undefined;
+}
+/** Whether a run analyzed every hunk its gate passed. See `gateIncompleteReason`. */
+function gateCoveredEverything(report) {
+    return gateIncompleteReason(report) === undefined;
 }
 /**
  * Return the external_id to record on a skill check, or undefined when the
@@ -2783,7 +2804,11 @@ async function executeTrigger(trigger, deps) {
             // without recording them as failed, so an aborted run is never a baseline.
             const aborted = deps.abortController?.signal.aborted ?? false;
             if (incremental) {
-                report.incremental = { ...incremental.review, complete: !aborted && (0,_incremental_js__WEBPACK_IMPORTED_MODULE_11__/* .reviewedEverything */ .lO)(report) };
+                const reason = aborted ? 'the run was stopped early' : (0,_incremental_js__WEBPACK_IMPORTED_MODULE_11__/* .incompleteReason */ .D1)(report);
+                report.incremental = { ...incremental.review, complete: reason === undefined };
+                if (reason) {
+                    console.error(`::notice::${trigger.name}: not recorded for the next push because ${reason}. The next push reviews these hunks again`);
+                }
             }
             if (gateScope) {
                 report.gateScope = { marker: gateScope.marker, complete: !aborted && (0,_incremental_js__WEBPACK_IMPORTED_MODULE_11__/* .gateCoveredEverything */ .VI)(report) };
@@ -3947,8 +3972,10 @@ async function recordIncrementalBaseline(octokit, context, result, observations)
     const externalId = result.report ? (0,_incremental_js__WEBPACK_IMPORTED_MODULE_15__/* .baselineExternalId */ .qw)(result.report) : undefined;
     if (!externalId || !result.report || result.checkRunId === undefined)
         return;
-    if (!(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .isBaselineConclusion */ .TR)(result.report, result))
+    if (!(0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_20__/* .isBaselineConclusion */ .TR)(result.report, result)) {
+        (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; the check did not pass`);
         return;
+    }
     if (requestsChanges(result)) {
         (0,_cli_output_tty_js__WEBPACK_IMPORTED_MODULE_24__/* .logAction */ .d5)(`${result.triggerName}: not recording an incremental baseline; findings requested changes`);
         return;
@@ -8720,11 +8747,10 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(45452);
 /* harmony import */ var _sdk_circuit_breaker_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(71794);
 /* harmony import */ var _sdk_types_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(88973);
-/* harmony import */ var _sdk_report_files_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(79418);
 /* harmony import */ var chalk__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(39559);
-/* harmony import */ var figures__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(58653);
+/* harmony import */ var figures__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(58653);
 /* harmony import */ var _verbosity_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(21307);
-/* harmony import */ var _icons_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(5832);
+/* harmony import */ var _icons_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(5832);
 /* harmony import */ var _tty_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(80029);
 /* harmony import */ var _formatters_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(43171);
 /* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(82272);
@@ -8736,7 +8762,6 @@ _sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__ = (__webpack_async_dependencies__.th
  *
  * Reporter spec: specs/reporters.md
  */
-
 
 
 
@@ -8883,267 +8908,130 @@ async function runSkillTask(options, callbacks, sharedAnalysisQueue) {
                 const message = err instanceof Error ? err.message : String(err);
                 throw new _sdk_errors_js__WEBPACK_IMPORTED_MODULE_2__/* .SkillRunnerError */ .cy(message, { cause: err, code: 'skill_resolution_failed' });
             }
-            // Prepare files (parse patches into hunks)
-            const { files: preparedFiles, skippedFiles, hunkGate } = (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .prepareSkillFiles */ .kV)(skill, context, {
-                contextLines: runnerOptions.contextLines,
-                ignore: runnerOptions.ignore,
-                scan: runnerOptions.scan,
-                slicing: runnerOptions.slicing,
-                skipHunks: runnerOptions.skipHunks,
+            // File progress starts when the review sends its first chunk to the agent.
+            let fileStates = [];
+            let reviewStarted = false;
+            const fileStartTimes = new Map();
+            const stateFor = (filename) => fileStates.find((state) => state.filename === filename);
+            const finishFile = (state) => {
+                const fileStart = fileStartTimes.get(state.filename);
+                const aborted = runnerOptions.abortController?.signal.aborted ?? false;
+                const noWork = !state.usage || (state.usage.inputTokens === 0 && state.usage.outputTokens === 0);
+                state.status = (aborted && noWork) ? 'skipped' : 'done';
+                callbacks.onFileUpdate(name, state.filename, {
+                    status: state.status,
+                    findings: state.findings,
+                    usage: state.usage,
+                    durationMs: fileStart === undefined ? 0 : Date.now() - fileStart,
+                });
+            };
+            const skillCallbacks = {
+                skillStartTime: startTime,
+                onReviewStart: (files) => {
+                    reviewStarted = true;
+                    fileStates = files.map((file) => ({
+                        filename: file.filename,
+                        status: 'pending',
+                        currentHunk: 0,
+                        totalHunks: file.chunks,
+                        findings: [],
+                    }));
+                    callbacks.onSkillStart({
+                        name,
+                        displayName,
+                        status: 'running',
+                        startTime,
+                        files: fileStates,
+                        findings: [],
+                    });
+                },
+                onHunkStart: (filename, hunkNum, totalHunks, lineRange) => {
+                    if (!fileStartTimes.has(filename)) {
+                        fileStartTimes.set(filename, Date.now());
+                        const state = stateFor(filename);
+                        if (state)
+                            state.status = 'running';
+                        callbacks.onFileUpdate(name, filename, { status: 'running', totalHunks });
+                    }
+                    callbacks.onHunkStart?.(name, filename, hunkNum, totalHunks, lineRange);
+                },
+                onHunkComplete: (filename, _hunkNum, findings, usage) => {
+                    const current = stateFor(filename);
+                    if (!current)
+                        return;
+                    current.currentHunk++;
+                    current.findings.push(...findings);
+                    current.usage = current.usage ? (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .aggregateUsage */ .Z$)([current.usage, usage]) : { ...usage };
+                    callbacks.onFileUpdate(name, filename, { currentHunk: current.currentHunk, usage: current.usage });
+                },
+                onFileComplete: (filename) => {
+                    const state = stateFor(filename);
+                    if (state)
+                        finishFile(state);
+                },
+                onLargePrompt: callbacks.onLargePrompt
+                    && ((filename, lineRange, chars, tokens) => callbacks.onLargePrompt?.(name, filename, lineRange, chars, tokens)),
+                onPromptSize: callbacks.onPromptSize
+                    && ((filename, lineRange, system, user, total, tokens) => callbacks.onPromptSize?.(name, filename, lineRange, system, user, total, tokens)),
+                onExtractionResult: callbacks.onExtractionResult
+                    && ((filename, lineRange, count, method) => callbacks.onExtractionResult?.(name, filename, lineRange, count, method)),
+                onChunkComplete: callbacks.onChunkComplete && ((chunk) => callbacks.onChunkComplete?.(skill.name, chunk)),
+                onHunkFailed: callbacks.onHunkFailed
+                    && ((filename, lineRange, error) => callbacks.onHunkFailed?.(name, filename, lineRange, error)),
+                onExtractionFailure: callbacks.onExtractionFailure
+                    && ((filename, lineRange, error, preview) => callbacks.onExtractionFailure?.(name, filename, lineRange, error, preview)),
+                onRetry: callbacks.onRetry
+                    && ((filename, lineRange, attempt, maxRetries, error, delayMs) => callbacks.onRetry?.(name, filename, lineRange, attempt, maxRetries, error, delayMs)),
+                onFindingProcessing: (event) => callbacks.onFindingProcessing?.(name, event),
+            };
+            // A skill runs through the same reviewer loop as a plugin; the shared queue limits model calls.
+            const { report, failure } = await (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .reviewSkill */ .Ui)(skill, context, {
+                ...runnerOptions,
+                analysisQueue,
+                callbacks: skillCallbacks,
+                span,
             });
-            if (preparedFiles.length === 0) {
-                // No files to analyze - skip
-                const skippedReport = {
-                    skill: skill.name,
-                    summary: (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .emptyRunSummary */ .xc)(hunkGate),
-                    findings: [],
-                    usage: { inputTokens: 0, outputTokens: 0, costUSD: 0 },
-                    durationMs: Date.now() - startTime,
-                    model: runnerOptions?.model,
-                    runtime,
-                    skippedFiles: skippedFiles.length > 0 ? skippedFiles : undefined,
-                    hunkGate,
-                };
+            resolvedModel = report.model;
+            if (!reviewStarted) {
                 span.setAttribute('warden.finding.count', 0);
                 callbacks.onSkillSkipped(name);
                 // Also fire onSkillComplete so the incremental JSONL writer records the skipped skill.
-                callbacks.onSkillComplete(name, skippedReport);
-                return {
-                    name,
-                    report: skippedReport,
-                    failOn,
-                    minConfidence,
-                };
+                callbacks.onSkillComplete(name, report);
+                return { name, report, failOn, minConfidence };
             }
-            // Initialize file states
-            const fileStates = preparedFiles.map((file) => ({
-                filename: file.filename,
-                status: 'pending',
-                currentHunk: 0,
-                totalHunks: file.hunks.length,
-                findings: [],
-            }));
-            // Notify skill start
-            callbacks.onSkillStart({
-                name,
-                displayName,
-                status: 'running',
-                startTime,
-                files: fileStates,
-                findings: [],
-            });
-            // Build PR context for inclusion in prompts (if available)
-            // For non-PR contexts (CLI file/diff mode), skip the "Other Files" list to avoid
-            // bloating every hunk prompt with thousands of filenames.
-            const isPullRequest = context.pullRequest ? context.pullRequest.number !== 0 : false;
-            const prContext = context.pullRequest
-                ? {
-                    changedFiles: isPullRequest ? context.pullRequest.files.map((f) => f.filename) : [],
-                    title: context.pullRequest.title,
-                    body: context.pullRequest.body,
-                    maxContextFiles: runnerOptions.maxContextFiles,
-                }
-                : undefined;
-            // Files aggregate hunk results; the shared queue owns concurrency.
-            const processFile = async (prepared, index) => {
-                const filename = prepared.filename;
-                const localState = fileStates[index];
-                let fileStartTime;
-                const fileCallbacks = {
-                    skillStartTime: startTime,
-                    onHunkStart: (hunkNum, totalHunks, lineRange) => {
-                        if (fileStartTime === undefined) {
-                            fileStartTime = Date.now();
-                            if (localState)
-                                localState.status = 'running';
-                            callbacks.onFileUpdate(name, filename, {
-                                status: 'running',
-                                totalHunks,
-                            });
-                        }
-                        callbacks.onHunkStart?.(name, filename, hunkNum, totalHunks, lineRange);
-                    },
-                    onHunkComplete: (_hunkNum, findings, usage) => {
-                        // Accumulate findings and usage for this file
-                        const current = fileStates[index];
-                        if (current) {
-                            current.currentHunk++;
-                            current.findings.push(...findings);
-                            if (current.usage) {
-                                current.usage.inputTokens += usage.inputTokens;
-                                current.usage.outputTokens += usage.outputTokens;
-                                current.usage.costUSD += usage.costUSD;
-                                if (usage.cacheReadInputTokens) {
-                                    current.usage.cacheReadInputTokens = (current.usage.cacheReadInputTokens ?? 0) + usage.cacheReadInputTokens;
-                                }
-                                if (usage.cacheCreationInputTokens) {
-                                    current.usage.cacheCreationInputTokens = (current.usage.cacheCreationInputTokens ?? 0) + usage.cacheCreationInputTokens;
-                                }
-                                if (usage.cacheCreation5mInputTokens) {
-                                    current.usage.cacheCreation5mInputTokens = (current.usage.cacheCreation5mInputTokens ?? 0) + usage.cacheCreation5mInputTokens;
-                                }
-                                if (usage.cacheCreation1hInputTokens) {
-                                    current.usage.cacheCreation1hInputTokens = (current.usage.cacheCreation1hInputTokens ?? 0) + usage.cacheCreation1hInputTokens;
-                                }
-                                if (usage.webSearchRequests) {
-                                    current.usage.webSearchRequests = (current.usage.webSearchRequests ?? 0) + usage.webSearchRequests;
-                                }
-                            }
-                            else {
-                                current.usage = { ...usage };
-                            }
-                            callbacks.onFileUpdate(name, filename, {
-                                currentHunk: current.currentHunk,
-                                usage: current.usage,
-                            });
-                        }
-                    },
-                    onLargePrompt: callbacks.onLargePrompt
-                        ? (lineRange, chars, estimatedTokens) => {
-                            callbacks.onLargePrompt?.(name, filename, lineRange, chars, estimatedTokens);
-                        }
-                        : undefined,
-                    onPromptSize: callbacks.onPromptSize
-                        ? (lineRange, systemChars, userChars, totalChars, estimatedTokens) => {
-                            callbacks.onPromptSize?.(name, filename, lineRange, systemChars, userChars, totalChars, estimatedTokens);
-                        }
-                        : undefined,
-                    onExtractionResult: callbacks.onExtractionResult
-                        ? (lineRange, findingsCount, method) => {
-                            callbacks.onExtractionResult?.(name, filename, lineRange, findingsCount, method);
-                        }
-                        : undefined,
-                    onChunkComplete: callbacks.onChunkComplete
-                        ? (chunk) => {
-                            callbacks.onChunkComplete?.(skill.name, chunk);
-                        }
-                        : undefined,
-                    onHunkFailed: callbacks.onHunkFailed
-                        ? (lineRange, error) => {
-                            callbacks.onHunkFailed?.(name, filename, lineRange, error);
-                        }
-                        : undefined,
-                    onExtractionFailure: callbacks.onExtractionFailure
-                        ? (lineRange, error, preview) => {
-                            callbacks.onExtractionFailure?.(name, filename, lineRange, error, preview);
-                        }
-                        : undefined,
-                    onRetry: callbacks.onRetry
-                        ? (lineRange, attempt, maxRetries, error, delayMs) => {
-                            callbacks.onRetry?.(name, filename, lineRange, attempt, maxRetries, error, delayMs);
-                        }
-                        : undefined,
-                };
-                const result = await (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .analyzeFile */ .xy)(skill, prepared, context.repoPath, runnerOptions, fileCallbacks, prContext, analysisQueue);
-                // Detect if this file was aborted before any real work happened
-                const fileDurationMs = fileStartTime === undefined ? 0 : Date.now() - fileStartTime;
-                const aborted = runnerOptions.abortController?.signal.aborted ?? false;
-                const noWork = !result.usage || (result.usage.inputTokens === 0 && result.usage.outputTokens === 0);
-                const fileStatus = (aborted && noWork) ? 'skipped' : 'done';
-                if (localState)
-                    localState.status = fileStatus;
-                callbacks.onFileUpdate(name, filename, {
-                    status: fileStatus,
-                    findings: result.findings,
-                    usage: result.usage,
-                    durationMs: fileDurationMs,
-                });
-                return {
-                    findings: result.findings,
-                    usage: result.usage,
-                    durationMs: fileDurationMs,
-                    failedHunks: result.failedHunks,
-                    failedExtractions: result.failedExtractions,
-                    hunkFailures: result.hunkFailures,
-                    auxiliaryUsage: result.auxiliaryUsage,
-                    traces: result.traces,
-                    responseModels: result.responseModels,
-                };
-            };
-            // Files only group results and progress. The shared queue schedules every hunk.
-            const allResults = await Promise.all(preparedFiles.map((file, index) => processFile(file, index)));
-            // Mark never-dispatched files as skipped
-            for (const fileState of fileStates) {
-                if (fileState.status === 'pending') {
-                    callbacks.onFileUpdate(name, fileState.filename, { status: 'skipped' });
-                }
+            for (const state of fileStates) {
+                if (state.status === 'running')
+                    finishFile(state);
+                else if (state.status === 'pending')
+                    callbacks.onFileUpdate(name, state.filename, { status: 'skipped' });
             }
-            // Build report
             const duration = Date.now() - startTime;
-            const allFindings = allResults.flatMap((r) => r.findings);
-            const allUsage = allResults.map((r) => r.usage).filter((u) => u !== undefined);
-            const allAuxEntries = allResults.flatMap((r) => r.auxiliaryUsage ?? []);
-            const allTraces = allResults.flatMap((r) => r.traces ?? []);
-            const allResponseModels = allResults.flatMap((r) => r.responseModels ?? []);
-            resolvedModel = (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .resolveResponseModel */ .X5)(allResponseModels, runnerOptions?.model);
-            const totalFailedHunks = allResults.reduce((sum, r) => sum + r.failedHunks, 0);
-            const totalFailedExtractions = allResults.reduce((sum, r) => sum + r.failedExtractions, 0);
-            const allHunkFailures = allResults.flatMap((r) => r.hunkFailures);
-            const totalHunks = preparedFiles.reduce((sum, f) => sum + f.hunks.length, 0);
-            // Each hunk contributes to at most one of failedHunks / failedExtractions
-            // (mutually exclusive in analyzeFile), so summing them gives the total
-            // failed-hunk count. Counting only analysis failures would miss the
-            // scenario where every hunk's SDK call succeeded but every extraction
-            // failed — a silent zero-findings run otherwise.
-            const totalAttemptFailures = totalFailedHunks + totalFailedExtractions;
-            const circuitReason = runnerOptions.circuitBreaker?.reason;
-            if (totalHunks > 0
-                && allFindings.length === 0
-                && totalAttemptFailures > 0
-                && (circuitReason
-                    || (totalAttemptFailures === totalHunks
-                        && !(runnerOptions.abortController?.signal.aborted ?? false)))) {
-                const auxUsage = (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .aggregateAuxiliaryUsage */ .RL)(allAuxEntries);
+            const aborted = runnerOptions.abortController?.signal.aborted ?? false;
+            if (failure && (runnerOptions.circuitBreaker?.reason || !aborted)) {
                 const error = summarizeRunFailure({
-                    totalHunks,
-                    hunkFailures: allHunkFailures,
+                    totalHunks: failure.slices,
+                    hunkFailures: failure.hunkFailures,
                     circuitBreaker: runnerOptions.circuitBreaker,
                     runtime: runnerOptions.runtime,
-                    scope: runnerOptions,
+                    scope: failure.scope,
                 });
                 const errorReport = {
-                    skill: skill.name,
+                    ...report,
                     summary: `${skill.name}: failed (${error.code})`,
                     findings: [],
-                    usage: (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .aggregateUsage */ .Z$)(allUsage),
                     durationMs: duration,
-                    model: resolvedModel,
-                    runtime,
-                    // Preserve per-file metadata (timing, partial usage, attempted
-                    // filenames) on failure runs too — `warden runs` and JSONL
-                    // consumers iterate this array to count attempted files. Without
-                    // it, a failed run shows totalFiles: 0.
-                    files: preparedFiles.map((file, i) => {
-                        const r = allResults[i];
-                        return {
-                            filename: file.filename,
-                            findings: r?.findings.length ?? 0,
-                            durationMs: r?.durationMs,
-                            usage: r?.usage,
-                        };
-                    }),
-                    failedHunks: totalFailedHunks,
-                    hunkFailures: allHunkFailures,
+                    failedHunks: report.failedHunks ?? 0,
                     error: {
                         code: error.code,
                         message: error.message,
                         timestamp: new Date().toISOString(),
                     },
                 };
-                if (totalFailedExtractions > 0)
-                    errorReport.failedExtractions = totalFailedExtractions;
-                if (skippedFiles.length > 0)
-                    errorReport.skippedFiles = skippedFiles;
-                if (auxUsage)
-                    errorReport.auxiliaryUsage = auxUsage;
-                if (runnerOptions.captureTraces && allTraces.length > 0)
-                    errorReport.traces = allTraces;
                 span.setAttribute('warden.finding.count', 0);
                 callbacks.onSkillError(name, error.message);
                 // Mirror the success path: emit a final completion event with the
                 // (errored) report so terminal renderers print the per-skill
-                // summary line. Without this, console mode shows the error string
-                // alone with no breakdown of timing, cost, or attempted files.
+                // summary line.
                 callbacks.onSkillUpdate(name, {
                     status: 'error',
                     durationMs: duration,
@@ -9157,75 +9045,12 @@ async function runSkillTask(options, callbacks, sharedAnalysisQueue) {
                 const runnerError = new _sdk_errors_js__WEBPACK_IMPORTED_MODULE_2__/* .SkillRunnerError */ .cy(error.message, {
                     code: error.code,
                     providerContext: error.providerContext,
-                    hunkFailures: allHunkFailures,
+                    hunkFailures: failure.hunkFailures,
                 });
                 return { name, report: errorReport, error: runnerError, failOn, minConfidence };
             }
-            const processed = await (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .postProcessFindings */ .yp)(allFindings, {
-                skill,
-                repoPath: context.repoPath,
-                apiKey: runnerOptions.apiKey,
-                runtime: runnerOptions.runtime,
-                auxiliaryModel: runnerOptions.auxiliaryModel,
-                auxiliaryEffort: runnerOptions.auxiliaryEffort,
-                synthesisModel: runnerOptions.synthesisModel,
-                auxiliaryMaxRetries: runnerOptions.auxiliaryMaxRetries,
-                verifyFindings: runnerOptions.verifyFindings,
-                maxTurns: runnerOptions.maxTurns,
-                abortController: runnerOptions.abortController,
-                pathToClaudeCodeExecutable: runnerOptions.pathToClaudeCodeExecutable,
-                prContext,
-                onFindingProcessing: (event) => {
-                    callbacks.onFindingProcessing?.(name, event);
-                },
-            });
-            const finalFindings = processed.findings;
-            allAuxEntries.push(...processed.auxiliaryUsage);
-            const report = {
-                skill: skill.name,
-                summary: (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .generateSummary */ .ur)(skill.name, finalFindings),
-                findings: finalFindings,
-                usage: (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .aggregateUsage */ .Z$)(allUsage),
-                durationMs: duration,
-                model: resolvedModel,
-                runtime,
-                files: (0,_sdk_report_files_js__WEBPACK_IMPORTED_MODULE_11__/* .buildFileReports */ .K)(preparedFiles.map((file, i) => {
-                    const r = allResults[i];
-                    return {
-                        filename: file.filename,
-                        durationMs: r?.durationMs,
-                        usage: r?.usage,
-                    };
-                }), finalFindings),
-            };
-            if (skippedFiles.length > 0) {
-                report.skippedFiles = skippedFiles;
-            }
-            if (hunkGate) {
-                report.hunkGate = hunkGate;
-            }
-            if (totalFailedHunks > 0) {
-                report.failedHunks = totalFailedHunks;
-            }
-            if (totalFailedExtractions > 0) {
-                report.failedExtractions = totalFailedExtractions;
-            }
-            if (allHunkFailures.length > 0) {
-                report.hunkFailures = allHunkFailures;
-            }
-            if (runnerOptions.captureTraces && allTraces.length > 0) {
-                report.traces = allTraces;
-            }
-            const auxUsage = (0,_sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__/* .aggregateAuxiliaryUsage */ .RL)(allAuxEntries);
-            if (auxUsage) {
-                report.auxiliaryUsage = auxUsage;
-            }
-            if (processed.verifierRejections) {
-                report.verifierRejections = processed.verifierRejections;
-            }
+            report.durationMs = duration;
             span.setAttribute('warden.finding.count', report.findings.length);
-            // Emit metrics and log completion
-            (0,_sentry_js__WEBPACK_IMPORTED_MODULE_1__/* .emitSkillMetrics */ .s7)(report);
             _sentry_js__WEBPACK_IMPORTED_MODULE_1__/* .logger */ .vF.info(_sentry_js__WEBPACK_IMPORTED_MODULE_1__/* .logger */ .vF.fmt `Skill execution complete: ${displayName}`, {
                 'warden.finding.count': report.findings.length,
                 'duration_ms': report.durationMs,
@@ -9234,7 +9059,7 @@ async function runSkillTask(options, callbacks, sharedAnalysisQueue) {
             callbacks.onSkillUpdate(name, {
                 status: 'done',
                 durationMs: duration,
-                findings: finalFindings,
+                findings: report.findings,
                 usage: report.usage,
                 auxiliaryUsage: report.auxiliaryUsage,
             });
@@ -9339,7 +9164,7 @@ function createDefaultCallbacks(tasks, mode, verbosity) {
             }
             if (mode.isTTY) {
                 const duration = report.durationMs !== undefined ? ` ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.dim(`[${(0,_formatters_js__WEBPACK_IMPORTED_MODULE_6__/* .formatDuration */ .a3)(report.durationMs)}]`)}` : '';
-                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.green(_icons_js__WEBPACK_IMPORTED_MODULE_12__/* .ICON_CHECK */ .hP)} ${displayName}${duration}`);
+                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.green(_icons_js__WEBPACK_IMPORTED_MODULE_11__/* .ICON_CHECK */ .hP)} ${displayName}${duration}`);
                 // Debug: log finding details
                 if (verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Debug && report.findings.length > 0) {
                     for (const finding of report.findings) {
@@ -9372,7 +9197,7 @@ function createDefaultCallbacks(tasks, mode, verbosity) {
                 return;
             const displayName = displayNameFor(name);
             if (mode.isTTY) {
-                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.yellow(_icons_js__WEBPACK_IMPORTED_MODULE_12__/* .ICON_SKIPPED */ .xj)} ${displayName} ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.dim('[skipped]')}`);
+                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.yellow(_icons_js__WEBPACK_IMPORTED_MODULE_11__/* .ICON_SKIPPED */ .xj)} ${displayName} ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.dim('[skipped]')}`);
             }
             else {
                 logPlain(`${displayName} skipped`);
@@ -9400,7 +9225,7 @@ function createDefaultCallbacks(tasks, mode, verbosity) {
             const location = `${filename}:${lineRange}`;
             const size = `${Math.round(chars / 1000)}k chars (~${Math.round(estimatedTokens / 1000)}k tokens)`;
             if (mode.isTTY) {
-                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_13__/* ["default"] */ .Ay.warning)}  Large prompt for ${location}: ${size}`);
+                console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_12__/* ["default"] */ .Ay.warning)}  Large prompt for ${location}: ${size}`);
             }
             else {
                 logPlain(`WARN: Large prompt for ${location}: ${size}`);
@@ -9429,7 +9254,7 @@ function createDefaultCallbacks(tasks, mode, verbosity) {
             ? (_skillName, filename, lineRange, error) => {
                 const location = `${filename}:${lineRange}`;
                 if (mode.isTTY) {
-                    console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_13__/* ["default"] */ .Ay.warning)}  Chunk failed: ${location} ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.dim(`\u2014 ${error}`)}`);
+                    console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_12__/* ["default"] */ .Ay.warning)}  Chunk failed: ${location} ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.dim(`\u2014 ${error}`)}`);
                 }
                 else {
                     logPlain(`WARN: Chunk failed: ${location} \u2014 ${error}`);
@@ -9441,7 +9266,7 @@ function createDefaultCallbacks(tasks, mode, verbosity) {
             ? (_skillName, filename, lineRange, error, preview) => {
                 const location = `${filename}:${lineRange}`;
                 if (mode.isTTY) {
-                    console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_13__/* ["default"] */ .Ay.warning)}  Extraction failed: ${location} ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.dim(`\u2014 ${error}`)}`);
+                    console.error(`${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_12__/* ["default"] */ .Ay.warning)}  Extraction failed: ${location} ${chalk__WEBPACK_IMPORTED_MODULE_9__/* ["default"] */ .Ay.dim(`\u2014 ${error}`)}`);
                     if (verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_5__/* .Verbosity */ .W.Debug && preview) {
                         debugLog(mode, `  Output preview: ${preview.slice(0, 200)}`);
                     }
@@ -10657,15 +10482,17 @@ const WardenConfigSchema = schemas/* object */.Ikc({
 __webpack_require__.d(__webpack_exports__, {
   TX: () => (/* reexport */ classifyFile),
   x$: () => (/* reexport */ coalesceHunks),
-  ZC: () => (/* reexport */ expandDiffContext),
+  od: () => (/* reexport */ detectLanguage),
+  Qp: () => (/* reexport */ expandHunkContext),
   xP: () => (/* reexport */ formatHunkForAnalysis),
   sK: () => (/* reexport */ getHunkLineRange),
   jx: () => (/* reexport */ parseFileDiff),
   iz: () => (/* reexport */ parsePatch),
+  Lh: () => (/* reexport */ readSourceFileLines),
   PQ: () => (/* reexport */ splitLargeHunks)
 });
 
-// UNUSED EXPORTS: DEFAULT_MAX_GAP_LINES, DEFAULT_MAX_SLICE_SIZE, applyDiffToContent, clearFileCache, expandHunkContext, getExpandedLineRange, wouldCoalesceReduce
+// UNUSED EXPORTS: DEFAULT_MAX_GAP_LINES, DEFAULT_MAX_SLICE_SIZE, applyDiffToContent, clearFileCache, expandDiffContext, getExpandedLineRange, wouldCoalesceReduce
 
 ;// CONCATENATED MODULE: ./src/diff/parser.ts
 /**
@@ -10811,6 +10638,11 @@ function readWorkingTreeLines(repoPath, filename) {
         return null;
     }
     try {
+        // A symlink in the diff can point outside the checkout. Read only files that really live inside it.
+        const realRepo = (0,external_node_fs_.realpathSync)(repoPath);
+        const realFile = (0,external_node_fs_.realpathSync)(filePath);
+        if (realFile !== realRepo && !realFile.startsWith(realRepo + '/'))
+            return null;
         const content = (0,external_node_fs_.readFileSync)(filePath, 'utf-8');
         return content.split('\n');
     }
@@ -10849,6 +10681,13 @@ function getCachedFileLines(repoPath, filename, source) {
         : readGitSourceLines(repoPath, filename, source);
     fileCache.set(key, lines);
     return lines;
+}
+/**
+ * Read every line of a file from the diff's new side, or null when it cannot
+ * be read. Shares the context cache.
+ */
+function readSourceFileLines(repoPath, filename, source = { type: 'working-tree' }) {
+    return getCachedFileLines(repoPath, filename, source);
 }
 /**
  * Detect language from filename.
@@ -13481,9 +13320,11 @@ function buildFindingsOutput(reports, context, findingObservations = [], options
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   pd: () => (/* binding */ runSkill),
-/* harmony export */   ur: () => (/* binding */ generateSummary),
-/* harmony export */   xy: () => (/* binding */ analyzeFile)
+/* harmony export */   H6: () => (/* binding */ allChunksFailedError),
+/* harmony export */   JR: () => (/* binding */ analyzeHunk),
+/* harmony export */   h8: () => (/* binding */ attachElapsedTime),
+/* harmony export */   tA: () => (/* binding */ formatHunkLineRange),
+/* harmony export */   ur: () => (/* binding */ generateSummary)
 /* harmony export */ });
 /* unused harmony exports filterOutOfRangeFindings, buildSourceSnippet */
 /* harmony import */ var _types_index_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(78481);
@@ -13492,20 +13333,12 @@ function buildFindingsOutput(reports, context, findingObservations = [], options
 /* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(98229);
 /* harmony import */ var _otel_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(85884);
 /* harmony import */ var _retry_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(2022);
-/* harmony import */ var _usage_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(44759);
+/* harmony import */ var _usage_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(44759);
 /* harmony import */ var _prompt_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(12204);
 /* harmony import */ var _extract_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(29709);
-/* harmony import */ var _post_process_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(10048);
-/* harmony import */ var _report_files_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(79418);
-/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(23473);
-/* harmony import */ var _types_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(88973);
-/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(15507);
-/* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(82272);
-/* harmony import */ var _sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(68016);
-
-
-
-
+/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(23473);
+/* harmony import */ var _types_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(88973);
+/* harmony import */ var _sentry_trace_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(68016);
 
 
 
@@ -13534,7 +13367,7 @@ function isCircuitBreakerCode(code) {
 function hunkFailureFromCircuit(reason, usage, attempts, trace, responseModel) {
     return {
         findings: [],
-        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(usage),
+        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(usage),
         failed: true,
         extractionFailed: false,
         failureCode: reason.code,
@@ -13571,7 +13404,7 @@ function allHunksFailedGuidance(runtime) {
 function buildHunkTrace(args) {
     if (!args.enabled)
         return undefined;
-    const spanContext = (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .getSpanContext */ .w8)(args.span);
+    const spanContext = (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_9__/* .getSpanContext */ .w8)(args.span);
     const spans = args.traceRecorder?.snapshot();
     const childTraceId = spans?.find((span) => span.traceId)?.traceId;
     const trace = {
@@ -13627,7 +13460,7 @@ async function parseHunkOutput(result, filename, skillName, options) {
                 findings: (0,_extract_js__WEBPACK_IMPORTED_MODULE_7__/* .validateFindings */ .Fk)(fallback.findings, filename),
                 extractionFailed: false,
                 extractionMethod: 'llm',
-                extractionUsage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(extractionUsage),
+                extractionUsage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(extractionUsage),
             };
         }
         lastFailure = fallback;
@@ -13638,7 +13471,7 @@ async function parseHunkOutput(result, filename, skillName, options) {
         extractionMethod: 'none',
         extractionError: lastFailure?.error ?? extracted.error,
         extractionPreview: lastFailure?.preview ?? extracted.preview,
-        extractionUsage: extractionUsage.length > 0 ? (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(extractionUsage) : undefined,
+        extractionUsage: extractionUsage.length > 0 ? (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(extractionUsage) : undefined,
     };
 }
 /**
@@ -13725,6 +13558,7 @@ function attachSourceSnippets(findings, hunkCtx) {
 /**
  * Analyze a single hunk with retry logic for transient failures.
  */
+/** Review one hunk with a skill's agent: prompt, retries, findings extraction, and trace. */
 async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prContext, parentSpan) {
     if (options.captureTraces) {
         (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .ensureLocalTracing */ .G_)();
@@ -13742,18 +13576,18 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
     }, async (span) => {
         const { abortController, retry } = options;
         const runtimeName = options.runtime ?? 'pi';
-        const traceRecorder = options.captureTraces ? (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .startTraceRecorder */ .qr)(span) : undefined;
+        const traceRecorder = options.captureTraces ? (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_9__/* .startTraceRecorder */ .qr)(span) : undefined;
         const systemPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkSystemPrompt */ .qE)(skill, options.historicalEvidence);
         const userPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkUserPrompt */ ._R)(skill, hunkCtx, prContext);
         // Report prompt size information
         const systemChars = systemPrompt.length;
         const userChars = userPrompt.length;
         const totalChars = systemChars + userChars;
-        const estimatedTokensCount = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .estimateTokens */ .bP)(totalChars);
+        const estimatedTokensCount = (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .estimateTokens */ .bP)(totalChars);
         // Always call onPromptSize if provided (for debug mode)
         callbacks?.onPromptSize?.(callbacks.lineRange, systemChars, userChars, totalChars, estimatedTokensCount);
         // Warn about large prompts
-        if (totalChars > _types_js__WEBPACK_IMPORTED_MODULE_14__/* .LARGE_PROMPT_THRESHOLD_CHARS */ .j) {
+        if (totalChars > _types_js__WEBPACK_IMPORTED_MODULE_11__/* .LARGE_PROMPT_THRESHOLD_CHARS */ .j) {
             callbacks?.onLargePrompt?.(callbacks.lineRange, totalChars, estimatedTokensCount);
         }
         // Merge retry config with defaults
@@ -13782,7 +13616,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted');
                 return {
                     findings: [],
-                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                     failed: true,
                     extractionFailed: false,
                     failureCode: 'aborted',
@@ -13800,8 +13634,8 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 };
             }
             try {
-                const runtime = (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_9__/* .getRuntime */ .fr)(runtimeName);
-                const { result: resultMessage, authError } = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .withTraceRecorder */ .gP)(traceRecorder, () => runtime.runSkill({
+                const runtime = (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_8__/* .getRuntime */ .fr)(runtimeName);
+                const { result: resultMessage, authError } = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_9__/* .withTraceRecorder */ .gP)(traceRecorder, () => runtime.runSkill({
                     apiKey: options.apiKey,
                     systemPrompt,
                     userPrompt,
@@ -13817,7 +13651,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                         effort: options.effort,
                         abortController: options.abortController,
                     },
-                    providerOptions: (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_9__/* .getRuntimeProviderOptions */ .g_)(runtimeName, {
+                    providerOptions: (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_8__/* .getRuntimeProviderOptions */ .g_)(runtimeName, {
                         pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
                     }),
                 }));
@@ -13830,7 +13664,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     notifyHunkFailed(callbacks, callbacks?.lineRange ?? lineRange, 'SDK returned no result');
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode: 'sdk_error',
@@ -13894,7 +13728,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     }
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode,
@@ -13914,7 +13748,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     };
                 }
                 options.circuitBreaker?.recordSuccess();
-                const parseResult = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .withTraceRecorder */ .gP)(traceRecorder, () => parseHunkOutput(resultMessage, hunkCtx.filename, skill.name, options));
+                const parseResult = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_9__/* .withTraceRecorder */ .gP)(traceRecorder, () => parseHunkOutput(resultMessage, hunkCtx.filename, skill.name, options));
                 // Filter findings outside hunk line range (defense-in-depth)
                 const hunkRange = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_1__/* .getHunkLineRange */ .sK)(hunkCtx.hunk);
                 const { filtered, dropped } = filterOutOfRangeFindings(parseResult.findings, hunkRange);
@@ -13944,7 +13778,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 span.setAttribute('warden.finding.count', filteredFindings.length);
                 return {
                     findings: filteredFindings,
-                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                     failed: false,
                     extractionFailed: parseResult.extractionFailed,
                     extractionError: parseResult.extractionError,
@@ -13976,7 +13810,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted');
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode: 'aborted',
@@ -14038,7 +13872,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted during retry delay');
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode: 'aborted',
@@ -14094,7 +13928,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
         }
         return {
             findings: [],
-            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
             failed: true,
             extractionFailed: false,
             failureCode: retryCode,
@@ -14115,6 +13949,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
 /**
  * Format a hunk's line range as a display string (e.g. "10-20" or "10").
  */
+/** The new-side line range of a hunk, such as `10-14`. */
 function formatHunkLineRange(hunk) {
     const start = hunk.hunk.newStart;
     const end = start + hunk.hunk.newCount - 1;
@@ -14132,139 +13967,44 @@ function attachElapsedTime(findings, skillStartTime) {
     }
 }
 /**
- * Analyze a single prepared file's hunks.
+ * The error for a run where the agent could not review anything: every chunk
+ * failed and no finding came back, or the stop switch tripped. Undefined when
+ * the run is fine. Callers that throw keep their exception-based contract;
+ * the CLI turns the same facts into a failure record instead.
  */
-async function analyzeFile(skill, file, repoPath, options = {}, callbacks, prContext, analysisQueue) {
-    return _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({
-        op: 'skill.analyze_file',
-        name: `analyze file ${file.filename}`,
-        attributes: {
-            'gen_ai.agent.name': skill.name,
-            'code.file.path': file.filename,
-            'warden.hunk.count': file.hunks.length,
-        },
-    }, async (span) => {
-        const abortController = options.abortController ?? new AbortController();
-        const hunkOptions = options.abortController
-            ? options
-            : { ...options, abortController };
-        const fileFindings = [];
-        const fileUsage = [];
-        const fileAuxiliaryUsage = [];
-        const hunkFailures = [];
-        const hunkTraces = [];
-        const fileResponseModels = [];
-        let failedHunks = 0;
-        let failedExtractions = 0;
-        const concurrency = options.parallel === false
-            ? 1
-            : options.concurrency ?? _types_js__WEBPACK_IMPORTED_MODULE_14__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R;
-        const queue = analysisQueue ?? new _utils_index_js__WEBPACK_IMPORTED_MODULE_11__/* .AsyncWorkQueue */ .Z_(concurrency);
-        const batchDelayMs = options.parallel === false ? 0 : options.batchDelayMs;
-        const completedHunks = await Promise.all(file.hunks.map((hunk, hunkIndex) => queue.run(async () => {
-            if (abortController?.signal.aborted)
-                return undefined;
-            const lineRange = formatHunkLineRange(hunk);
-            callbacks?.onHunkStart?.(hunkIndex + 1, file.hunks.length, lineRange);
-            const hunkCallbacks = callbacks
-                ? {
-                    lineRange,
-                    onLargePrompt: callbacks.onLargePrompt,
-                    onPromptSize: callbacks.onPromptSize,
-                    onRetry: callbacks.onRetry,
-                    onExtractionFailure: callbacks.onExtractionFailure,
-                    onExtractionResult: callbacks.onExtractionResult,
-                    onHunkFailed: callbacks.onHunkFailed,
-                }
-                : undefined;
-            const hunkStartTime = Date.now();
-            const result = await analyzeHunk(skill, hunk, repoPath, hunkOptions, hunkCallbacks, prContext, span).catch((error) => {
-                abortController.abort();
-                throw error;
-            });
-            const hunkDurationMs = Date.now() - hunkStartTime;
-            attachElapsedTime(result.findings, callbacks?.skillStartTime);
-            callbacks?.onHunkComplete?.(hunkIndex + 1, result.findings, result.usage);
-            const chunkResult = {
-                filename: file.filename,
-                model: options.model,
-                index: hunkIndex + 1,
-                total: file.hunks.length,
-                lineRange,
-                findings: result.findings,
-                usage: result.usage,
-                durationMs: hunkDurationMs,
-                failed: result.failed && result.failureCode !== 'aborted',
-                extractionFailed: result.extractionFailed,
-                failureCode: result.failureCode,
-                failureMessage: result.failureMessage,
-                extractionError: result.extractionError,
-                extractionPreview: result.extractionPreview,
-                auxiliaryUsage: result.auxiliaryUsage,
-                trace: result.trace,
-            };
-            callbacks?.onChunkComplete?.(chunkResult);
-            return { lineRange, result };
-        }, { delayMs: batchDelayMs, signal: abortController?.signal })));
-        // Promise.all preserves hunk order even when analyses finish out of order.
-        for (const completed of completedHunks) {
-            if (!completed)
-                continue;
-            const { lineRange, result } = completed;
-            // `failed` and `extractionFailed` are conceptually mutually exclusive:
-            // if analysis failed (no output produced), there's nothing to extract.
-            // Use else-if so a future change that violates this invariant doesn't
-            // silently double-count (one hunk → two hunkFailures entries +
-            // failedHunks AND failedExtractions both incremented).
-            if (result.failed && result.failureCode !== 'aborted') {
-                failedHunks++;
-                hunkFailures.push({
-                    type: 'analysis',
-                    filename: file.filename,
-                    lineRange,
-                    code: result.failureCode ?? 'unknown',
-                    message: result.failureMessage ?? 'unknown error',
-                    ...(result.attempts !== undefined ? { attempts: result.attempts } : {}),
-                });
-            }
-            else if (result.extractionFailed) {
-                failedExtractions++;
-                hunkFailures.push({
-                    type: 'extraction',
-                    filename: file.filename,
-                    lineRange,
-                    code: (0,_errors_js__WEBPACK_IMPORTED_MODULE_3__/* .mapExtractionErrorCode */ .bk)(result.extractionError),
-                    message: result.extractionError ?? 'unknown extraction error',
-                    ...(result.extractionPreview !== undefined ? { preview: result.extractionPreview } : {}),
-                });
-            }
-            if (result.trace) {
-                hunkTraces.push(result.trace);
-            }
-            if (result.responseModel) {
-                fileResponseModels.push(result.responseModel);
-            }
-            fileFindings.push(...result.findings);
-            fileUsage.push(result.usage);
-            if (result.auxiliaryUsage) {
-                fileAuxiliaryUsage.push(...result.auxiliaryUsage);
-            }
+function allChunksFailedError(args) {
+    const { chunks, failures, findings, hunkFailures, options } = args;
+    const circuitReason = options.circuitBreaker?.reason;
+    if (circuitReason && failures > 0 && findings === 0) {
+        return new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(circuitReason.message, {
+            code: circuitReason.code,
+            providerContext: options.circuitBreaker?.providerContextFor(args.scope ?? options),
+        });
+    }
+    if (failures === 0 || failures !== chunks || findings > 0)
+        return undefined;
+    const plural = chunks === 1 ? '' : 's';
+    const extractionFailures = hunkFailures.filter((failure) => failure.type === 'extraction');
+    if (extractionFailures.length === hunkFailures.length
+        && extractionFailures.every((failure) => (0,_types_index_js__WEBPACK_IMPORTED_MODULE_0__/* .isExtractionErrorCode */ .nE)(failure.code))) {
+        const extractionCodes = [...new Set(extractionFailures.map((failure) => failure.code))];
+        const primaryCode = extractionCodes[0];
+        if (primaryCode) {
+            return new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`Findings extraction failed for all ${chunks} chunk${plural} (${extractionCodes.join(', ')}).`, { code: primaryCode, hunkFailures });
         }
-        span.setAttribute('warden.finding.count', fileFindings.length);
-        span.setAttribute('warden.hunk.failed_count', failedHunks);
-        span.setAttribute('warden.extraction.failed_count', failedExtractions);
-        return {
-            filename: file.filename,
-            findings: fileFindings,
-            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(fileUsage),
-            failedHunks,
-            failedExtractions,
-            hunkFailures,
-            auxiliaryUsage: fileAuxiliaryUsage.length > 0 ? fileAuxiliaryUsage : undefined,
-            traces: hunkTraces.length > 0 ? hunkTraces : undefined,
-            responseModels: fileResponseModels.length > 0 ? fileResponseModels : undefined,
-        };
-    });
+    }
+    const analysisFailures = hunkFailures.filter((failure) => failure.type === 'analysis');
+    const traces = args.traces.length > 0 ? args.traces : undefined;
+    if (analysisFailures.length > 0 && analysisFailures.every((failure) => failure.code === 'invalid_model_selector')) {
+        return new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(analysisFailures[0]?.message ?? 'Invalid Pi model selector.', { code: 'invalid_model_selector' });
+    }
+    if (analysisFailures.length > 0 && analysisFailures.every((failure) => failure.code === 'provider_unavailable')) {
+        return new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`Provider unavailable: all ${chunks} chunk${plural} failed to analyze. Warden stopped early.`, { code: 'provider_unavailable', traces });
+    }
+    const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
+    return new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`All ${chunks} chunk${plural} failed to analyze` +
+        `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
+        `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`, { code: 'all_hunks_failed', traces });
 }
 /**
  * Generate a summary of findings.
@@ -14285,301 +14025,6 @@ function generateSummary(skillName, findings) {
     if (counts['low'])
         parts.push(`${counts['low']} low`);
     return `${skillName}: Found ${findings.length} issue${findings.length === 1 ? '' : 's'} (${parts.join(', ')})`;
-}
-/**
- * Run a skill on a PR, analyzing each hunk separately.
- */
-async function runSkill(skill, context, options = {}) {
-    // Start tracing before the run span: spans started without a client are never recorded.
-    if (options.captureTraces) {
-        (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .ensureLocalTracing */ .G_)();
-    }
-    // This clone's identity scopes circuit-breaker provider diagnostics to this skill run.
-    const scopedOptions = {
-        ...options,
-        abortController: options.abortController ?? new AbortController(),
-    };
-    return _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.startSpan */ .sQ.startSpan({
-        op: 'skill.run',
-        name: `run ${skill.name}`,
-        attributes: {
-            'gen_ai.agent.name': skill.name,
-            ...(options.triggerName ? { 'warden.trigger.name': options.triggerName } : {}),
-            'warden.file.count': context.pullRequest?.files.length ?? 0,
-        },
-    }, async (span) => {
-        try {
-            const report = await runSkillAnalysis(skill, context, scopedOptions);
-            span.setAttribute('warden.finding.count', report.findings.length);
-            (0,_sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .emitSkillMetrics */ .s7)(report);
-            return report;
-        }
-        catch (error) {
-            span.setAttribute('warden.finding.count', 0);
-            throw error;
-        }
-    });
-}
-async function runSkillAnalysis(skill, context, options = {}) {
-    const { parallel = true, callbacks, abortController } = options;
-    const startTime = Date.now();
-    if (!context.pullRequest) {
-        throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy('Pull request context required for skill execution');
-    }
-    const { files: fileHunks, skippedFiles, hunkGate } = (0,_prepare_js__WEBPACK_IMPORTED_MODULE_10__/* .prepareSkillFiles */ .kV)(skill, context, {
-        contextLines: options.contextLines,
-        ignore: options.ignore,
-        scan: options.scan,
-        slicing: options.slicing,
-        skipHunks: options.skipHunks,
-    });
-    if (fileHunks.length === 0) {
-        const report = {
-            skill: skill.name,
-            summary: (0,_prepare_js__WEBPACK_IMPORTED_MODULE_10__/* .emptyRunSummary */ .xc)(hunkGate),
-            findings: [],
-            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .emptyUsage */ .ly)(),
-            durationMs: Date.now() - startTime,
-            model: options.model,
-            runtime: options.runtime ?? 'pi',
-        };
-        if (skippedFiles.length > 0) {
-            report.skippedFiles = skippedFiles;
-        }
-        if (hunkGate) {
-            report.hunkGate = hunkGate;
-        }
-        return report;
-    }
-    const totalFiles = fileHunks.length;
-    const totalHunks = fileHunks.reduce((sum, file) => sum + file.hunks.length, 0);
-    const allFindings = [];
-    // Track all usage stats for aggregation
-    const allUsage = [];
-    const allAuxiliaryUsage = [];
-    const allTraces = [];
-    const allResponseModels = [];
-    // Track failed hunks across all files
-    let totalFailedHunks = 0;
-    let totalFailedExtractions = 0;
-    // Build PR context for inclusion in prompts (helps LLM understand the full scope of changes)
-    // For non-PR contexts (CLI file/diff mode), skip the "Other Files" list to avoid
-    // bloating every hunk prompt with thousands of filenames.
-    const isPullRequest = context.pullRequest.number !== 0;
-    const prContext = {
-        repository: context.repository.fullName,
-        changedFiles: isPullRequest ? context.pullRequest.files.map((f) => f.filename) : [],
-        title: context.pullRequest.title,
-        body: context.pullRequest.body,
-        maxContextFiles: options.maxContextFiles,
-    };
-    /** Wrap analyzeFile with progress callbacks. */
-    async function processFile(fileHunkEntry, fileIndex) {
-        const { filename } = fileHunkEntry;
-        let fileStartTime;
-        const fileCallbacks = {
-            skillStartTime: callbacks?.skillStartTime,
-            onHunkStart: (hunkNum, totalHunks, lineRange) => {
-                if (fileStartTime === undefined) {
-                    fileStartTime = Date.now();
-                    callbacks?.onFileStart?.(filename, fileIndex, totalFiles);
-                }
-                callbacks?.onHunkStart?.(filename, hunkNum, totalHunks, lineRange);
-            },
-            onHunkComplete: (hunkNum, findings, usage) => {
-                callbacks?.onHunkComplete?.(filename, hunkNum, findings, usage);
-            },
-            onLargePrompt: callbacks?.onLargePrompt
-                ? (lineRange, chars, estTokens) => {
-                    callbacks.onLargePrompt?.(filename, lineRange, chars, estTokens);
-                }
-                : undefined,
-            onPromptSize: callbacks?.onPromptSize
-                ? (lineRange, systemChars, userChars, totalCharsVal, estTokens) => {
-                    callbacks.onPromptSize?.(filename, lineRange, systemChars, userChars, totalCharsVal, estTokens);
-                }
-                : undefined,
-            onRetry: callbacks?.onRetry
-                ? (lineRange, attemptNum, maxRetries, error, delayMs) => {
-                    callbacks.onRetry?.(filename, lineRange, attemptNum, maxRetries, error, delayMs);
-                }
-                : undefined,
-            onExtractionFailure: callbacks?.onExtractionFailure
-                ? (lineRange, error, preview) => {
-                    callbacks.onExtractionFailure?.(filename, lineRange, error, preview);
-                }
-                : undefined,
-            onExtractionResult: callbacks?.onExtractionResult
-                ? (lineRange, findingsCount, method) => {
-                    callbacks.onExtractionResult?.(filename, lineRange, findingsCount, method);
-                }
-                : undefined,
-            onHunkFailed: callbacks?.onHunkFailed
-                ? (lineRange, error) => {
-                    callbacks.onHunkFailed?.(filename, lineRange, error);
-                }
-                : undefined,
-        };
-        const result = await analyzeFile(skill, fileHunkEntry, context.repoPath, options, fileCallbacks, prContext, analysisQueue);
-        if (fileStartTime !== undefined) {
-            callbacks?.onFileComplete?.(filename, fileIndex, totalFiles);
-        }
-        return {
-            filename,
-            result,
-            durationMs: fileStartTime === undefined ? 0 : Date.now() - fileStartTime,
-        };
-    }
-    const concurrency = parallel
-        ? options.concurrency ?? _types_js__WEBPACK_IMPORTED_MODULE_14__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R
-        : 1;
-    const analysisQueue = new _utils_index_js__WEBPACK_IMPORTED_MODULE_11__/* .AsyncWorkQueue */ .Z_(concurrency);
-    // Collect results in input order (Promise.all preserves order)
-    const fileResults = [];
-    // Process files - parallel or sequential based on options
-    if (parallel) {
-        fileResults.push(...await Promise.all(fileHunks.map((fileHunkEntry, index) => processFile(fileHunkEntry, index))));
-    }
-    else {
-        // Process files sequentially
-        for (const [fileIndex, fileHunkEntry] of fileHunks.entries()) {
-            // Check for abort before starting new file
-            if (abortController?.signal.aborted)
-                break;
-            fileResults.push(await processFile(fileHunkEntry, fileIndex));
-        }
-    }
-    // Accumulate results from ordered fileResults
-    const allHunkFailures = [];
-    for (const fr of fileResults) {
-        allFindings.push(...fr.result.findings);
-        allUsage.push(fr.result.usage);
-        totalFailedHunks += fr.result.failedHunks;
-        totalFailedExtractions += fr.result.failedExtractions;
-        if (fr.result.hunkFailures.length > 0) {
-            allHunkFailures.push(...fr.result.hunkFailures);
-        }
-        if (fr.result.auxiliaryUsage) {
-            allAuxiliaryUsage.push(...fr.result.auxiliaryUsage);
-        }
-        if (fr.result.traces) {
-            allTraces.push(...fr.result.traces);
-        }
-        if (fr.result.responseModels) {
-            allResponseModels.push(...fr.result.responseModels);
-        }
-    }
-    // All hunks failed — typically a systemic problem (auth, subprocess, etc).
-    // Throw so direct SDK consumers (evals, scheduled workflows) keep their
-    // prior exception-based contract. The CLI path (tasks.ts) has its own
-    // all-hunks-fail detection that emits a structured JSONL record instead.
-    // Count both analysis and extraction failures: each hunk contributes to
-    // at most one (analyzeFile makes them mutually exclusive), and an
-    // extraction-only failure scenario would otherwise slip through silently.
-    const totalAttemptFailures = totalFailedHunks + totalFailedExtractions;
-    const circuitReason = options.circuitBreaker?.reason;
-    if (circuitReason && totalAttemptFailures > 0 && allFindings.length === 0) {
-        throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(circuitReason.message, {
-            code: circuitReason.code,
-            providerContext: options.circuitBreaker?.providerContextFor(options),
-        });
-    }
-    if (totalAttemptFailures > 0 && totalAttemptFailures === totalHunks && allFindings.length === 0) {
-        const extractionFailures = allHunkFailures.filter((failure) => failure.type === 'extraction');
-        if (extractionFailures.length === allHunkFailures.length
-            && extractionFailures.every((failure) => (0,_types_index_js__WEBPACK_IMPORTED_MODULE_0__/* .isExtractionErrorCode */ .nE)(failure.code))) {
-            const extractionCodes = [...new Set(extractionFailures.map((failure) => failure.code))];
-            const primaryCode = extractionCodes[0];
-            if (primaryCode) {
-                throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`Findings extraction failed for all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} (${extractionCodes.join(', ')}).`, { code: primaryCode, hunkFailures: allHunkFailures });
-            }
-        }
-        const analysisFailures = allHunkFailures.filter((failure) => failure.type === 'analysis');
-        const traces = allTraces.length > 0 ? allTraces : undefined;
-        if (analysisFailures.length > 0
-            && analysisFailures.every((failure) => failure.code === 'invalid_model_selector')) {
-            throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(analysisFailures[0]?.message ?? 'Invalid Pi model selector.', { code: 'invalid_model_selector' });
-        }
-        if (analysisFailures.length > 0
-            && analysisFailures.every((failure) => failure.code === 'provider_unavailable')) {
-            throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`Provider unavailable: all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze. Warden stopped early.`, { code: 'provider_unavailable', traces });
-        }
-        const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
-        throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy(`All ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze` +
-            `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
-            `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`, { code: 'all_hunks_failed', traces });
-    }
-    let finalFindings = allFindings;
-    let verifierRejections;
-    if (options.postProcessFindings !== false) {
-        const processed = await (0,_post_process_js__WEBPACK_IMPORTED_MODULE_8__/* .postProcessFindings */ .y)(allFindings, {
-            skill,
-            repoPath: context.repoPath,
-            apiKey: options.apiKey,
-            runtime: options.runtime,
-            auxiliaryModel: options.auxiliaryModel,
-            auxiliaryEffort: options.auxiliaryEffort,
-            synthesisModel: options.synthesisModel,
-            auxiliaryMaxRetries: options.auxiliaryMaxRetries,
-            verifyFindings: options.verifyFindings,
-            maxTurns: options.maxTurns,
-            abortController: options.abortController,
-            pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
-            prContext,
-            onFindingProcessing: options.callbacks?.onFindingProcessing,
-        });
-        finalFindings = processed.findings;
-        allAuxiliaryUsage.push(...processed.auxiliaryUsage);
-        verifierRejections = processed.verifierRejections;
-    }
-    // Generate summary
-    const summary = generateSummary(skill.name, finalFindings);
-    // Aggregate usage across all hunks
-    const totalUsage = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(allUsage);
-    const report = {
-        skill: skill.name,
-        summary,
-        findings: finalFindings,
-        usage: totalUsage,
-        durationMs: Date.now() - startTime,
-        model: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .resolveResponseModel */ .X5)(allResponseModels, options.model),
-        files: (0,_report_files_js__WEBPACK_IMPORTED_MODULE_15__/* .buildFileReports */ .K)(fileResults.map((fr) => ({
-            filename: fr.filename,
-            durationMs: fr.durationMs,
-            usage: fr.result.usage,
-        })), finalFindings),
-    };
-    report.runtime = options.runtime ?? 'pi';
-    if (skippedFiles.length > 0) {
-        report.skippedFiles = skippedFiles;
-    }
-    if (hunkGate) {
-        report.hunkGate = hunkGate;
-    }
-    if (totalFailedHunks > 0) {
-        report.failedHunks = totalFailedHunks;
-    }
-    if (totalFailedExtractions > 0) {
-        report.failedExtractions = totalFailedExtractions;
-    }
-    if (allHunkFailures.length > 0) {
-        report.hunkFailures = allHunkFailures;
-    }
-    if (options.captureTraces && allTraces.length > 0) {
-        report.traces = allTraces;
-    }
-    const auxUsage = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateAuxiliaryUsage */ .RL)(allAuxiliaryUsage);
-    if (auxUsage) {
-        report.auxiliaryUsage = auxUsage;
-    }
-    const auxAttribution = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateAuxiliaryUsageAttribution */ .UN)(allAuxiliaryUsage);
-    if (auxAttribution) {
-        report.auxiliaryUsageAttribution = auxAttribution;
-    }
-    if (verifierRejections) {
-        report.verifierRejections = verifierRejections;
-    }
-    return report;
 }
 
 
@@ -14719,12 +14164,13 @@ class ProviderFailureCircuitBreaker {
 /* harmony export */   Kz: () => (/* binding */ extractFindingsJson),
 /* harmony export */   YB: () => (/* binding */ extractBalancedJson),
 /* harmony export */   ad: () => (/* binding */ canUseRuntimeAuth),
+/* harmony export */   jd: () => (/* binding */ generateShortId),
 /* harmony export */   l1: () => (/* binding */ extractFindingsWithLLM),
 /* harmony export */   of: () => (/* binding */ mergeCrossLocationFindings),
 /* harmony export */   v9: () => (/* binding */ deduplicateFindings),
 /* harmony export */   we: () => (/* binding */ FINDING_COMPARISON_MAX_TOKENS)
 /* harmony export */ });
-/* unused harmony exports FINDINGS_JSON_START, truncateForLLMFallback, SHORT_ID_LENGTH, generateShortId, mergeGroupLocations */
+/* unused harmony exports FINDINGS_JSON_START, truncateForLLMFallback, SHORT_ID_LENGTH, mergeGroupLocations */
 /* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(73024);
 /* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_fs__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(76760);
@@ -15221,11 +14667,11 @@ Singletons should not appear. Return [] if no findings describe the same issue.`
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   H8: () => (/* binding */ createIntegrityGate),
 /* harmony export */   QZ: () => (/* binding */ hasPushScopedGate),
-/* harmony export */   UD: () => (/* binding */ integrityGateAlwaysScans),
-/* harmony export */   h0: () => (/* binding */ applyIntegrityGate)
+/* harmony export */   UD: () => (/* binding */ integrityGateAlwaysScans)
 /* harmony export */ });
-/* unused harmony export matchIntegritySignals */
+/* unused harmony exports matchIntegritySignals, applyIntegrityGate */
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(76760);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
@@ -15448,11 +14894,11 @@ function integrityGateAlwaysScans(skill) {
     return isBuiltinIntegrityReview(skill) ? (filename) => LOCKFILE_PATH.test(filename) : undefined;
 }
 /**
- * Apply the integrity-review gate to prepared files. Returns undefined for
- * every other skill. Text aimed at reviewers in the PR title or body sends
- * every eligible hunk to the model, because that signal has no hunk of its own.
+ * The integrity-review gate for this run, or undefined for every other
+ * skill. Text aimed at reviewers in the PR title or body sends every chunk to
+ * the model. On a push, only chunks that overlap the push are kept.
  */
-function applyIntegrityGate(skill, context, files) {
+function createIntegrityGate(skill, context) {
     if (!isBuiltinIntegrityReview(skill))
         return undefined;
     const pr = context.pullRequest;
@@ -15461,12 +14907,22 @@ function applyIntegrityGate(skill, context, files) {
     const prTextDirected = REVIEWER_DIRECTED.test(`${pr?.title ?? ''}\n${pr?.body ?? ''}`);
     // Push-scoped runs only see the push, so an earlier manifest change in the PR does not explain its lockfile edits.
     const manifestChanged = (push?.files ?? pr?.files ?? []).some((file) => DEPENDENCY_MANIFEST.test(file.filename));
+    return {
+        pushScoped: pushRanges !== undefined,
+        keep: (hunk) => (!pushRanges || overlapsPush(hunk, pushRanges)) &&
+            (prTextDirected || matchIntegritySignals(hunk, manifestChanged).length > 0),
+    };
+}
+/** Apply the integrity-review gate to prepared files. Returns undefined for every other skill. */
+function applyIntegrityGate(skill, context, files) {
+    const gate = createIntegrityGate(skill, context);
+    if (!gate)
+        return undefined;
     let skippedHunks = 0;
     const gated = [];
     for (const file of files) {
         const hunks = file.hunks.filter((hunk) => {
-            const keep = (!pushRanges || overlapsPush(hunk, pushRanges)) &&
-                (prTextDirected || matchIntegritySignals(hunk, manifestChanged).length > 0);
+            const keep = gate.keep(hunk);
             if (!keep)
                 skippedHunks++;
             return keep;
@@ -15474,7 +14930,7 @@ function applyIntegrityGate(skill, context, files) {
         if (hunks.length > 0)
             gated.push({ filename: file.filename, hunks });
     }
-    return { files: gated, skippedHunks, pushScoped: pushRanges !== undefined };
+    return { files: gated, skippedHunks, pushScoped: gate.pushScoped };
 }
 
 
@@ -15596,7 +15052,7 @@ async function parseJsonFromOutput(options) {
 /***/ ((module, __webpack_exports__, __webpack_require__) => {
 
 __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __webpack_async_result__) => { try {
-/* unused harmony exports runLocalSkill, verifyLocalFindings */
+/* unused harmony exports runLocalSkill, runLocalReviewer, verifyLocalFindings */
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77598);
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(76760);
@@ -15606,11 +15062,13 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _utils_path_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(60702);
 /* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(82272);
 /* harmony import */ var _service_index_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(33941);
-/* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(97712);
+/* harmony import */ var _reviewer_skill_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(62363);
 /* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(98229);
 /* harmony import */ var _verify_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(69835);
+/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(17042);
 var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_cli_context_js__WEBPACK_IMPORTED_MODULE_2__]);
 _cli_context_js__WEBPACK_IMPORTED_MODULE_2__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
+
 
 
 
@@ -15707,6 +15165,13 @@ async function runLocalSkill(options) {
     await publishReport(service, report, report.error ? 'failure' : 'success');
     return { skill, context, report };
 }
+/** Run a plugin reviewer against a local git diff, the way `runLocalSkill` runs a skill. */
+async function runLocalReviewer(options) {
+    const { plugin, base, head, cwd, defaultBranch, staged, ...reviewerOptions } = options;
+    const context = buildLocalEventContext({ base, head, cwd, defaultBranch, staged });
+    const report = await runReviewer(plugin, context, reviewerOptions);
+    return { context, report };
+}
 /** Verify candidate findings against a local repository using Warden's verifier. */
 async function verifyLocalFindings(options) {
     const { skillPath, findings, repoPath, ...verifyOptions } = options;
@@ -15798,19 +15263,13 @@ async function postProcessFindings(findings, options) {
 /***/ 15507:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   kV: () => (/* binding */ prepareSkillFiles),
-/* harmony export */   xc: () => (/* binding */ emptyRunSummary)
-/* harmony export */ });
 /* unused harmony exports groupHunksByFile, prepareFiles */
 /* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(96497);
 /* harmony import */ var _scan_policy_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(47394);
-/* harmony import */ var _integrity_gate_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(46967);
-
 
 
 function matchingSlicingSkipPattern(filename, patterns) {
-    return patterns?.find((pattern) => (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .classifyFile */ .TX)(filename, [pattern]) === 'skip')?.pattern;
+    return patterns?.find((pattern) => classifyFile(filename, [pattern]) === 'skip')?.pattern;
 }
 /**
  * Group hunks by filename into PreparedFile entries.
@@ -15840,7 +15299,7 @@ function prepareFiles(context, options = {}) {
     const pr = context.pullRequest;
     const allHunks = [];
     const skippedFiles = [];
-    const scanPolicy = (0,_scan_policy_js__WEBPACK_IMPORTED_MODULE_1__/* .applyScanPolicy */ .oj)(pr.files, {
+    const scanPolicy = applyScanPolicy(pr.files, {
         repoPath: context.repoPath,
         ignore: options.ignore,
         scan: options.scan,
@@ -15851,7 +15310,7 @@ function prepareFiles(context, options = {}) {
     });
     skippedFiles.push(...scanPolicy.skippedFiles);
     for (const file of scanPolicy.files) {
-        const mode = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .classifyFile */ .TX)(file.filename, slicing?.filePatterns);
+        const mode = classifyFile(file.filename, slicing?.filePatterns);
         if (mode === 'skip') {
             skippedFiles.push({
                 filename: file.filename,
@@ -15870,7 +15329,7 @@ function prepareFiles(context, options = {}) {
             unchanged: 'modified',
         };
         const status = statusMap[file.status] ?? 'modified';
-        const diff = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .parseFileDiff */ .jx)(file.filename, file.patch, status);
+        const diff = parseFileDiff(file.filename, file.patch, status);
         // Skip files with no meaningful diff content (e.g., empty files)
         if (diff.hunks.length === 0 || diff.hunks.every((h) => h.newCount === 0 && h.oldCount === 0)) {
             skippedFiles.push({ filename: file.filename, reason: 'builtin' });
@@ -15887,18 +15346,18 @@ function prepareFiles(context, options = {}) {
             continue;
         }
         // Split large hunks first (handles large files becoming single hunks)
-        const splitHunks = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .splitLargeHunks */ .PQ)(rawHunks, {
+        const splitHunks = splitLargeHunks(rawHunks, {
             maxSliceSize: slicing?.coalesce?.maxSliceSize,
         });
         // Then coalesce nearby small ones if enabled (default: enabled)
         const coalesceEnabled = slicing?.coalesce?.enabled !== false;
         const hunks = coalesceEnabled
-            ? (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .coalesceHunks */ .x$)(splitHunks, {
+            ? coalesceHunks(splitHunks, {
                 maxGapLines: slicing?.coalesce?.maxGapLines,
                 maxSliceSize: slicing?.coalesce?.maxSliceSize,
             })
             : splitHunks;
-        const hunksWithContext = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_0__/* .expandDiffContext */ .ZC)(context.repoPath, { ...diff, hunks }, {
+        const hunksWithContext = expandDiffContext(context.repoPath, { ...diff, hunks }, {
             contextLines,
             contentSource: context.diffContextSource,
         });
@@ -15908,27 +15367,6 @@ function prepareFiles(context, options = {}) {
         files: groupHunksByFile(allHunks),
         skippedFiles,
     };
-}
-/**
- * Prepare files for one skill: parse the diff, then apply the skill's
- * deterministic hunk gate when it has one.
- */
-function prepareSkillFiles(skill, context, options = {}) {
-    const prepared = prepareFiles(context, { ...options, alwaysScan: (0,_integrity_gate_js__WEBPACK_IMPORTED_MODULE_2__/* .integrityGateAlwaysScans */ .UD)(skill) });
-    const gate = (0,_integrity_gate_js__WEBPACK_IMPORTED_MODULE_2__/* .applyIntegrityGate */ .h0)(skill, context, prepared.files);
-    if (!gate)
-        return prepared;
-    return {
-        files: gate.files,
-        skippedFiles: prepared.skippedFiles,
-        hunkGate: { skippedHunks: gate.skippedHunks, pushScoped: gate.pushScoped },
-    };
-}
-/** Summary for a skill run with nothing left to analyze. */
-function emptyRunSummary(hunkGate) {
-    return hunkGate && hunkGate.skippedHunks > 0
-        ? 'No changes matched the skill gate'
-        : 'No code changes to analyze';
 }
 
 
@@ -16198,36 +15636,6 @@ Only report findings that are explicitly covered by the skill instructions. Do n
 
 /***/ }),
 
-/***/ 79418:
-/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
-
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   K: () => (/* binding */ buildFileReports)
-/* harmony export */ });
-/* unused harmony export findingAppliesToFile */
-/**
- * Return whether a final finding should be counted against a file.
- */
-function findingAppliesToFile(finding, filename) {
-    if (finding.location?.path === filename)
-        return true;
-    return finding.additionalLocations?.some((location) => location.path === filename) ?? false;
-}
-/**
- * Count final findings per file while preserving timing and usage metadata.
- */
-function buildFileReports(files, findings) {
-    return files.map((file) => ({
-        filename: file.filename,
-        findings: findings.filter((finding) => findingAppliesToFile(finding, file.filename)).length,
-        durationMs: file.durationMs,
-        usage: file.usage,
-    }));
-}
-
-
-/***/ }),
-
 /***/ 2022:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
@@ -16270,20 +15678,1072 @@ async function sleep(ms, abortSignal) {
 
 /***/ }),
 
+/***/ 17042:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+
+// EXPORTS
+__webpack_require__.d(__webpack_exports__, {
+  xc: () => (/* binding */ emptyRunSummary),
+  lU: () => (/* binding */ reviewWith)
+});
+
+// UNUSED EXPORTS: runReviewer
+
+// EXTERNAL MODULE: ../warden-plugin-api/dist/index.js + 1 modules
+var dist = __webpack_require__(21479);
+// EXTERNAL MODULE: ./src/sentry.ts
+var sentry = __webpack_require__(30340);
+// EXTERNAL MODULE: ./src/types/index.ts
+var types = __webpack_require__(78481);
+// EXTERNAL MODULE: ./src/sdk/analyze.ts
+var analyze = __webpack_require__(97712);
+// EXTERNAL MODULE: ./src/sdk/errors.ts
+var errors = __webpack_require__(98229);
+;// CONCATENATED MODULE: ./src/sdk/report-files.ts
+/**
+ * Return whether a final finding should be counted against a file.
+ */
+function findingAppliesToFile(finding, filename) {
+    if (finding.location?.path === filename)
+        return true;
+    return finding.additionalLocations?.some((location) => location.path === filename) ?? false;
+}
+/**
+ * Count final findings per file while preserving timing and usage metadata.
+ */
+function buildFileReports(files, findings) {
+    return files.map((file) => ({
+        filename: file.filename,
+        findings: findings.filter((finding) => findingAppliesToFile(finding, file.filename)).length,
+        durationMs: file.durationMs,
+        usage: file.usage,
+    }));
+}
+
+// EXTERNAL MODULE: ./src/sdk/usage.ts
+var usage = __webpack_require__(44759);
+// EXTERNAL MODULE: ./src/diff/index.ts + 4 modules
+var src_diff = __webpack_require__(96497);
+// EXTERNAL MODULE: ./src/sdk/scan-policy.ts
+var scan_policy = __webpack_require__(47394);
+;// CONCATENATED MODULE: ./src/sdk/reviewer/pull-request.ts
+
+
+const STATUS = {
+    added: 'added',
+    removed: 'removed',
+    modified: 'modified',
+    renamed: 'renamed',
+    copied: 'added',
+    changed: 'modified',
+    unchanged: 'modified',
+};
+/** Which sides of a patch end without a final newline, from git's `\ No newline at end of file` lines. */
+function missingFinalNewline(patch) {
+    const missing = { old: false, new: false };
+    let previous = '';
+    for (const line of (patch ?? '').split('\n')) {
+        if (line.startsWith('\\')) {
+            if (previous === '-' || previous === ' ')
+                missing.old = true;
+            if (previous === '+' || previous === ' ')
+                missing.new = true;
+        }
+        else {
+            previous = line[0] ?? '';
+        }
+    }
+    return missing;
+}
+/**
+ * Rebuild the old version of a file from its new lines and its diff. This
+ * needs no git history, so it works in shallow checkouts, after the base
+ * branch moved on, and for renames. `newLines` is the new file split on
+ * newlines, and is empty for a removed file. Throws when the new lines do not
+ * match the diff.
+ */
+function rebuildOldFile(path, newLines, hunks, patch, removed) {
+    // Splitting a file that ends in a newline leaves an empty last entry. It is not a line.
+    const newEndsWithNewline = newLines.length > 0 && newLines[newLines.length - 1] === '';
+    const lines = newEndsWithNewline ? newLines.slice(0, -1) : newLines;
+    const old = [];
+    let next = 0;
+    const mismatch = () => new Error(`file.before(): ${path} does not match its diff, so Warden cannot rebuild the old version`);
+    for (const hunk of hunks) {
+        // A hunk that adds no lines starts after line newStart instead of at it.
+        const start = hunk.newCount === 0 ? hunk.newStart : hunk.newStart - 1;
+        if (start < next || start > lines.length)
+            throw mismatch();
+        old.push(...lines.slice(next, start));
+        next = start;
+        for (const line of hunk.lines) {
+            const kind = line[0];
+            const text = line.slice(1);
+            if (kind === '-') {
+                old.push(text);
+            }
+            else if (kind === ' ' || kind === '+') {
+                if (lines[next] !== text)
+                    throw mismatch();
+                if (kind === ' ')
+                    old.push(text);
+                next++;
+            }
+        }
+    }
+    old.push(...lines.slice(next));
+    if (old.length === 0)
+        return '';
+    // git marks a side that ends without a newline. With no mark, the old end matches the new end.
+    const missing = missingFinalNewline(patch);
+    const oldEndsWithNewline = removed || missing.new ? !missing.old : !missing.old && newEndsWithNewline;
+    return old.join('\n') + (oldEndsWithNewline ? '\n' : '');
+}
+/**
+ * Build the pull request a reviewer sees. Applies the same ignore rules,
+ * size limits, and slicing skip patterns as Warden does for skills, and marks
+ * hunks `skipHunks` says were reviewed before.
+ * The caller has already applied the trigger's path filters to `context`.
+ */
+function preparePullRequest(context, options = {}) {
+    const source = context.pullRequest;
+    const origins = new WeakMap();
+    const skippedFiles = [];
+    const files = [];
+    if (source) {
+        const scanned = (0,scan_policy/* applyScanPolicy */.oj)(source.files, {
+            repoPath: context.repoPath,
+            ignore: options.ignore,
+            scan: options.scan,
+            diffContextSource: context.diffContextSource,
+            enforceChangedLineBudget: context.explicitFileTargets !== true,
+            alwaysScan: options.alwaysScan,
+            skipHunks: options.skipHunks,
+        });
+        skippedFiles.push(...scanned.skippedFiles);
+        for (const change of scanned.files) {
+            const patterns = options.slicing?.filePatterns;
+            if ((0,src_diff/* classifyFile */.TX)(change.filename, patterns) === 'skip') {
+                const pattern = patterns?.find((p) => (0,src_diff/* classifyFile */.TX)(change.filename, [p]) === 'skip')?.pattern;
+                skippedFiles.push({ filename: change.filename, reason: 'pattern', pattern });
+                continue;
+            }
+            const status = STATUS[change.status] ?? 'modified';
+            const diff = (0,src_diff/* parseFileDiff */.jx)(change.filename, change.patch, status);
+            if (diff.hunks.length === 0 || diff.hunks.every((h) => h.newCount === 0 && h.oldCount === 0)) {
+                skippedFiles.push({ filename: change.filename, reason: 'builtin' });
+                continue;
+            }
+            const path = change.filename;
+            // Reading the file costs time, so do it only when a reviewer asks.
+            let newLines;
+            const loadNewLines = () => newLines === undefined
+                ? (newLines = status === 'removed' ? null : (0,src_diff/* readSourceFileLines */.Lh)(context.repoPath, path, context.diffContextSource))
+                : newLines;
+            const reviewed = options.skipHunks?.get(path);
+            const hunks = diff.hunks.map((hunk, index) => {
+                const view = {
+                    oldStart: hunk.oldStart,
+                    oldCount: hunk.oldCount,
+                    newStart: hunk.newStart,
+                    newCount: hunk.newCount,
+                    ...(hunk.header ? { header: hunk.header } : {}),
+                    lines: hunk.lines,
+                    reviewedBefore: reviewed?.has(index) ?? false,
+                };
+                origins.set(view, { path, index, hunk });
+                return view;
+            });
+            const readNewLines = () => {
+                if (status === 'removed')
+                    return [];
+                const lines = loadNewLines();
+                if (!lines)
+                    throw new Error(`Warden cannot read ${path} at the head commit`);
+                return lines;
+            };
+            files.push({
+                path,
+                status,
+                language: (0,src_diff/* detectLanguage */.od)(path),
+                hunks,
+                before: async () => (status === 'added' ? undefined : rebuildOldFile(path, readNewLines(), diff.hunks, change.patch, status === 'removed')),
+                after: async () => (status === 'removed' ? undefined : readNewLines().join('\n')),
+            });
+        }
+    }
+    const pr = {
+        title: source?.title ?? '',
+        body: source?.body ?? null,
+        base: { ref: source?.baseBranch ?? '', sha: source?.baseSha ?? '' },
+        head: { ref: source?.headBranch ?? '', sha: source?.headSha ?? '' },
+        files,
+        scheduled: context.eventType === 'schedule',
+    };
+    return { pr, skippedFiles, origins };
+}
+
+// EXTERNAL MODULE: external "node:child_process"
+var external_node_child_process_ = __webpack_require__(31421);
+// EXTERNAL MODULE: external "node:fs"
+var external_node_fs_ = __webpack_require__(73024);
+// EXTERNAL MODULE: external "node:path"
+var external_node_path_ = __webpack_require__(76760);
+// EXTERNAL MODULE: external "node:util"
+var external_node_util_ = __webpack_require__(57975);
+// EXTERNAL MODULE: ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/schemas.js + 7 modules
+var schemas = __webpack_require__(51737);
+// EXTERNAL MODULE: ./src/skills/loader.ts
+var loader = __webpack_require__(34691);
+// EXTERNAL MODULE: ./src/triggers/matcher.ts
+var matcher = __webpack_require__(49431);
+// EXTERNAL MODULE: ./src/utils/index.ts + 1 modules
+var utils = __webpack_require__(82272);
+// EXTERNAL MODULE: ./src/utils/exec.ts
+var exec = __webpack_require__(82224);
+// EXTERNAL MODULE: ./src/utils/path.ts
+var utils_path = __webpack_require__(60702);
+// EXTERNAL MODULE: ./src/sdk/integrity-gate.ts
+var integrity_gate = __webpack_require__(46967);
+// EXTERNAL MODULE: ./src/sdk/post-process.ts
+var post_process = __webpack_require__(10048);
+// EXTERNAL MODULE: ./src/sdk/extract.ts
+var extract = __webpack_require__(29709);
+// EXTERNAL MODULE: ./src/sdk/retry.ts
+var sdk_retry = __webpack_require__(2022);
+// EXTERNAL MODULE: ./src/sdk/runtimes/index.ts + 1 modules
+var runtimes = __webpack_require__(23473);
+// EXTERNAL MODULE: ./src/sdk/types.ts
+var sdk_types = __webpack_require__(88973);
+;// CONCATENATED MODULE: ./src/sdk/reviewer/toolkit.ts
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/** An empty ledger for one reviewer run. */
+function emptyLedger() {
+    return {
+        agentUsage: [],
+        auxiliaryUsage: [],
+        slices: [],
+        gate: { ran: false, skippedSlices: 0, pushScoped: false },
+        plannedSlices: new Map(),
+        sliceCalls: 0,
+        verifierRejections: [],
+        responseModels: [],
+    };
+}
+const AnswerSchema = schemas/* object */.Ikc({ answer: schemas/* string */.YjP() });
+/** Error codes for agent runs that did not succeed. Other statuses are `sdk_error`. */
+const AGENT_STATUS_CODES = {
+    turn_limit: 'max_turns',
+    provider_error: 'provider_unavailable',
+    auth_error: 'auth_failed',
+    aborted: 'aborted',
+};
+const MAX_SEARCH_MATCHES = 200;
+const MAX_READ_BYTES = 1_048_576;
+const SEARCH_MAX_BUFFER = 16 * 1024 * 1024;
+function git(repoPath, args, maxBuffer = MAX_READ_BYTES * 2) {
+    const result = (0,external_node_child_process_.spawnSync)('git', args, {
+        cwd: repoPath,
+        encoding: 'utf-8',
+        env: { ...process.env, ...exec/* GIT_NON_INTERACTIVE_ENV */.OO },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer,
+    });
+    return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', error: result.error };
+}
+/** The path relative to the repo root, or undefined when it points outside the repo. */
+function repoRelative(repoPath, path) {
+    const root = (0,external_node_path_.resolve)(repoPath);
+    const relativePath = (0,utils_path/* normalizePath */.Fd)((0,external_node_path_.relative)(root, (0,external_node_path_.resolve)(root, path)));
+    return (0,utils_path/* isRepoRelativePath */.Ms)(relativePath) ? relativePath : undefined;
+}
+function readWorkingTreeFile(repoPath, path) {
+    const full = (0,external_node_path_.join)(repoPath, path);
+    if (!(0,external_node_fs_.existsSync)(full) || !(0,external_node_fs_.statSync)(full).isFile())
+        return { ok: false, reason: 'not_found' };
+    // A symlink can point outside the repo, so check where the file really is.
+    if (repoRelative((0,external_node_fs_.realpathSync)(repoPath), (0,external_node_fs_.realpathSync)(full)) === undefined) {
+        return { ok: false, reason: 'outside_repo' };
+    }
+    if ((0,external_node_fs_.statSync)(full).size > MAX_READ_BYTES)
+        return { ok: false, reason: 'too_large' };
+    return { ok: true, text: (0,external_node_fs_.readFileSync)(full, 'utf-8') };
+}
+const AGENT_SYSTEM_PROMPT = `<role>
+You are a Warden reviewer agent. Use read-only tools to inspect the repository. Never change files.
+</role>`;
+/** Fallback criteria for `warden.verify` when no skill is named. */
+function genericVerificationSkill(plugin) {
+    return {
+        name: plugin.name,
+        description: `Findings from the ${plugin.name} reviewer`,
+        prompt: 'Keep findings that describe a real, concrete problem in the changed code.',
+    };
+}
+/** Rebuild a raw diff hunk for a slice a plugin made itself. */
+function diffHunkOf(slice) {
+    const header = slice.header ? ` ${slice.header}` : '';
+    const range = `@@ -${slice.oldStart},${slice.oldCount} +${slice.newStart},${slice.newCount} @@${header}`;
+    return {
+        oldStart: slice.oldStart,
+        oldCount: slice.oldCount,
+        newStart: slice.newStart,
+        newCount: slice.newCount,
+        ...(slice.header ? { header: slice.header } : {}),
+        content: [range, ...slice.lines].join('\n'),
+        lines: [...slice.lines],
+    };
+}
+function formatLogPart(part) {
+    return typeof part === 'string' ? part : (0,external_node_util_.inspect)(part, { depth: 4, breakLength: Infinity });
+}
+/** Give each finding an id so verification and reporting can track it. */
+function withFindingIds(findings) {
+    return findings.map((finding) => ({ ...finding, id: finding.id ?? (0,extract/* generateShortId */.jd)() }));
+}
+/** What `warden.runSkill` reports for a slice the skill's agent ran on. */
+function skillResultOf(result) {
+    if (result.failed) {
+        return { status: 'failed', code: result.failureCode ?? 'unknown', message: result.failureMessage ?? 'unknown error' };
+    }
+    if (result.extractionFailed) {
+        const message = result.extractionError ?? 'unknown extraction error';
+        return { status: 'failed', code: (0,errors/* mapExtractionErrorCode */.bk)(result.extractionError), message };
+    }
+    return { status: 'reviewed', findings: result.findings };
+}
+/** Build the `warden` toolkit for one reviewer run. */
+function createToolkit(input) {
+    const { plugin, context, runner, ledger } = input;
+    const runtimeName = runner.runtime ?? 'pi';
+    const skills = new Map([...(input.skills ?? [])].map(([name, skill]) => [name, Promise.resolve(skill)]));
+    const filesByPath = new Map(input.files.map((file) => [file.path, file]));
+    const sliceHunks = new WeakMap();
+    const gates = new Map();
+    let sliceOrder = 0;
+    let reviewStarted = false;
+    const progress = new Map();
+    // Slices a plugin made itself are not planned, so count at least the ones started.
+    const plannedFor = (path, started) => Math.max(ledger.plannedSlices.get(path) ?? 0, started);
+    const concurrency = runner.parallel === false ? 1 : runner.concurrency ?? sdk_types/* DEFAULT_ANALYSIS_CONCURRENCY */.R;
+    const queue = runner.analysisQueue ?? new utils/* AsyncWorkQueue */.Z_(concurrency);
+    const queued = (work) => queue.run(work, { signal: runner.abortController?.signal });
+    const ignored = (path) => (0,scan_policy/* isIgnoredPath */.wY)(path, runner.ignore)
+        || (input.filters?.ignorePaths ?? []).some((pattern) => (0,matcher/* matchGlob */.sB)(pattern, path));
+    const resolveSkill = (name) => {
+        let skill = skills.get(name);
+        if (!skill) {
+            const shipped = plugin.root ? (0,external_node_path_.join)(plugin.root, 'skills', name) : undefined;
+            skill = shipped && (0,external_node_fs_.existsSync)((0,external_node_path_.join)(shipped, 'SKILL.md'))
+                ? (0,loader/* resolveSkillAsync */.Cy)(shipped)
+                : (0,loader/* resolveSkillAsync */.Cy)(name);
+            skills.set(name, skill);
+        }
+        return skill;
+    };
+    const models = {
+        agent: { model: runner.model, maxTurns: runner.maxTurns, effort: runner.effort },
+        auxiliary: { model: runner.auxiliaryModel, effort: runner.auxiliaryEffort },
+    };
+    const prContext = context.pullRequest
+        ? {
+            repository: context.repository.fullName,
+            changedFiles: context.pullRequest.number !== 0 ? context.pullRequest.files.map((f) => f.filename) : [],
+            title: context.pullRequest.title,
+            body: context.pullRequest.body,
+            maxContextFiles: runner.maxContextFiles,
+        }
+        : undefined;
+    // Auth and provider failures count toward the run's shared stop switch, as they do in the built-in loop.
+    const recordingProviderFailures = async (work) => {
+        try {
+            return await work();
+        }
+        catch (error) {
+            const { code, message } = (0,errors/* classifyError */.fe)(error);
+            if (code === 'auth_failed' || code === 'provider_unavailable') {
+                runner.circuitBreaker?.recordFailure(code, (0,errors/* sanitizeErrorMessage */.$w)(message));
+            }
+            throw error;
+        }
+    };
+    const originOf = (file, hunk, tool) => {
+        const origin = input.origins.get(hunk);
+        if (!origin || origin.path !== file.path) {
+            throw new Error(`warden.${tool}: hunks must come from pr.files (got one for ${file.path})`);
+        }
+        return origin;
+    };
+    const throwIfStopped = () => {
+        const reason = runner.circuitBreaker?.reason;
+        if (reason)
+            throw new errors/* SkillRunnerError */.cy(reason.message, { code: reason.code });
+        if (runner.abortController?.signal.aborted)
+            throw new errors/* SkillRunnerError */.cy('Review aborted', { code: 'aborted' });
+    };
+    return {
+        options: input.options,
+        models,
+        settings: input.settings,
+        async readFile(path) {
+            const relative = repoRelative(context.repoPath, path);
+            if (relative === undefined)
+                return { ok: false, reason: 'outside_repo' };
+            if (ignored(relative))
+                return { ok: false, reason: 'ignored' };
+            const source = context.diffContextSource ?? { type: 'working-tree' };
+            if (source.type === 'working-tree')
+                return readWorkingTreeFile(context.repoPath, relative);
+            const spec = source.type === 'git-index' ? `:${relative}` : `${source.ref}:${relative}`;
+            const type = git(context.repoPath, ['cat-file', '-t', spec]);
+            if (type.status !== 0 && type.stderr.includes('does not exist'))
+                return { ok: false, reason: 'not_found' };
+            if (type.status !== 0)
+                throw new Error(`warden.readFile: git cat-file ${spec} failed: ${type.stderr.trim()}`);
+            if (type.stdout.trim() !== 'blob')
+                return { ok: false, reason: 'not_found' };
+            const size = git(context.repoPath, ['cat-file', '-s', spec]);
+            if (Number(size.stdout.trim()) > MAX_READ_BYTES)
+                return { ok: false, reason: 'too_large' };
+            const shown = git(context.repoPath, ['cat-file', 'blob', spec]);
+            if (shown.status !== 0)
+                throw new Error(`warden.readFile: git cat-file ${spec} failed: ${shown.stderr.trim()}`);
+            return { ok: true, text: shown.stdout };
+        },
+        async search(text) {
+            if (text.length === 0)
+                throw new Error('warden.search: text must not be empty');
+            const source = context.diffContextSource;
+            const args = ['grep', '-n', '-I', '-F', '--no-color', '-e', text];
+            if (source?.type === 'git-index')
+                args.splice(1, 0, '--cached');
+            if (source?.type === 'git-ref')
+                args.push(source.ref);
+            const result = git(context.repoPath, args, SEARCH_MAX_BUFFER);
+            // git grep exits 1 when nothing matches. Output past the buffer is cut, so keep what fit.
+            const cut = result.error !== undefined && 'code' in result.error && result.error.code === 'ENOBUFS';
+            if (result.status === 1 && !cut)
+                return { matches: [], truncated: false };
+            if (result.status !== 0 && !cut)
+                throw new Error(`warden.search: git grep failed: ${result.stderr.trim() || result.error?.message}`);
+            const rows = result.stdout.split('\n');
+            if (cut)
+                rows.pop();
+            const prefix = source?.type === 'git-ref' ? `${source.ref}:` : '';
+            const matches = [];
+            let truncated = cut;
+            for (const row of rows) {
+                const line = row.startsWith(prefix) ? row.slice(prefix.length) : row;
+                const match = /^(.+?):(\d+):(.*)$/.exec(line);
+                if (!match?.[1] || !match[2] || ignored(match[1]))
+                    continue;
+                if (matches.length >= MAX_SEARCH_MATCHES) {
+                    truncated = true;
+                    break;
+                }
+                matches.push({ path: match[1], line: Number(match[2]), text: match[3] ?? '' });
+            }
+            return { matches, truncated };
+        },
+        ask(question, options = {}) {
+            return recordingProviderFailures(async () => {
+                const model = options.model ?? runner.auxiliaryModel;
+                const result = await queued(async () => {
+                    // Check again once a slot opens: the run may have stopped while this call waited.
+                    throwIfStopped();
+                    return (0,runtimes/* getRuntime */.fr)(runtimeName).runAuxiliary({
+                        task: 'reviewer_ask',
+                        agentName: plugin.name,
+                        apiKey: runner.apiKey,
+                        prompt: question,
+                        schema: AnswerSchema,
+                        model,
+                        effort: options.effort ?? runner.auxiliaryEffort,
+                        maxRetries: runner.auxiliaryMaxRetries,
+                    });
+                });
+                ledger.auxiliaryUsage.push({ agent: 'ask', usage: result.usage, model, runtime: runtimeName });
+                if (!result.success) {
+                    if ((0,errors/* isAuthenticationErrorMessage */.Ip)(result.error)) {
+                        throw new errors/* WardenAuthenticationError */.Aq(undefined, { runtime: runtimeName });
+                    }
+                    const code = (0,errors/* isProviderUnavailableMessage */.B6)(result.error) ? 'provider_unavailable' : 'sdk_error';
+                    throw new errors/* SkillRunnerError */.cy(`warden.ask failed: ${result.error}`, { code });
+                }
+                return result.data.answer;
+            });
+        },
+        async runAgent(prompt, options = {}) {
+            return sentry/* Sentry.startSpan */.sQ.startSpan({ op: 'reviewer.run_agent', name: `run agent ${plugin.name}`, attributes: { 'warden.plugin.name': plugin.name } }, () => queued(() => recordingProviderFailures(async () => {
+                const runtime = (0,runtimes/* getRuntime */.fr)(runtimeName);
+                const systemPrompt = options.system ? `${AGENT_SYSTEM_PROMPT}\n\n${options.system}` : AGENT_SYSTEM_PROMPT;
+                const retry = { ...sdk_retry/* DEFAULT_RETRY_CONFIG */.cI, ...runner.retry };
+                let lastError;
+                for (let attempt = 0; attempt <= retry.maxRetries; attempt++) {
+                    throwIfStopped();
+                    try {
+                        const { result, authError } = await runtime.runSkill({
+                            apiKey: runner.apiKey,
+                            systemPrompt,
+                            userPrompt: prompt,
+                            repoPath: context.repoPath,
+                            skillName: `${plugin.name}:agent`,
+                            skillRoot: plugin.root,
+                            options: {
+                                model: options.model ?? runner.model,
+                                maxTurns: capTurns(options.maxTurns, runner.maxTurns),
+                                effort: options.effort ?? runner.effort,
+                                abortController: runner.abortController,
+                            },
+                            providerOptions: (0,runtimes/* getRuntimeProviderOptions */.g_)(runtimeName, {
+                                pathToClaudeCodeExecutable: runner.pathToClaudeCodeExecutable,
+                            }),
+                        });
+                        if (authError)
+                            throw new errors/* WardenAuthenticationError */.Aq(authError, { runtime: runtimeName });
+                        if (!result)
+                            throw new errors/* SkillRunnerError */.cy('Agent returned no result', { code: 'sdk_error' });
+                        ledger.agentUsage.push(result.usage);
+                        if (result.responseModel)
+                            ledger.responseModels.push(result.responseModel);
+                        if (result.status === 'success') {
+                            runner.circuitBreaker?.recordSuccess();
+                            return result.text;
+                        }
+                        if (result.errors.some(errors/* isAuthenticationErrorMessage */.Ip)) {
+                            throw new errors/* WardenAuthenticationError */.Aq(undefined, { runtime: runtimeName });
+                        }
+                        const message = `Agent run failed: ${result.errors.join('; ') || result.status}`;
+                        if (result.status === 'provider_error' && attempt < retry.maxRetries) {
+                            lastError = new errors/* SkillRunnerError */.cy(message, { code: 'provider_unavailable' });
+                        }
+                        else {
+                            throw new errors/* SkillRunnerError */.cy(message, { code: AGENT_STATUS_CODES[result.status] ?? 'sdk_error' });
+                        }
+                    }
+                    catch (error) {
+                        if (!(0,errors/* isRetryableError */.$d)(error) || attempt >= retry.maxRetries)
+                            throw error;
+                        lastError = error;
+                    }
+                    await (0,sdk_retry/* sleep */.yy)((0,sdk_retry/* calculateRetryDelay */.gE)(attempt, retry), runner.abortController?.signal);
+                }
+                throw lastError;
+            })));
+        },
+        async runSkill(name, slice) {
+            const skill = await resolveSkill(name);
+            const file = filesByPath.get(slice.path);
+            if (!file)
+                throw new Error(`warden.runSkill: ${slice.path} is not a file in pr.files`);
+            const hunk = sliceHunks.get(slice) ?? diffHunkOf(slice);
+            const hunkCtx = (0,src_diff/* expandHunkContext */.Qp)(context.repoPath, file.path, hunk, {
+                contextLines: runner.contextLines,
+                contentSource: context.diffContextSource,
+            });
+            let gate = gates.get(skill.name);
+            if (!gates.has(skill.name))
+                gates.set(skill.name, (gate = (0,integrity_gate/* createIntegrityGate */.H8)(skill, context)));
+            if (gate) {
+                ledger.gate.ran = true;
+                ledger.gate.pushScoped ||= gate.pushScoped;
+            }
+            if (gate && !gate.keep(hunkCtx)) {
+                ledger.gate.skippedSlices++;
+                // A skipped slice is not reviewed, so it does not count toward the file's progress.
+                const planned = ledger.plannedSlices.get(file.path);
+                if (planned !== undefined)
+                    ledger.plannedSlices.set(file.path, planned - 1);
+                return { status: 'skipped', reason: 'not_relevant' };
+            }
+            const order = sliceOrder++;
+            ledger.sliceCalls++;
+            const lineRange = (0,analyze/* formatHunkLineRange */.tA)(hunkCtx);
+            const abortController = runner.abortController;
+            const callbacks = runner.callbacks;
+            const fileIndex = input.files.indexOf(file);
+            if (!reviewStarted) {
+                reviewStarted = true;
+                callbacks?.onReviewStart?.(input.files.flatMap((f) => {
+                    const slices = ledger.plannedSlices.get(f.path);
+                    return slices ? [{ filename: f.path, chunks: slices }] : [];
+                }));
+            }
+            return queue.run(async () => {
+                if (abortController?.signal.aborted) {
+                    return { status: 'failed', code: 'aborted', message: 'The run stopped before this slice was reviewed' };
+                }
+                const done = progress.get(file.path) ?? { started: 0, finished: 0 };
+                progress.set(file.path, done);
+                const number = ++done.started;
+                if (number === 1)
+                    callbacks?.onFileStart?.(file.path, fileIndex, input.files.length);
+                callbacks?.onHunkStart?.(file.path, number, plannedFor(file.path, number), lineRange);
+                const startedAt = Date.now();
+                const result = await (0,analyze/* analyzeHunk */.JR)(skill, hunkCtx, context.repoPath, runner, {
+                    lineRange,
+                    onLargePrompt: callbacks?.onLargePrompt && ((range, chars, tokens) => callbacks.onLargePrompt?.(file.path, range, chars, tokens)),
+                    onPromptSize: callbacks?.onPromptSize && ((range, system, user, total, tokens) => callbacks.onPromptSize?.(file.path, range, system, user, total, tokens)),
+                    onRetry: callbacks?.onRetry && ((range, attempt, max, error, delay) => callbacks.onRetry?.(file.path, range, attempt, max, error, delay)),
+                    onExtractionFailure: callbacks?.onExtractionFailure && ((range, error, preview) => callbacks.onExtractionFailure?.(file.path, range, error, preview)),
+                    onExtractionResult: callbacks?.onExtractionResult && ((range, count, method) => callbacks.onExtractionResult?.(file.path, range, count, method)),
+                    onHunkFailed: callbacks?.onHunkFailed && ((range, error) => callbacks.onHunkFailed?.(file.path, range, error)),
+                }, prContext).catch((error) => {
+                    // A thrown error ends the whole run, so stop the other slices too.
+                    abortController?.abort();
+                    throw error;
+                });
+                (0,analyze/* attachElapsedTime */.h8)(result.findings, callbacks?.skillStartTime);
+                ledger.slices.push({ order, filename: file.path, lineRange, result, startedAt, durationMs: Date.now() - startedAt });
+                if (result.auxiliaryUsage)
+                    ledger.auxiliaryUsage.push(...result.auxiliaryUsage);
+                if (result.responseModel)
+                    ledger.responseModels.push(result.responseModel);
+                callbacks?.onHunkComplete?.(file.path, number, result.findings, result.usage);
+                callbacks?.onChunkComplete?.({
+                    filename: file.path,
+                    model: runner.model,
+                    index: number,
+                    total: plannedFor(file.path, number),
+                    lineRange,
+                    findings: result.findings,
+                    usage: result.usage,
+                    durationMs: Date.now() - startedAt,
+                    failed: result.failed && result.failureCode !== 'aborted',
+                    extractionFailed: result.extractionFailed,
+                    failureCode: result.failureCode,
+                    failureMessage: result.failureMessage,
+                    extractionError: result.extractionError,
+                    extractionPreview: result.extractionPreview,
+                    auxiliaryUsage: result.auxiliaryUsage,
+                    trace: result.trace,
+                });
+                done.finished++;
+                if (done.finished === plannedFor(file.path, number))
+                    callbacks?.onFileComplete?.(file.path, fileIndex, input.files.length);
+                return skillResultOf(result);
+            }, { delayMs: runner.parallel === false ? 0 : runner.batchDelayMs, signal: abortController?.signal });
+        },
+        slice(file, hunks = file.hunks) {
+            const raw = hunks.map((hunk) => originOf(file, hunk, 'slice').hunk);
+            const coalesce = runner.slicing?.coalesce;
+            const split = (0,src_diff/* splitLargeHunks */.PQ)(raw, { maxSliceSize: coalesce?.maxSliceSize });
+            const merged = coalesce?.enabled === false
+                ? split
+                : (0,src_diff/* coalesceHunks */.x$)(split, { maxGapLines: coalesce?.maxGapLines, maxSliceSize: coalesce?.maxSliceSize });
+            if (merged.length > 0)
+                ledger.plannedSlices.set(file.path, (ledger.plannedSlices.get(file.path) ?? 0) + merged.length);
+            return merged.map((hunk) => {
+                const slice = {
+                    path: file.path,
+                    oldStart: hunk.oldStart,
+                    oldCount: hunk.oldCount,
+                    newStart: hunk.newStart,
+                    newCount: hunk.newCount,
+                    ...(hunk.header ? { header: hunk.header } : {}),
+                    lines: hunk.lines,
+                };
+                sliceHunks.set(slice, hunk);
+                return slice;
+            });
+        },
+        async verify(findings, skillName = plugin.skill) {
+            const candidates = withFindingIds(findings);
+            if (runner.postProcessFindings === false || candidates.length === 0)
+                return candidates;
+            const skill = skillName ? await resolveSkill(skillName) : genericVerificationSkill(plugin);
+            const processed = await (0,post_process/* postProcessFindings */.y)(candidates, {
+                skill,
+                repoPath: context.repoPath,
+                apiKey: runner.apiKey,
+                runtime: runner.runtime,
+                auxiliaryModel: runner.auxiliaryModel,
+                auxiliaryEffort: runner.auxiliaryEffort,
+                synthesisModel: runner.synthesisModel,
+                auxiliaryMaxRetries: runner.auxiliaryMaxRetries,
+                verifyFindings: input.settings.verification.enabled,
+                maxTurns: runner.maxTurns,
+                abortController: runner.abortController,
+                pathToClaudeCodeExecutable: runner.pathToClaudeCodeExecutable,
+                prContext,
+                onFindingProcessing: runner.callbacks?.onFindingProcessing,
+            });
+            ledger.auxiliaryUsage.push(...processed.auxiliaryUsage);
+            if (processed.verifierRejections)
+                ledger.verifierRejections.push(processed.verifierRejections);
+            return processed.findings;
+        },
+        log(...parts) {
+            const line = parts.map(formatLogPart).join(' ');
+            sentry/* logger */.vF.info(line, { 'warden.plugin.name': plugin.name });
+            input.onLog?.(line);
+        },
+        spent() {
+            const { inputTokens, outputTokens, costUSD } = ledgerUsage(ledger);
+            return { inputTokens, outputTokens, costUSD };
+        },
+    };
+}
+/**
+ * The turn limit for one agent loop. The configured `maxTurns` (trigger, then
+ * plugin section, then `[defaults]`) is a ceiling: a plugin may ask for fewer
+ * turns, never more.
+ */
+function capTurns(requested, configured) {
+    if (requested === undefined)
+        return configured;
+    return configured === undefined ? requested : Math.min(requested, configured);
+}
+/** Everything a reviewer has spent on models so far, from its ledger. */
+function ledgerUsage(ledger) {
+    return (0,usage/* aggregateUsage */.Z$)([
+        ...ledger.agentUsage,
+        ...ledger.auxiliaryUsage.map((entry) => entry.usage),
+        // A slice's own auxiliary usage is already in auxiliaryUsage.
+        ...ledger.slices.map((slice) => slice.result.usage),
+    ]);
+}
+
+;// CONCATENATED MODULE: ./src/sdk/reviewer/run.ts
+
+
+
+
+
+
+
+
+
+/** Summary for a run with nothing left to review. */
+function emptyRunSummary(hunkGate) {
+    return (hunkGate?.skippedHunks ?? 0) > 0
+        ? 'No changes matched the skill gate'
+        : 'No code changes to analyze';
+}
+/** Keep findings that point into a reviewed file. Returns the kept findings and how many were dropped. */
+function keepFindingsInFiles(findings, paths) {
+    const kept = [];
+    let dropped = 0;
+    for (const finding of findings) {
+        if (finding.location && !paths.has(finding.location.path)) {
+            dropped++;
+            continue;
+        }
+        const extra = finding.additionalLocations?.filter((location) => paths.has(location.path));
+        kept.push(extra && extra.length !== finding.additionalLocations?.length
+            ? { ...finding, additionalLocations: extra.length > 0 ? extra : undefined }
+            : finding);
+    }
+    return { kept, dropped };
+}
+/** Validate the findings a reviewer returned, so a plugin bug fails the run instead of a comment. */
+function validateFindings(plugin, findings) {
+    if (!Array.isArray(findings)) {
+        throw new errors/* SkillRunnerError */.cy(`Warden plugin "${plugin.name}" review must return { findings: [...] }`, { code: 'sdk_error' });
+    }
+    return withFindingIds(findings).map((finding, index) => {
+        const parsed = types/* FindingSchema */.p_.safeParse(finding);
+        if (!parsed.success) {
+            throw new errors/* SkillRunnerError */.cy(`Warden plugin "${plugin.name}" returned an invalid finding at index ${index}: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`, { code: 'sdk_error' });
+        }
+        return parsed.data;
+    });
+}
+/** Count hunks the reviewer was given but left out of `covered`, ignoring hunks reviewed before. */
+function countUncovered(pr, covered) {
+    if (!covered)
+        return 0;
+    const seen = new Set(covered.flatMap((file) => file.hunks));
+    let uncovered = 0;
+    for (const file of pr.files) {
+        for (const hunk of file.hunks) {
+            if (!seen.has(hunk) && !hunk.reviewedBefore)
+                uncovered++;
+        }
+    }
+    return uncovered;
+}
+/** Turn one reviewed slice into the failure entry the report lists, if it failed. */
+function sliceFailure(slice) {
+    const { result, filename, lineRange } = slice;
+    if (result.failed && result.failureCode !== 'aborted') {
+        return {
+            type: 'analysis',
+            filename,
+            lineRange,
+            code: result.failureCode ?? 'unknown',
+            message: result.failureMessage ?? 'unknown error',
+            ...(result.attempts !== undefined ? { attempts: result.attempts } : {}),
+        };
+    }
+    if (result.extractionFailed) {
+        return {
+            type: 'extraction',
+            filename,
+            lineRange,
+            code: (0,errors/* mapExtractionErrorCode */.bk)(result.extractionError),
+            message: result.extractionError ?? 'unknown extraction error',
+            ...(result.extractionPreview !== undefined ? { preview: result.extractionPreview } : {}),
+        };
+    }
+    return undefined;
+}
+/**
+ * Per-file timing and usage for the report, from the slices reviewed in each
+ * file. A reviewer that made no slices lists every file it was given; a skill
+ * that made none lists no files, as a skill run always has.
+ */
+function fileEntries(pr, ledger, skillReviewer) {
+    const touched = pr.files.filter((file) => ledger.plannedSlices.has(file.path) || ledger.slices.some((c) => c.filename === file.path));
+    if (touched.length === 0)
+        return skillReviewer ? [] : pr.files.map((file) => ({ filename: file.path }));
+    return touched.map((file) => {
+        const slices = ledger.slices.filter((slice) => slice.filename === file.path);
+        if (slices.length === 0)
+            return { filename: file.path, durationMs: 0 };
+        const start = Math.min(...slices.map((slice) => slice.startedAt));
+        const end = Math.max(...slices.map((slice) => slice.startedAt + slice.durationMs));
+        return { filename: file.path, durationMs: end - start, usage: (0,usage/* aggregateUsage */.Z$)(slices.map((slice) => slice.result.usage)) };
+    });
+}
+/**
+ * Review a pull request with one reviewer and return its report, so the rest
+ * of Warden (comments, check runs, dedupe, incremental review) treats every
+ * reviewer the same. Warden applies ignore rules and size limits before the
+ * reviewer runs, and checks its findings and drops ones that point outside
+ * the reviewed files after it returns. The caller applies trigger path
+ * filters to `context`. When every slice the agent tried failed, the outcome
+ * has a `failure` and its report has no findings.
+ */
+async function reviewWith(plugin, context, options = {}) {
+    const pluginOptions = (0,dist/* parseWardenPluginOptions */.SW)(plugin, options.pluginOptions);
+    if (options.captureTraces) {
+        (0,sentry/* ensureLocalTracing */.G_)();
+    }
+    const attributes = {
+        'gen_ai.agent.name': plugin.name,
+        ...(options.skillReviewer ? {} : { 'warden.plugin.name': plugin.name }),
+        ...(options.pluginVersion ? { 'warden.plugin.version': options.pluginVersion } : {}),
+        ...(options.triggerName ? { 'warden.trigger.name': options.triggerName } : {}),
+        'warden.file.count': context.pullRequest?.files.length ?? 0,
+    };
+    const run = async (span) => {
+        const startTime = Date.now();
+        const runner = { ...options, abortController: options.abortController ?? new AbortController() };
+        const prepared = preparePullRequest(context, {
+            ignore: options.ignore,
+            scan: options.scan,
+            slicing: options.slicing,
+            skipHunks: options.skipHunks,
+            alwaysScan: options.alwaysScan,
+        });
+        const { pr } = prepared;
+        const settings = { ...options.settings, verification: { enabled: options.verifyFindings !== false } };
+        const ledger = emptyLedger();
+        const runtime = options.runtime ?? 'pi';
+        const pluginBlock = (dropped, uncovered) => options.skillReviewer
+            ? {}
+            : { plugin: { name: plugin.name, ...(options.pluginVersion ? { version: options.pluginVersion } : {}), droppedFindings: dropped, uncoveredHunks: uncovered } };
+        const warden = createToolkit({
+            plugin,
+            options: pluginOptions,
+            context,
+            files: pr.files,
+            origins: prepared.origins,
+            filters: options.filters,
+            settings,
+            runner,
+            ledger,
+            skills: options.skills,
+            onLog: options.onLog,
+        });
+        const result = pr.files.length > 0 ? await plugin.review(pr, warden) : { findings: [] };
+        const findings = validateFindings(plugin, result?.findings);
+        const { kept, dropped } = keepFindingsInFiles(findings, new Set(pr.files.map((file) => file.path)));
+        if (dropped > 0)
+            warden.log(`Warden dropped ${dropped} findings that point outside the changed files`);
+        const uncoveredHunks = countUncovered(pr, result.covered);
+        const slices = [...ledger.slices].sort((a, b) => a.order - b.order);
+        const hunkFailures = slices.flatMap((slice) => sliceFailure(slice) ?? []);
+        const failedHunks = hunkFailures.filter((failure) => failure.type === 'analysis').length;
+        const failedExtractions = hunkFailures.length - failedHunks;
+        const traces = slices.flatMap((slice) => (slice.result.trace ? [slice.result.trace] : []));
+        const rejections = ledger.verifierRejections;
+        const auxiliaryUsage = (0,usage/* aggregateAuxiliaryUsage */.RL)(ledger.auxiliaryUsage);
+        const auxiliaryAttribution = (0,usage/* aggregateAuxiliaryUsageAttribution */.UN)(ledger.auxiliaryUsage);
+        const gate = ledger.gate;
+        const hunkGate = gate.ran ? { skippedHunks: gate.skippedSlices, pushScoped: gate.pushScoped } : undefined;
+        const files = fileEntries(pr, ledger, options.skillReviewer === true);
+        const usedModels = slices.length > 0 || ledger.agentUsage.length > 0 || ledger.auxiliaryUsage.length > 0;
+        // A plugin can review files with rules alone, so only an empty pr, or a skill whose
+        // agent never ran, counts as having nothing to review.
+        const reviewedNothing = pr.files.length === 0 || (options.skillReviewer === true && !usedModels);
+        const report = {
+            skill: plugin.name,
+            summary: reviewedNothing && kept.length === 0 ? emptyRunSummary(hunkGate) : (0,analyze/* generateSummary */.ur)(plugin.name, kept),
+            findings: kept,
+            usage: usedModels ? (0,usage/* aggregateUsage */.Z$)([...ledger.agentUsage, ...slices.map((slice) => slice.result.usage)]) : (0,usage/* emptyUsage */.ly)(),
+            durationMs: Date.now() - startTime,
+            model: (0,usage/* resolveResponseModel */.X5)(ledger.responseModels, options.model),
+            runtime,
+            ...(files.length > 0 && { files: buildFileReports(files, kept) }),
+            ...pluginBlock(dropped, uncoveredHunks),
+            ...(prepared.skippedFiles.length > 0 && { skippedFiles: prepared.skippedFiles }),
+            ...(hunkGate && { hunkGate }),
+            ...(failedHunks > 0 && { failedHunks }),
+            ...(failedExtractions > 0 && { failedExtractions }),
+            ...(hunkFailures.length > 0 && { hunkFailures }),
+            ...(options.captureTraces && traces.length > 0 && { traces }),
+            ...(auxiliaryUsage && { auxiliaryUsage }),
+            ...(auxiliaryAttribution && { auxiliaryUsageAttribution: auxiliaryAttribution }),
+            ...(rejections.length > 0 && {
+                verifierRejections: {
+                    count: rejections.reduce((total, r) => total + r.count, 0),
+                    reasons: rejections.flatMap((r) => r.reasons),
+                },
+            }),
+        };
+        span.setAttribute('warden.finding.count', kept.length);
+        if (!options.skillReviewer) {
+            span.setAttribute('warden.plugin.dropped_findings', dropped);
+            span.setAttribute('warden.plugin.uncovered_hunks', uncoveredHunks);
+        }
+        const rawFindings = slices.reduce((total, slice) => total + slice.result.findings.length, 0);
+        const reviewedSlices = ledger.sliceCalls;
+        const failed = rawFindings === 0 && kept.length === 0 && hunkFailures.length > 0
+            && (options.circuitBreaker?.reason !== undefined || hunkFailures.length === reviewedSlices);
+        if (failed) {
+            return { report, reviewedSlices, failure: { slices: reviewedSlices, hunkFailures, traces, scope: runner } };
+        }
+        (0,sentry/* emitSkillMetrics */.s7)(report);
+        return { report, reviewedSlices };
+    };
+    if (options.span) {
+        options.span.setAttributes(attributes);
+        return run(options.span);
+    }
+    return sentry/* Sentry.startSpan */.sQ.startSpan({ op: 'skill.run', name: `run ${plugin.name}`, attributes }, run);
+}
+/**
+ * Run a reviewer and return its report. Throws when the agent could not
+ * review anything, the same way a skill run always has.
+ */
+async function runReviewer(plugin, context, options = {}) {
+    const { report, failure } = await reviewWith(plugin, context, options);
+    if (failure) {
+        const error = allChunksFailedError({
+            chunks: failure.slices,
+            failures: failure.hunkFailures.length,
+            findings: 0,
+            hunkFailures: failure.hunkFailures,
+            traces: failure.traces,
+            options,
+            scope: failure.scope,
+        });
+        if (error)
+            throw error;
+    }
+    return report;
+}
+
+
+/***/ }),
+
+/***/ 62363:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   U: () => (/* binding */ reviewSkill),
+/* harmony export */   p: () => (/* binding */ runSkill)
+/* harmony export */ });
+/* harmony import */ var _sentry_warden_plugin_api__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(21479);
+/* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(97712);
+/* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(98229);
+/* harmony import */ var _integrity_gate_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(46967);
+/* harmony import */ var _run_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(17042);
+
+
+
+
+
+/**
+ * The reviewer Warden runs for a SKILL.md skill. Every hook is a default, so
+ * a skill is reviewed by the same loop as a plugin that sets only `skill`.
+ */
+function skillReviewer(skill) {
+    return { ..._sentry_warden_plugin_api__WEBPACK_IMPORTED_MODULE_0__/* .defaultHooks */ .se, name: skill.name, skill: skill.name };
+}
+/**
+ * Review a pull request with one SKILL.md skill. When every slice the agent
+ * tried failed, the outcome has a `failure` instead of throwing, so the CLI
+ * can record it.
+ */
+async function reviewSkill(skill, context, options = {}) {
+    if (!context.pullRequest) {
+        throw new _errors_js__WEBPACK_IMPORTED_MODULE_2__/* .SkillRunnerError */ .cy('Pull request context required for skill execution');
+    }
+    const outcome = await (0,_run_js__WEBPACK_IMPORTED_MODULE_4__/* .reviewWith */ .lU)(skillReviewer(skill), context, {
+        ...options,
+        skills: new Map([[skill.name, skill]]),
+        alwaysScan: (0,_integrity_gate_js__WEBPACK_IMPORTED_MODULE_3__/* .integrityGateAlwaysScans */ .UD)(skill),
+        skillReviewer: true,
+    });
+    const report = { ...outcome.report };
+    const gate = (0,_integrity_gate_js__WEBPACK_IMPORTED_MODULE_3__/* .createIntegrityGate */ .H8)(skill, context);
+    if (gate && !report.hunkGate)
+        report.hunkGate = { skippedHunks: 0, pushScoped: gate.pushScoped };
+    if (outcome.reviewedSlices === 0 && report.findings.length === 0) {
+        report.summary = (0,_run_js__WEBPACK_IMPORTED_MODULE_4__/* .emptyRunSummary */ .xc)(report.hunkGate);
+    }
+    return { ...outcome, report };
+}
+/**
+ * Run one SKILL.md skill on a pull request and return its report. Throws
+ * when the agent could not review anything.
+ */
+async function runSkill(skill, context, options = {}) {
+    const { report, failure } = await reviewSkill(skill, context, options);
+    if (failure) {
+        const error = (0,_analyze_js__WEBPACK_IMPORTED_MODULE_1__/* .allChunksFailedError */ .H6)({ ...failure, chunks: failure.slices, failures: failure.hunkFailures.length, findings: 0, options });
+        if (error)
+            throw error;
+    }
+    return report;
+}
+
+
+/***/ }),
+
 /***/ 45452:
 /***/ ((module, __webpack_exports__, __webpack_require__) => {
 
 __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __webpack_async_result__) => { try {
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   RL: () => (/* reexport safe */ _usage_js__WEBPACK_IMPORTED_MODULE_3__.RL),
-/* harmony export */   X5: () => (/* reexport safe */ _usage_js__WEBPACK_IMPORTED_MODULE_3__.X5),
+/* harmony export */   Ui: () => (/* reexport safe */ _reviewer_skill_js__WEBPACK_IMPORTED_MODULE_12__.U),
 /* harmony export */   Z$: () => (/* reexport safe */ _usage_js__WEBPACK_IMPORTED_MODULE_3__.Z$),
-/* harmony export */   kV: () => (/* reexport safe */ _prepare_js__WEBPACK_IMPORTED_MODULE_8__.kV),
-/* harmony export */   pd: () => (/* reexport safe */ _analyze_js__WEBPACK_IMPORTED_MODULE_11__.pd),
-/* harmony export */   ur: () => (/* reexport safe */ _analyze_js__WEBPACK_IMPORTED_MODULE_11__.ur),
-/* harmony export */   xc: () => (/* reexport safe */ _prepare_js__WEBPACK_IMPORTED_MODULE_8__.xc),
-/* harmony export */   xy: () => (/* reexport safe */ _analyze_js__WEBPACK_IMPORTED_MODULE_11__.xy),
-/* harmony export */   yp: () => (/* reexport safe */ _post_process_js__WEBPACK_IMPORTED_MODULE_10__.y)
+/* harmony export */   pd: () => (/* reexport safe */ _reviewer_skill_js__WEBPACK_IMPORTED_MODULE_12__.p)
 /* harmony export */ });
 /* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(98229);
 /* harmony import */ var _auth_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(30640);
@@ -16297,10 +16757,12 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony import */ var _verify_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(69835);
 /* harmony import */ var _post_process_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(10048);
 /* harmony import */ var _analyze_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(97712);
-/* harmony import */ var _local_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(55623);
-/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(23473);
-var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_local_js__WEBPACK_IMPORTED_MODULE_12__]);
-_local_js__WEBPACK_IMPORTED_MODULE_12__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
+/* harmony import */ var _reviewer_skill_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(62363);
+/* harmony import */ var _reviewer_run_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(17042);
+/* harmony import */ var _local_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(55623);
+/* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(23473);
+var __webpack_async_dependencies__ = __webpack_handle_async_dependencies__([_local_js__WEBPACK_IMPORTED_MODULE_14__]);
+_local_js__WEBPACK_IMPORTED_MODULE_14__ = (__webpack_async_dependencies__.then ? (await __webpack_async_dependencies__)() : __webpack_async_dependencies__)[0];
 /**
  * SDK Runner - Main orchestration for skill execution.
  *
@@ -16337,6 +16799,9 @@ _local_js__WEBPACK_IMPORTED_MODULE_12__ = (__webpack_async_dependencies__.then ?
 
 
 // Re-export analysis functions
+
+
+
 
 
 // Re-export runtime registry and adapter contracts
@@ -16901,7 +17366,8 @@ function getRuntimeProviderOptions(name, options) {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   oj: () => (/* binding */ applyScanPolicy),
-/* harmony export */   vC: () => (/* binding */ getPrePatchFileSkip)
+/* harmony export */   vC: () => (/* binding */ getPrePatchFileSkip),
+/* harmony export */   wY: () => (/* binding */ isIgnoredPath)
 /* harmony export */ });
 /* unused harmony export getFileLimitSkip */
 /* harmony import */ var node_child_process__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(31421);
@@ -17040,6 +17506,10 @@ function ignoredByBuiltinOrUser(filename, config, includeBuiltins = true) {
             : { filename, reason: 'ignored:user', pattern };
     }
     return skip;
+}
+/** Whether built-in or user ignore rules exclude a repository path. */
+function isIgnoredPath(filename, config) {
+    return ignoredByBuiltinOrUser(filename, config) !== undefined;
 }
 function filePathFor(repoPath, filename) {
     const root = (0,node_path__WEBPACK_IMPORTED_MODULE_2__.resolve)(repoPath);
@@ -18743,6 +19213,140 @@ function countSeverity(reports, severity) {
     return reports.reduce((count, report) => count + report.findings.filter((f) => f.severity === severity).length, 0);
 }
 
+
+/***/ }),
+
+/***/ 21479:
+/***/ ((__unused_webpack___webpack_module__, __webpack_exports__, __webpack_require__) => {
+
+
+// EXPORTS
+__webpack_require__.d(__webpack_exports__, {
+  se: () => (/* reexport */ review_defaultHooks),
+  SW: () => (/* binding */ parseWardenPluginOptions)
+});
+
+// UNUSED EXPORTS: defineWardenPlugin
+
+// EXTERNAL MODULE: external "node:fs"
+var external_node_fs_ = __webpack_require__(73024);
+// EXTERNAL MODULE: external "node:path"
+var external_node_path_ = __webpack_require__(76760);
+// EXTERNAL MODULE: external "node:url"
+var external_node_url_ = __webpack_require__(73136);
+;// CONCATENATED MODULE: ../warden-plugin-api/dist/review.js
+/**
+ * How Warden reviews a pull request when a plugin does not write its own
+ * `review`. Hunks an earlier run already reviewed are skipped here, not in
+ * `select`, so a custom `review` sees every hunk and decides for itself.
+ * Slices are reviewed at the same time; Warden limits how many model calls
+ * run at once.
+ */
+async function review(pr, warden) {
+    const slices = [];
+    for (const file of pr.files) {
+        const hunks = file.hunks.filter((hunk) => !hunk.reviewedBefore && this.select(hunk, file));
+        slices.push(...(await this.slice(file, hunks, warden)));
+    }
+    const found = await Promise.all(slices.map((slice) => this.reviewSlice(slice, warden)));
+    return { findings: await warden.verify(found.flat()) };
+}
+/** The hooks a plugin gets for each one it leaves out. */
+const review_defaultHooks = {
+    select() {
+        return true;
+    },
+    slice(file, hunks, warden) {
+        return warden.slice(file, hunks);
+    },
+    async reviewSlice(slice, warden) {
+        if (!this.skill) {
+            throw new Error(`Warden plugin "${this.name}" needs a skill, or its own reviewSlice or review.`);
+        }
+        const result = await warden.runSkill(this.skill, slice);
+        return result.status === 'reviewed' ? result.findings : [];
+    },
+    review,
+};
+//# sourceMappingURL=review.js.map
+;// CONCATENATED MODULE: ../warden-plugin-api/dist/index.js
+/**
+ * Contract between Warden and its plugins. A plugin is exactly one reviewer:
+ * Warden hands its `review` hook the pull request and a toolkit, and the
+ * reviewer returns findings. Every hook has a default, so a plugin sets only
+ * the hooks it wants to change. Plugins depend on this package, never on
+ * `@sentry/warden`, and this package depends on nothing.
+ */
+
+
+
+
+
+const HOOKS = (/* unused pure expression or super */ null && (['select', 'slice', 'reviewSlice', 'review']));
+const NAME_RE = /^[a-z][a-z0-9-]*$/;
+/** The package directory for `root`: a directory as given, or the nearest one with a package.json above a file. */
+function rootPath(root) {
+    if (root === undefined)
+        return undefined;
+    const path = typeof root === 'string' && !root.startsWith('file:') ? root : fileURLToPath(root);
+    if (!existsSync(path) || !statSync(path).isFile())
+        return path;
+    for (let dir = dirname(path);; dir = dirname(dir)) {
+        if (existsSync(join(dir, 'package.json')))
+            return dir;
+        if (dirname(dir) === dir)
+            return dirname(path);
+    }
+}
+/** Define and validate a Warden plugin, so a bad definition fails when its module loads. */
+function defineWardenPlugin(input) {
+    const label = `Warden plugin "${input.name}"`;
+    if (!NAME_RE.test(input.name)) {
+        throw new Error(`Warden plugin name ${JSON.stringify(input.name)} must be a lowercase identifier.`);
+    }
+    for (const hook of HOOKS) {
+        if (input[hook] !== undefined && typeof input[hook] !== 'function') {
+            throw new Error(`${label} ${hook} must be a function.`);
+        }
+    }
+    if (input.options !== undefined && typeof input.options?.parse !== 'function') {
+        throw new Error(`${label} options must have a parse method.`);
+    }
+    if (input.skill !== undefined && (typeof input.skill !== 'string' || input.skill.length === 0)) {
+        throw new Error(`${label} skill must be a skill name or path.`);
+    }
+    const root = rootPath(input.root);
+    return {
+        name: input.name,
+        ...(root !== undefined && { root }),
+        ...(input.options && { options: input.options }),
+        ...(input.skill !== undefined && { skill: input.skill }),
+        select: input.select ?? defaultHooks.select,
+        slice: input.slice ?? defaultHooks.slice,
+        reviewSlice: input.reviewSlice ?? defaultHooks.reviewSlice,
+        review: input.review ?? defaultHooks.review,
+    };
+}
+/**
+ * Check a plugin's raw `options` against its schema. Throws with the plugin
+ * name when the value is bad, or when a plugin with no schema gets options.
+ */
+function parseWardenPluginOptions(plugin, raw) {
+    if (!plugin.options) {
+        if (raw !== undefined && !(typeof raw === 'object' && raw !== null && Object.keys(raw).length === 0)) {
+            throw new Error(`Warden plugin "${plugin.name}" takes no options.`);
+        }
+        return undefined;
+    }
+    try {
+        return plugin.options.parse(raw ?? {});
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`Invalid options for Warden plugin "${plugin.name}": ${message}`, { cause: error });
+    }
+}
+//# sourceMappingURL=index.js.map
 
 /***/ }),
 
