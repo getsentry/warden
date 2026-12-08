@@ -16937,8 +16937,6 @@ const BUILTIN_IGNORE_PATTERNS = [
     '**/Gemfile.lock',
     '**/Pipfile.lock',
     '**/bun.lockb',
-    '**/bun.lock',
-    '**/uv.lock',
     '**/*.min.js',
     '**/*.min.css',
     '**/*.bundle.js',
