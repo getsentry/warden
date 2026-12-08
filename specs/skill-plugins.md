@@ -41,6 +41,11 @@ experiments are not built yet.
 - Budgets belong where model calls happen, not on the plugin as a whole. See
   [Budgets](#budgets).
 - Plugins run on schedule triggers. See [Schedule runs](#schedule-runs).
+- Decisions go through `warden.decide`, not `warden.ask`. `ask` stays a
+  plain question with a text answer. `decide` takes one state and typed
+  questions and returns probabilities, the shape decision models such as
+  TypeSafe's Jev use, so a decision model can back it later without changing
+  plugins.
 
 ## Naming
 
@@ -60,7 +65,7 @@ Most plugins change one step. This one skips test files, and keeps the
 default review for everything else:
 
 ```ts
-import { defineWardenPlugin } from '@sentry/warden-plugin-api';
+import { defineWardenPlugin, noul } from '@sentry/warden-plugin-api';
 
 export default defineWardenPlugin({
   name: 'security',
@@ -79,7 +84,7 @@ A plugin that needs its own flow writes `review`. It can still call the
 other hooks, so the flow stays easy to follow:
 
 ```ts
-import { defineWardenPlugin } from '@sentry/warden-plugin-api';
+import { defineWardenPlugin, noul } from '@sentry/warden-plugin-api';
 import { z } from 'zod';
 
 export default defineWardenPlugin({
@@ -94,8 +99,13 @@ export default defineWardenPlugin({
     const findings = [];
     for (const file of pr.files) {
       if (warden.options.quickCheck) {
-        const answer = await warden.ask(`Could ${file.path} have a security bug? Answer yes or no.`);
-        if (!answer.toLowerCase().startsWith('yes')) continue;
+        const { answers } = await warden.decide({
+          state: { path: file.path, diff: file.hunks.map((hunk) => hunk.lines.join('\n')).join('\n') },
+          questions: { risky: noul('The changes to this file could introduce a security bug') },
+          // What to use when the model fails or its answer does not parse.
+          fallback: { risky: 1 },
+        });
+        if (answers.risky.noul < 0.1) continue;
       }
       const hunks = file.hunks.filter((hunk) => !hunk.reviewedBefore && this.select(hunk, file));
       for (const slice of await this.slice(file, hunks, warden)) {
@@ -174,6 +184,7 @@ every hunk and decides for itself.
 | `warden.readFile(path)` | reads a file at the head commit: `{ ok: true, text }`, or `{ ok: false, reason }` when it is missing, ignored, outside the repo, or too large |
 | `warden.search(text)` | finds lines with `text` at the head commit, within the ignore rules: `{ matches, truncated }` |
 | `warden.ask(question, options)` | asks a model one question, with no tools |
+| `warden.decide(request)` | asks typed questions about one state in one call, and returns an answer with probabilities for each |
 | `warden.runAgent(prompt, options)` | runs a prompt as an agent that can read the repo |
 | `warden.slice(file, hunks)` | splits big hunks and joins nearby small ones, the way Warden does for skills |
 | `warden.runSkill(skill, slice)` | reviews one slice with a skill's agent, the way Warden does for skills, and says whether it was `reviewed`, `skipped`, or `failed` |
@@ -209,6 +220,33 @@ every hunk and decides for itself.
   the agent's final answer as text. Both throw when the model call fails,
   after Warden's retries. Auth and provider failures also count toward the
   run's stop switch, the same as for skills.
+- `warden.decide` takes `state` (text, or an object shown as JSON),
+  `questions` by name, and optional `fallback`, `model`, `effort`, and
+  `kind`:
+  - Questions are `choice(instructions, criteria)` (pick a label),
+    `score(instructions, criteria)` (place the state on levels from 0 up),
+    and `noul(instructions)` (how likely a statement is to be true). Image
+    questions are left out until a reviewer needs them.
+  - A choice answer has `choice`, `probabilities` per label, and
+    `confidence`, the chosen label's probability. A score answer has
+    `score`, the expected level, `probabilities` per level, and
+    `confidence`. A noul answer has `noul`, from 0 to 1. Answers come back
+    under the questions' names.
+  - Today the auxiliary model answers. Warden asks it for a probability per
+    option, scales them to add up to 1, and reads the answer from them. A
+    backend for a decision model can replace this without changing plugins.
+  - With `fallback`, a safe answer per question, `decide` returns it with
+    `fallback: true` and `confidence: 0` when the call fails or the answer
+    does not parse. It still throws when the whole run must stop: a wrong
+    model login, a bad model name, an abort, or the stop switch. A plugin's
+    own `model` is checked when it decides, since preflight checks only the
+    configured models.
+  - A malformed request throws before any model call: no questions, fewer
+    than two labels or levels, or a fallback that does not fit its question.
+  - Each call gets a `reviewer.decide` span. Its cost goes to `spent()` and
+    the report under `decide`.
+- A successful `ask` or `decide` resets the stop switch's count of provider
+  failures in a row, the same as an agent run.
 - Errors are loud. A tool returns a result with a reason for normal outcomes,
   such as a missing file, and throws for real failures, such as git failing
   or hunks that did not come from `pr.files`. Warden logs findings it drops
@@ -224,7 +262,7 @@ A plugin that never calls a model needs none.
   shared settings as the model: the trigger, then `[plugins.<name>.agent]`,
   then `[defaults.agent]`. A plugin can ask `runAgent` for fewer turns, never
   more.
-- **One-off questions** (`warden.ask`) and **verification** are single model
+- **One-off questions** (`warden.ask`), **decisions** (`warden.decide`), and **verification** are single model
   calls with no turns. Their cost is recorded like every other call.
 - **The whole run** keeps its shared limit on model calls at once and its
   stop switch (abort and the provider circuit breaker).
@@ -329,6 +367,9 @@ reviewer's findings before Warden sees them:
 5. **Docs** (getsentry/warden#629): the plugins page on the docs site.
 6. **Experiments.** Each is a variant of one of those reviewers (see
    [Planned experiments](#planned-experiments)).
+7. **Decisions** (getsentry/warden#634). `warden.decide` with `choice`,
+   `score`, and `noul` questions, answered by the auxiliary model. No change
+   in how reviews run.
 
 ## Configuration
 
@@ -455,7 +496,7 @@ experiment is a reviewer variant that targets one of these:
 | Experiment | How the reviewer does it |
 |------------|--------------------------|
 | Skip what can never matter | drop tests, fixtures, vendored code, and migrations, as a `select` hook, with the default `review` |
-| Quick check before review | `warden.ask` whether each file could contain what the reviewer looks for, then the default steps on the yes files |
+| Quick check before review | `warden.decide` whether each file could contain what the reviewer looks for, then the default steps on the yes files |
 | One pass per file | one `warden.runAgent` per file, with all of its hunks, instead of one per hunk |
 | Several concerns in one pass | one reviewer that reads each file once and checks it for several concerns, such as security and bugs |
 | Findings a rule can prove | rule findings added to the reviewer's own |

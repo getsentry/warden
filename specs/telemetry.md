@@ -198,7 +198,7 @@ auto-instrumentation is unavailable.
 | `gen_ai.operation.name` | `'chat'` | OTel operation name |
 | `gen_ai.provider.name` | Runtime/model provider (`anthropic`, `openai`, `pi`, etc.) | OTel provider |
 | `gen_ai.agent.name` | Request `agentName` when available | Links the call to the originating skill or builder agent |
-| `warden.ai.task` | Request `task` | Warden task name (`extraction`, `deduplication`, `fix_quality`, `fix_evaluation`, `consolidation`, or `skill_build`) |
+| `warden.ai.task` | Request `task` | Warden task name (`extraction`, `deduplication`, `fix_quality`, `fix_evaluation`, `reviewer_ask`, `reviewer_decide`, `consolidation`, or `skill_build`) |
 | `gen_ai.request.model` | Requested model | Model sent to the runtime provider |
 
 Structured tool-loop calls also create `gen_ai.execute_tool` child spans with
@@ -248,6 +248,18 @@ A plugin reviewer gets one `skill.run` span named after the plugin. Each
 `warden.runSkill` call adds a nested `skill.run` span for the skill, and each
 `warden.runAgent` call adds a `reviewer.run_agent` span. Skill metrics are
 emitted once, for the reviewer, so its cost is not counted twice.
+
+### `reviewer.decide`
+
+One span per `warden.decide` call, named `decide <kind>`. Its model call
+has `warden.ai.task` set to `reviewer_decide`.
+
+| Attribute | Type | When set |
+|-----------|------|----------|
+| `warden.plugin.name` | string | Creation |
+| `warden.decide.kind` | string | Creation. The plugin's `kind`, or `decide` |
+| `warden.decide.questions` | number | Creation. How many questions the call asked |
+| `warden.decide.fallback` | boolean | When the call failed or the answer did not parse, and `decide` returned the plugin's `fallback` |
 
 ### `skill.analyze_file`
 
