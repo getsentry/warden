@@ -56,7 +56,7 @@ export type {
 } from './json-output.js';
 
 // Re-export file preparation
-export { prepareFiles, prepareSkillFiles, emptyRunSummary } from './prepare.js';
+export { prepareFiles } from './prepare.js';
 
 // Re-export verification utilities
 export { verifyFindings } from './verify.js';
@@ -67,9 +67,15 @@ export type {
 } from './post-process.js';
 
 // Re-export analysis functions
-export { analyzeFile, runSkill, generateSummary } from './analyze.js';
-export { runLocalSkill, verifyLocalFindings } from './local.js';
+export { generateSummary } from './analyze.js';
+export { reviewSkill, runSkill } from './reviewer/skill.js';
+export { emptyRunSummary } from './reviewer/run.js';
+export { runLocalSkill, runLocalReviewer, verifyLocalFindings } from './local.js';
+export { runReviewer } from './reviewer/run.js';
+export type { ReviewerRunOptions } from './reviewer/run.js';
 export type {
+  RunLocalReviewerOptions,
+  RunLocalReviewerResult,
   LocalSkillServiceOptions,
   RunLocalSkillOptions,
   RunLocalSkillResult,
@@ -108,7 +114,5 @@ export type {
   PreparedFile,
   PrepareFilesOptions,
   PrepareFilesResult,
-  FileAnalysisCallbacks,
-  FileAnalysisResult,
   ChunkAnalysisResult,
 } from './types.js';

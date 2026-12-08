@@ -1,5 +1,4 @@
-import type { SkillDefinition } from '../config/schema.js';
-import type { EventContext, SkillReport, SkippedFile } from '../types/index.js';
+import type { EventContext, SkippedFile } from '../types/index.js';
 import {
   parseFileDiff,
   expandDiffContext,
@@ -10,11 +9,10 @@ import {
 } from '../diff/index.js';
 import type { PreparedFile, PrepareFilesOptions, PrepareFilesResult } from './types.js';
 import { applyScanPolicy } from './scan-policy.js';
-import { applyIntegrityGate, integrityGateAlwaysScans } from './integrity-gate.js';
 
-function matchingChunkingSkipPattern(
+function matchingSlicingSkipPattern(
   filename: string,
-  patterns: NonNullable<PrepareFilesOptions['chunking']>['filePatterns']
+  patterns: NonNullable<PrepareFilesOptions['slicing']>['filePatterns']
 ): string | undefined {
   return patterns?.find((pattern) => classifyFile(filename, [pattern]) === 'skip')?.pattern;
 }
@@ -45,7 +43,7 @@ export function prepareFiles(
   context: EventContext,
   options: PrepareFilesOptions = {}
 ): PrepareFilesResult {
-  const { contextLines = 20, chunking } = options;
+  const { contextLines = 20, slicing } = options;
 
   if (!context.pullRequest) {
     return { files: [], skippedFiles: [] };
@@ -67,12 +65,12 @@ export function prepareFiles(
   skippedFiles.push(...scanPolicy.skippedFiles);
 
   for (const file of scanPolicy.files) {
-    const mode = classifyFile(file.filename, chunking?.filePatterns);
+    const mode = classifyFile(file.filename, slicing?.filePatterns);
     if (mode === 'skip') {
       skippedFiles.push({
         filename: file.filename,
         reason: 'pattern',
-        pattern: matchingChunkingSkipPattern(file.filename, chunking?.filePatterns),
+        pattern: matchingSlicingSkipPattern(file.filename, slicing?.filePatterns),
       });
       continue;
     }
@@ -109,15 +107,15 @@ export function prepareFiles(
 
     // Split large hunks first (handles large files becoming single hunks)
     const splitHunks = splitLargeHunks(rawHunks, {
-      maxChunkSize: chunking?.coalesce?.maxChunkSize,
+      maxSliceSize: slicing?.coalesce?.maxSliceSize,
     });
 
     // Then coalesce nearby small ones if enabled (default: enabled)
-    const coalesceEnabled = chunking?.coalesce?.enabled !== false;
+    const coalesceEnabled = slicing?.coalesce?.enabled !== false;
     const hunks = coalesceEnabled
       ? coalesceHunks(splitHunks, {
-          maxGapLines: chunking?.coalesce?.maxGapLines,
-          maxChunkSize: chunking?.coalesce?.maxChunkSize,
+          maxGapLines: slicing?.coalesce?.maxGapLines,
+          maxSliceSize: slicing?.coalesce?.maxSliceSize,
         })
       : splitHunks;
 
@@ -132,35 +130,4 @@ export function prepareFiles(
     files: groupHunksByFile(allHunks),
     skippedFiles,
   };
-}
-
-export interface PrepareSkillFilesResult extends PrepareFilesResult {
-  /** Set when the skill has a deterministic gate that ran on the prepared hunks. */
-  hunkGate?: NonNullable<SkillReport['hunkGate']>;
-}
-
-/**
- * Prepare files for one skill: parse the diff, then apply the skill's
- * deterministic hunk gate when it has one.
- */
-export function prepareSkillFiles(
-  skill: SkillDefinition,
-  context: EventContext,
-  options: PrepareFilesOptions = {}
-): PrepareSkillFilesResult {
-  const prepared = prepareFiles(context, { ...options, alwaysScan: integrityGateAlwaysScans(skill) });
-  const gate = applyIntegrityGate(skill, context, prepared.files);
-  if (!gate) return prepared;
-  return {
-    files: gate.files,
-    skippedFiles: prepared.skippedFiles,
-    hunkGate: { skippedHunks: gate.skippedHunks, pushScoped: gate.pushScoped },
-  };
-}
-
-/** Summary for a skill run with nothing left to analyze. */
-export function emptyRunSummary(hunkGate: PrepareSkillFilesResult['hunkGate']): string {
-  return hunkGate && hunkGate.skippedHunks > 0
-    ? 'No changes matched the skill gate'
-    : 'No code changes to analyze';
 }

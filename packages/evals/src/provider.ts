@@ -15,6 +15,9 @@ const EVAL_EFFORT_ENV = 'WARDEN_EVAL_EFFORT';
 /** Env var for auxiliary call effort, like `[defaults.auxiliary] effort`. */
 const EVAL_AUXILIARY_EFFORT_ENV = 'WARDEN_EVAL_AUXILIARY_EFFORT';
 
+/** Env var for A/B runs of the same commit: `on` (default) registers Warden plugins, `off` runs built-in skills. */
+const EVAL_PLUGINS_ENV = 'WARDEN_EVAL_PLUGINS';
+
 /** Judge model used when no eval model is configured. */
 export const DEFAULT_JUDGE_MODEL = 'anthropic/claude-sonnet-4-6';
 
@@ -36,6 +39,8 @@ export interface EvalProviderConfig {
   auxiliaryEffort?: Effort;
   /** Pi model selector for the LLM judge. */
   judgeModel: string;
+  /** Whether evals register Warden plugins instead of running built-in skills. */
+  plugins: boolean;
   /** Whether live evals have a configured model or Anthropic key to run with. */
   enabled: boolean;
 }
@@ -63,6 +68,15 @@ function readEffort(env: NodeJS.ProcessEnv, name: string): Effort | undefined {
   return parsed.data;
 }
 
+/** Read `WARDEN_EVAL_PLUGINS`. Unset means on. */
+function readEvalPlugins(env: NodeJS.ProcessEnv): boolean {
+  const value = env[EVAL_PLUGINS_ENV]?.trim() || 'on';
+  if (value !== 'on' && value !== 'off') {
+    throw new Error(`${EVAL_PLUGINS_ENV} must be on or off, got ${value}`);
+  }
+  return value === 'on';
+}
+
 /**
  * Resolve which model and credentials live evals use.
  *
@@ -88,6 +102,7 @@ export function resolveEvalProvider(env: NodeJS.ProcessEnv = process.env): EvalP
     effort: readEffort(env, EVAL_EFFORT_ENV),
     auxiliaryEffort: readEffort(env, EVAL_AUXILIARY_EFFORT_ENV),
     judgeModel,
+    plugins: readEvalPlugins(env),
     enabled: Boolean(model || apiKey),
   };
 }

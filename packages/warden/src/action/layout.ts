@@ -1,6 +1,7 @@
 import { accessSync, existsSync, lstatSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { BUNDLED_PLUGIN_PACKAGES, bundledPluginDir } from '../config/schema.js';
 
 export interface ValidateActionLayoutOptions {
   repoRoot: string;
@@ -21,6 +22,14 @@ export function validateActionLayout(options: ValidateActionLayoutOptions): stri
   // Validate that each skill dir exists and is readable.
   for (const skillName of ['warden', 'warden-service', 'warden-sweep']) {
     expectFile(join(options.repoRoot, `skills/${skillName}/SKILL.md`), errors);
+  }
+
+  // The action bundle inlines first-party plugin code but reads their skills
+  // from the checkout. See bundledRoot in plugins/loader.ts.
+  for (const dir of BUNDLED_PLUGIN_PACKAGES.map(bundledPluginDir)) {
+    if (!existsSync(join(options.repoRoot, 'packages', dir, 'skills'))) {
+      errors.push(`Missing plugin skills directory: packages/${dir}/skills`);
+    }
   }
 
   if (options.requireDist) {

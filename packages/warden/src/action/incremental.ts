@@ -152,9 +152,9 @@ export function planIncrementalReview(
 
 /**
  * Fingerprint a skill run's config.
- * Any change to the skill prompt, Warden version, or settings that affect
- * what gets analyzed or reported yields a new fingerprint, which forces a
- * full review. The base branch is included because baselines are rebuilt
+ * Any change to the skill prompt, the plugin package, version, or options,
+ * the Warden version, or settings that affect what gets analyzed or reported
+ * yields a new fingerprint, which forces a full review. The base branch is included because baselines are rebuilt
  * against the current base: after a retarget, an old baseline would describe
  * a diff that was never reviewed.
  */
@@ -169,11 +169,14 @@ function runFingerprint(
     base: baseBranch,
     skill: skill.name,
     prompt: sha256(skill.prompt),
+    // Added only for plugins, so existing skill fingerprints stay the same.
+    ...(trigger.plugin && { plugin: trigger.plugin }),
     remote: trigger.remote ?? null,
     filters: trigger.filters,
     ignore: trigger.ignore ?? null,
     scan: trigger.scan ?? null,
-    chunking: trigger.chunking ?? null,
+    // Keeps its pre-rename name, so baselines recorded before the rename stay valid.
+    chunking: trigger.slicing ?? null,
     model: trigger.model ?? null,
     auxiliaryModel: trigger.auxiliaryModel ?? null,
     auxiliaryEffort: trigger.auxiliaryEffort ?? null,
@@ -224,26 +227,46 @@ export function gateScopeMarker(
  */
 const PATH_ONLY_SKIPS: ReadonlySet<string> = new Set(['ignored:builtin', 'ignored:user']);
 
-/**
- * Whether a run analyzed every hunk its gate passed. Failed hunks and files
- * dropped by scan limits were never reviewed. Content-based skips such as
- * generated files also disqualify it: the file can stop looking generated
- * later, and nothing would bring its earlier hunks back.
- */
-export function gateCoveredEverything(report: SkillReport): boolean {
-  if (report.error) return false;
-  if ((report.failedHunks ?? 0) > 0 || (report.failedExtractions ?? 0) > 0) return false;
-  return !report.skippedFiles?.some((file) => !PATH_ONLY_SKIPS.has(file.reason));
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 /**
- * Whether a run reviewed every hunk it was given, so it can be a baseline.
- * On top of `gateCoveredEverything`, hunks a skill gate skipped disqualify it:
- * they were never read, and the gate can pass them later when PR-wide context
- * (title, body, manifests) changes.
+ * Why a run did not analyze every hunk its gate passed, or undefined when it
+ * did. Failed hunks and files dropped by scan limits were never reviewed.
+ * Content-based skips such as generated files also count: the file can stop
+ * looking generated later, and nothing would bring its earlier hunks back.
  */
-export function reviewedEverything(report: SkillReport): boolean {
-  return gateCoveredEverything(report) && (report.hunkGate?.skippedHunks ?? 0) === 0;
+export function gateIncompleteReason(report: SkillReport): string | undefined {
+  if (report.error) return 'the run failed';
+  if ((report.failedHunks ?? 0) > 0) return `${plural(report.failedHunks ?? 0, 'hunk')} failed to analyze`;
+  if ((report.failedExtractions ?? 0) > 0) {
+    return `findings could not be read for ${plural(report.failedExtractions ?? 0, 'hunk')}`;
+  }
+  const skipped = report.skippedFiles?.find((file) => !PATH_ONLY_SKIPS.has(file.reason));
+  return skipped ? `${skipped.filename} was skipped (${skipped.reason})` : undefined;
+}
+
+/**
+ * Why a run cannot be a baseline for the next push, or undefined when it
+ * can. On top of `gateIncompleteReason`, hunks a skill gate skipped count:
+ * they were never read, and the gate can pass them later when PR-wide
+ * context (title, body, manifests) changes. So do hunks a plugin reviewer
+ * left out of `covered`.
+ */
+export function incompleteReason(report: SkillReport): string | undefined {
+  const gateReason = gateIncompleteReason(report);
+  if (gateReason) return gateReason;
+  const gateSkipped = report.hunkGate?.skippedHunks ?? 0;
+  if (gateSkipped > 0) return `the skill gate skipped ${plural(gateSkipped, 'hunk')}`;
+  const uncovered = report.plugin?.uncoveredHunks ?? 0;
+  if (uncovered > 0) return `the reviewer left ${plural(uncovered, 'hunk')} out of covered`;
+  return undefined;
+}
+
+/** Whether a run analyzed every hunk its gate passed. See `gateIncompleteReason`. */
+export function gateCoveredEverything(report: SkillReport): boolean {
+  return gateIncompleteReason(report) === undefined;
 }
 
 /**

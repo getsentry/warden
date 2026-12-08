@@ -66,12 +66,17 @@ function makeFinding(overrides: Partial<Finding> = {}): Finding {
   };
 }
 
-function makeJudgeContext(meta: EvalMeta, findings: Finding[]): JudgeContext<EvalMeta, JsonValue> {
+function makeJudgeContext(
+  meta: EvalMeta,
+  findings: Finding[],
+  findingTurns?: (number | null)[],
+): JudgeContext<EvalMeta, JsonValue> {
   const output = toJsonValue({
     name: `${meta.category}/${meta.name}`,
     summary: 'Found one issue.',
     skill: 'code-review',
     findings,
+    findingTurns,
   })!;
 
   return {
@@ -172,6 +177,31 @@ describe('createWardenEvalJudge', () => {
     });
   });
 
+  it('reports the turns behind the finding that met each expected bug', async () => {
+    const meta = makeMeta({
+      should_find: [
+        { finding: 'required issue', required: true },
+        { finding: 'optional issue', required: false },
+      ],
+    });
+    mockedRunJudge.mockResolvedValue({
+      response: {
+        expectations: [
+          { met: true, matchedFindingIndex: 1, reasoning: 'found' },
+          { met: false, matchedFindingIndex: null, reasoning: 'missed' },
+        ],
+        antiExpectations: [],
+        findings: [],
+      },
+      usage: emptyUsage(),
+    });
+
+    const judge = createWardenEvalJudge({ apiKey: 'test-key', model: 'anthropic/claude-sonnet-4-6' });
+    const result = await judge.assess(makeJudgeContext(meta, [makeFinding(), makeFinding()], [4, 37]));
+
+    expect(result.metadata).toMatchObject({ matchedFindingTurns: [37, null] });
+  });
+
   it('leaves the unmatched count unknown without a verdict per finding', async () => {
     const meta = makeMeta({ should_find: [{ finding: 'required issue', required: true }] });
     mockedRunJudge.mockResolvedValue({
@@ -262,6 +292,31 @@ describe('createWardenEvalHarness', () => {
 
     expect(run.artifacts).toMatchObject({ metadata: { tier: 'must_have' } });
     expect(getHarnessRunFromError(thrown)?.artifacts).toEqual({ metadata: { tier: 'must_have' } });
+  });
+
+  it('reports the turns of the hunk behind each finding', async () => {
+    const trace = (filename: string, lineRange: string, numTurns?: number) =>
+      ({ filename, lineRange, runtime: 'pi' as const, status: 'success', numTurns });
+    vi.mocked(runEvalSkill).mockImplementationOnce(async (meta) => {
+      const report: SkillReport = {
+        skill: 'code-review',
+        summary: '',
+        findings: [
+          makeFinding({ location: { path: 'src/a.ts', startLine: 15 } }),
+          makeFinding({ location: { path: 'src/a.ts', startLine: 40 } }),
+          makeFinding({ location: { path: 'src/b.ts', startLine: 7 } }),
+          makeFinding(),
+        ],
+        usage: emptyUsage(),
+        traces: [trace('src/a.ts', '10-20', 12), trace('src/a.ts', '40', 31), trace('src/b.ts', '1-9')],
+      };
+      return { name: meta.name, meta, report, logs: [], durationMs: 1 };
+    });
+    const harness = createWardenEvalHarness({ apiKey: 'key' });
+
+    const run = await harness.run(makeMeta(), { metadata: {} } as never);
+
+    expect(run.output).toMatchObject({ findingTurns: [12, 31, null, null] });
   });
 
   it('keeps per-hunk traces when the run fails', async () => {

@@ -1,0 +1,8 @@
+version = 1
+
+[plugins.security-review]
+paths = ["src/**/*.ts"]
+failOn = "high"
+
+[[plugins.security-review.triggers]]
+type = "schedule"

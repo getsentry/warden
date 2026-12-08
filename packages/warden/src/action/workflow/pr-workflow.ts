@@ -49,6 +49,7 @@ import {
 import type { ActionMemoryRecall } from '../service.js';
 import type { ResolvedServiceOptions } from '../../service/index.js';
 import { executeTrigger } from '../triggers/executor.js';
+import { loadConfiguredPlugins } from '../../plugins/loader.js';
 import {
   baselineExternalId,
   collectCarriedRanges,
@@ -471,6 +472,10 @@ async function initializeWorkflow(
       layered.config.defaults?.postChecks ??
       inputs.postChecks;
     const resolvedTriggers = resolveLayeredSkillConfigs(layered, undefined, skillRootsByName);
+    // Install and check every plugin now, so a bad plugin or option fails the run before any review.
+    if (inputs.mode !== 'report') {
+      await loadConfiguredPlugins(resolvedTriggers, { repoPath });
+    }
     const matchedTriggers = resolvedTriggers.filter((t) => matchTrigger(t, context, 'github'));
     const skippedTriggers = resolvedTriggers.filter(
       (t) => reportsPullRequestCheck(t, context) && !matchedTriggers.includes(t)
@@ -754,7 +759,10 @@ async function recordIncrementalBaseline(
 ): Promise<void> {
   const externalId = result.report ? baselineExternalId(result.report) : undefined;
   if (!externalId || !result.report || result.checkRunId === undefined) return;
-  if (!isBaselineConclusion(result.report, result)) return;
+  if (!isBaselineConclusion(result.report, result)) {
+    logAction(`${result.triggerName}: not recording an incremental baseline; the check did not pass`);
+    return;
+  }
   if (requestsChanges(result)) {
     logAction(`${result.triggerName}: not recording an incremental baseline; findings requested changes`);
     return;

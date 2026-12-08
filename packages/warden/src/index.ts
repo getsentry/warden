@@ -95,7 +95,7 @@ export {
   SynthesisRuntimeConfigSchema,
   IgnoreConfigSchema,
   ScanConfigSchema,
-  ChunkingConfigSchema,
+  SlicingConfigSchema,
   DEFAULT_SCAN_LIMITS,
   WardenConfigSchema,
   ServiceConfigSchema,
@@ -118,7 +118,7 @@ export type {
   SynthesisRuntimeConfig,
   IgnoreConfig,
   ScanConfig,
-  ChunkingConfig,
+  SlicingConfig,
   WardenConfig,
   ServiceConfig,
   ResolvedTrigger,
@@ -144,6 +144,8 @@ export type {
 export {
   runSkill,
   runLocalSkill,
+  runReviewer,
+  runLocalReviewer,
   verifyLocalFindings,
   anthropicUsageToStats,
   SkillRunnerError,
@@ -154,6 +156,9 @@ export {
 } from './sdk/runner.js';
 
 export type {
+  ReviewerRunOptions,
+  RunLocalReviewerOptions,
+  RunLocalReviewerResult,
   LocalSkillServiceOptions,
   RunLocalSkillOptions,
   RunLocalSkillResult,
