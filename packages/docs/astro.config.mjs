@@ -58,6 +58,7 @@ export default defineConfig({
                 { label: "Discovery", link: "/skills/discovery" },
               ],
             },
+            { label: "Plugins", link: "/plugins" },
             {
               label: "GitHub Setup",
               items: [
