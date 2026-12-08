@@ -85,6 +85,7 @@ module.exports = webpackEmptyAsyncContext;
 /* harmony export */   $d: () => (/* binding */ isRetryableError),
 /* harmony export */   $w: () => (/* binding */ sanitizeErrorMessage),
 /* harmony export */   Aq: () => (/* binding */ WardenAuthenticationError),
+/* harmony export */   B6: () => (/* binding */ isProviderUnavailableMessage),
 /* harmony export */   HD: () => (/* binding */ isAuthenticationError),
 /* harmony export */   Ip: () => (/* binding */ isAuthenticationErrorMessage),
 /* harmony export */   Ro: () => (/* binding */ humanizeProviderError),
@@ -148,6 +149,21 @@ const AUTH_ERROR_PATTERNS = [
  */
 function isAuthenticationErrorMessage(message) {
     return AUTH_ERROR_PATTERNS.some((pattern) => new RegExp(pattern, 'i').test(message));
+}
+const PROVIDER_UNAVAILABLE_PATTERNS = [
+    /^(429|5\d\d)\b/,
+    /overloaded/i,
+    /rate.?limit/i,
+    /connection error/i,
+    /timed? out|timeout/i,
+    /\b(ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT)\b/,
+];
+/**
+ * Check if an error message from a model call means the provider is busy,
+ * down, or unreachable, so the call may work later.
+ */
+function isProviderUnavailableMessage(message) {
+    return PROVIDER_UNAVAILABLE_PATTERNS.some((pattern) => pattern.test(message));
 }
 /** User-friendly error message for authentication failures (Claude runtime) */
 const CLAUDE_AUTH_GUIDANCE = `
@@ -3074,7 +3090,7 @@ const SKILL_RESOURCE_DIRECTORIES = ['scripts', 'references', 'assets'];
 /* harmony export */   se: () => (/* binding */ HunkFailureSchema),
 /* harmony export */   xb: () => (/* binding */ AuxiliaryUsageMapSchema)
 /* harmony export */ });
-/* unused harmony exports normalizeSeverity, CONFIDENCE_ORDER, filterFindingsBySeverity, filterFindingsByConfidence, SourceSnippetLineSchema, FileReportSchema, ErrorCodeSchema, TraceSpanSchema, CarriedHunkRangeSchema, PullRequestActionSchema, FileChangeSchema, DiffContextSourceSchema, PullRequestContextSchema, RepositoryContextSchema, RetryConfigSchema */
+/* unused harmony exports normalizeSeverity, CONFIDENCE_ORDER, filterFindingsBySeverity, filterFindingsByConfidence, SourceSnippetLineSchema, FileReportSchema, ErrorCodeSchema, TraceSpanSchema, PluginRunSchema, CarriedHunkRangeSchema, PullRequestActionSchema, FileChangeSchema, DiffContextSourceSchema, PullRequestContextSchema, RepositoryContextSchema, RetryConfigSchema */
 /* harmony import */ var zod__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(51737);
 
 /**
@@ -3371,6 +3387,17 @@ const HunkGateSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
      */
     pushScoped: zod__WEBPACK_IMPORTED_MODULE_0__/* .boolean */ .zMY(),
 });
+/** A plugin reviewer's run, as Warden recorded it. */
+const PluginRunSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
+    /** Plugin name, which is also the reviewer name. */
+    name: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(),
+    /** Package version, for third-party plugins. */
+    version: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP().optional(),
+    /** Findings dropped because they point outside the files the reviewer was given. */
+    droppedFindings: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().int().nonnegative(),
+    /** Hunks the reviewer left out of `covered`. Any of them keeps the run from being recorded for the next push. */
+    uncoveredHunks: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().int().nonnegative(),
+});
 /** New-side line range of a hunk that incremental review carried forward unchanged. */
 const CarriedHunkRangeSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
     path: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP(),
@@ -3410,6 +3437,8 @@ const SkillReportSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .Ikc({
     skippedFiles: zod__WEBPACK_IMPORTED_MODULE_0__/* .array */ .YOg(SkippedFileSchema).optional(),
     /** Hunks a skill's deterministic gate kept from the model. */
     hunkGate: HunkGateSchema.optional(),
+    /** Set when a plugin reviewer produced this report. */
+    plugin: PluginRunSchema.optional(),
     /** Number of hunks that failed to analyze (SDK errors, API errors, etc.) */
     failedHunks: zod__WEBPACK_IMPORTED_MODULE_0__/* .number */ .aig().int().nonnegative().optional(),
     /** Number of hunks where findings extraction failed (JSON parse errors) */

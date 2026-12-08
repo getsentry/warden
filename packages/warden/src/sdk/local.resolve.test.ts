@@ -4,14 +4,14 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EventContext, SkillReport } from '../types/index.js';
 import { buildLocalEventContext } from '../cli/context.js';
-import { runSkill } from './analyze.js';
+import { runSkill } from './reviewer/skill.js';
 import { runLocalSkill } from './local.js';
 
 vi.mock('../cli/context.js', () => ({
   buildLocalEventContext: vi.fn(),
 }));
 
-vi.mock('./analyze.js', () => ({
+vi.mock('./reviewer/skill.js', () => ({
   runSkill: vi.fn(),
 }));
 

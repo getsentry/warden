@@ -167,6 +167,11 @@ function ignoredByBuiltinOrUser(filename: string, config?: IgnoreConfig, include
   return skip;
 }
 
+/** Whether built-in or user ignore rules exclude a repository path. */
+export function isIgnoredPath(filename: string, config?: IgnoreConfig): boolean {
+  return ignoredByBuiltinOrUser(filename, config) !== undefined;
+}
+
 function filePathFor(repoPath: string, filename: string): string | undefined {
   const root = resolve(repoPath);
   const filePath = resolve(join(repoPath, filename));
