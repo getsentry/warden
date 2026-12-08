@@ -9728,7 +9728,7 @@ function parseVerbosity(quiet, verboseCount, debug) {
 /* harmony import */ var smol_toml__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(90785);
 /* harmony import */ var _sentry_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(30340);
 /* harmony import */ var _skills_loader_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(34691);
-/* harmony import */ var _schema_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(6387);
+/* harmony import */ var _schema_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(96120);
 
 
 
@@ -10249,26 +10249,52 @@ function resolveLayeredSkillConfigs(layered, cliModel, skillRootsByName) {
 
 /***/ }),
 
-/***/ 6387:
+/***/ 96120:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   H0: () => (/* binding */ DEFAULT_SCAN_LIMITS),
-/* harmony export */   Tx: () => (/* binding */ ServiceConfigSchema),
-/* harmony export */   kV: () => (/* binding */ WardenConfigSchema)
-/* harmony export */ });
-/* unused harmony exports ToolNameSchema, ToolConfigSchema, SkillDefinitionSchema, ScheduleConfigSchema, TriggerTypeSchema, EffortSchema, AgentRuntimeConfigSchema, AuxiliaryRuntimeConfigSchema, SynthesisRuntimeConfigSchema, VerificationConfigSchema, SkillTriggerSchema, SkillConfigSchema, RunnerConfigSchema, FilePatternSchema, CoalesceConfigSchema, ChunkingConfigSchema, IgnoreConfigSchema, ScanConfigSchema, DefaultsSchema, LogCleanupModeSchema, LogsConfigSchema */
-/* harmony import */ var zod__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(51737);
-/* harmony import */ var zod__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(40231);
-/* harmony import */ var _sentry_warden_service_api__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(15747);
-/* harmony import */ var _sdk_runtimes_types_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(84641);
-/* harmony import */ var _types_index_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(78481);
+
+// EXPORTS
+__webpack_require__.d(__webpack_exports__, {
+  H0: () => (/* binding */ DEFAULT_SCAN_LIMITS),
+  Tx: () => (/* binding */ ServiceConfigSchema),
+  kV: () => (/* binding */ WardenConfigSchema)
+});
+
+// UNUSED EXPORTS: AgentRuntimeConfigSchema, AuxiliaryRuntimeConfigSchema, ChunkingConfigSchema, CoalesceConfigSchema, DefaultsSchema, EffortSchema, FilePatternSchema, IgnoreConfigSchema, LogCleanupModeSchema, LogsConfigSchema, RunnerConfigSchema, RuntimeNameSchema, ScanConfigSchema, ScheduleConfigSchema, SkillConfigSchema, SkillDefinitionSchema, SkillTriggerSchema, SynthesisRuntimeConfigSchema, ToolConfigSchema, ToolNameSchema, TriggerTypeSchema, VerificationConfigSchema
+
+// EXTERNAL MODULE: ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/schemas.js + 7 modules
+var schemas = __webpack_require__(51737);
+// EXTERNAL MODULE: ../../node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/compat.js
+var compat = __webpack_require__(40231);
+// EXTERNAL MODULE: ../warden-service-api/dist/index.js + 5 modules
+var dist = __webpack_require__(15747);
+;// CONCATENATED MODULE: ./src/sdk/runtimes/types.ts
+/**
+ * Runtime contract for model-backed providers.
+ *
+ * Warden's analysis pipeline builds prompts, handles retry policy, parses
+ * findings, and aggregates report data. Runtime interfaces are backend
+ * capabilities underneath that pipeline. Runtimes expose skill execution,
+ * auxiliary model tasks, and synthesis tasks.
+ *
+ * Runtime implementations are responsible for backend-specific execution
+ * details such as model identifiers, stream events, authentication side
+ * channels, stderr/diagnostics, telemetry attributes, tool loops, and usage
+ * normalization. Callers should be able to switch runtimes without changing
+ * hunk parsing, extraction repair, deduplication, fix gates, or reporting.
+ */
+
+const RuntimeNameSchema = schemas/* enum */.k5n(['claude', 'pi']);
+
+// EXTERNAL MODULE: ./src/types/index.ts
+var types = __webpack_require__(78481);
+;// CONCATENATED MODULE: ./src/config/schema.ts
 
 
 
 
 // Tool names that can be allowed/denied
-const ToolNameSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* ["enum"] */ .k5n([
+const ToolNameSchema = schemas/* enum */.k5n([
     'Read',
     'Write',
     'Edit',
@@ -10279,171 +10305,171 @@ const ToolNameSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* ["enum"] */ .k5n([
     'WebSearch',
 ]);
 // Tool configuration for skills
-const ToolConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
-    allowed: zod__WEBPACK_IMPORTED_MODULE_3__/* .array */ .YOg(ToolNameSchema).optional(),
-    denied: zod__WEBPACK_IMPORTED_MODULE_3__/* .array */ .YOg(ToolNameSchema).optional(),
+const ToolConfigSchema = schemas/* object */.Ikc({
+    allowed: schemas/* array */.YOg(ToolNameSchema).optional(),
+    denied: schemas/* array */.YOg(ToolNameSchema).optional(),
 });
 // Skill definition
-const SkillDefinitionSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
-    name: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().min(1),
-    description: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP(),
-    prompt: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP(),
+const SkillDefinitionSchema = schemas/* object */.Ikc({
+    name: schemas/* string */.YjP().min(1),
+    description: schemas/* string */.YjP(),
+    prompt: schemas/* string */.YjP(),
     tools: ToolConfigSchema.optional(),
     /** Directory where the skill was loaded from, for resolving resources (scripts/, references/, assets/) */
-    rootDir: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().optional(),
+    rootDir: schemas/* string */.YjP().optional(),
 });
 // Schedule-specific configuration
-const ScheduleConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const ScheduleConfigSchema = schemas/* object */.Ikc({
     /** Title for the tracking issue (default: "Warden: {skillName}") */
-    issueTitle: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().optional(),
+    issueTitle: schemas/* string */.YjP().optional(),
 });
 // Trigger type: where the trigger runs
-const TriggerTypeSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* ["enum"] */ .k5n(['pull_request', 'local', 'schedule']);
+const TriggerTypeSchema = schemas/* enum */.k5n(['pull_request', 'local', 'schedule']);
 
-const EffortSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* ["enum"] */ .k5n(['off', 'low', 'medium', 'high', 'xhigh', 'max']);
-const AgentRuntimeConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const EffortSchema = schemas/* enum */.k5n(['off', 'low', 'medium', 'high', 'xhigh', 'max']);
+const AgentRuntimeConfigSchema = schemas/* object */.Ikc({
     /** Model for repo-aware skill execution. Overrides legacy defaults.model. */
-    model: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().optional(),
+    model: schemas/* string */.YjP().optional(),
     /** Maximum agentic turns for repo-aware skill execution. Overrides legacy defaults.maxTurns. */
-    maxTurns: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
+    maxTurns: schemas/* number */.aig().int().positive().optional(),
     /** Effort level to use for repo-aware skill execution. Uses runtime default when omitted. */
     effort: EffortSchema.optional(),
 }).strict();
-const AuxiliaryRuntimeConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const AuxiliaryRuntimeConfigSchema = schemas/* object */.Ikc({
     /** Model for auxiliary structured model calls. Uses runtime default if omitted. */
-    model: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().optional(),
+    model: schemas/* string */.YjP().optional(),
     /** Reasoning effort for auxiliary structured model calls. Uses runtime default when omitted. */
     effort: EffortSchema.optional(),
     /** Max retries for auxiliary structured model calls. Overrides legacy auxiliaryMaxRetries. */
-    maxRetries: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
+    maxRetries: schemas/* number */.aig().int().positive().optional(),
 }).strict();
-const SynthesisRuntimeConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const SynthesisRuntimeConfigSchema = schemas/* object */.Ikc({
     /** Model for post-analysis synthesis/consolidation. Falls back to auxiliary.model if omitted. */
-    model: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().optional(),
+    model: schemas/* string */.YjP().optional(),
 }).strict();
-const VerificationConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const VerificationConfigSchema = schemas/* object */.Ikc({
     /** Verify candidate findings in a second read-only pass. Defaults to true. */
-    enabled: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    enabled: schemas/* boolean */.zMY().optional(),
 }).strict();
 // Skill trigger definition (nested under [[skills.triggers]])
-const SkillTriggerSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const SkillTriggerSchema = schemas/* object */.Ikc({
     /** Trigger type: pull_request (GitHub), local (CLI), or schedule (cron) */
     type: TriggerTypeSchema,
     /** Actions to trigger on (only for pull_request type) */
-    actions: zod__WEBPACK_IMPORTED_MODULE_3__/* .array */ .YOg(zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP()).min(1).optional(),
+    actions: schemas/* array */.YOg(schemas/* string */.YjP()).min(1).optional(),
     /** Match pull_request triggers by draft state. Set false to run only on non-draft PRs. */
-    draft: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    draft: schemas/* boolean */.zMY().optional(),
     /** Match pull_request triggers when any listed label is present. */
-    labels: zod__WEBPACK_IMPORTED_MODULE_3__/* .array */ .YOg(zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP()).min(1).optional(),
+    labels: schemas/* array */.YOg(schemas/* string */.YjP()).min(1).optional(),
     // Per-trigger overrides (flattened output fields)
-    failOn: _types_index_js__WEBPACK_IMPORTED_MODULE_2__/* .SeverityThresholdSchema */ .q$.optional(),
-    reportOn: _types_index_js__WEBPACK_IMPORTED_MODULE_2__/* .SeverityThresholdSchema */ .q$.optional(),
-    maxFindings: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
-    reportOnSuccess: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    failOn: types/* SeverityThresholdSchema */.q$.optional(),
+    reportOn: types/* SeverityThresholdSchema */.q$.optional(),
+    maxFindings: schemas/* number */.aig().int().positive().optional(),
+    reportOnSuccess: schemas/* boolean */.zMY().optional(),
     /** Use REQUEST_CHANGES review event when findings exceed failOn */
-    requestChanges: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    requestChanges: schemas/* boolean */.zMY().optional(),
     /** Fail the check run when findings exceed failOn */
-    failCheck: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    failCheck: schemas/* boolean */.zMY().optional(),
     /** Skip hunks an earlier clean run on this PR already reviewed. Overrides skill/defaults. */
-    incremental: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
-    model: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().optional(),
-    maxTurns: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
+    incremental: schemas/* boolean */.zMY().optional(),
+    model: schemas/* string */.YjP().optional(),
+    maxTurns: schemas/* number */.aig().int().positive().optional(),
     /** Candidate finding verification. Overrides skill/defaults verification. */
     verification: VerificationConfigSchema.optional(),
     /** Minimum confidence level for findings. Findings below this are filtered from output. */
-    minConfidence: _types_index_js__WEBPACK_IMPORTED_MODULE_2__/* .ConfidenceThresholdSchema */ .HA.optional(),
+    minConfidence: types/* ConfidenceThresholdSchema */.HA.optional(),
     /** Schedule-specific configuration. Only used when type is 'schedule'. */
     schedule: ScheduleConfigSchema.optional(),
 }).superRefine((data, ctx) => {
     if (data.type === 'pull_request' && (!data.actions || data.actions.length === 0)) {
         ctx.addIssue({
-            code: zod__WEBPACK_IMPORTED_MODULE_4__/* .ZodIssueCode */ .eq.custom,
+            code: compat/* ZodIssueCode */.eq.custom,
             message: "actions is required for pull_request triggers",
             path: ["actions"],
         });
     }
     if (data.type !== 'pull_request' && data.labels) {
         ctx.addIssue({
-            code: zod__WEBPACK_IMPORTED_MODULE_4__/* .ZodIssueCode */ .eq.custom,
+            code: compat/* ZodIssueCode */.eq.custom,
             message: "labels is only supported for pull_request triggers",
             path: ["labels"],
         });
     }
 });
 // Skill configuration (top-level [[skills]])
-const SkillConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
-    name: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().min(1),
+const SkillConfigSchema = schemas/* object */.Ikc({
+    name: schemas/* string */.YjP().min(1),
     /** Path patterns to include */
-    paths: zod__WEBPACK_IMPORTED_MODULE_3__/* .array */ .YOg(zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP()).optional(),
+    paths: schemas/* array */.YOg(schemas/* string */.YjP()).optional(),
     /** Path patterns to exclude */
-    ignorePaths: zod__WEBPACK_IMPORTED_MODULE_3__/* .array */ .YOg(zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP()).optional(),
+    ignorePaths: schemas/* array */.YOg(schemas/* string */.YjP()).optional(),
     /** Remote repository reference for the skill (e.g., "owner/repo" or "owner/repo@sha") */
-    remote: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().optional(),
+    remote: schemas/* string */.YjP().optional(),
     // Flattened output fields (skill-level defaults)
-    failOn: _types_index_js__WEBPACK_IMPORTED_MODULE_2__/* .SeverityThresholdSchema */ .q$.optional(),
-    reportOn: _types_index_js__WEBPACK_IMPORTED_MODULE_2__/* .SeverityThresholdSchema */ .q$.optional(),
-    maxFindings: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
-    reportOnSuccess: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    failOn: types/* SeverityThresholdSchema */.q$.optional(),
+    reportOn: types/* SeverityThresholdSchema */.q$.optional(),
+    maxFindings: schemas/* number */.aig().int().positive().optional(),
+    reportOnSuccess: schemas/* boolean */.zMY().optional(),
     /** Use REQUEST_CHANGES review event when findings exceed failOn */
-    requestChanges: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    requestChanges: schemas/* boolean */.zMY().optional(),
     /** Fail the check run when findings exceed failOn */
-    failCheck: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    failCheck: schemas/* boolean */.zMY().optional(),
     /** Skip hunks an earlier clean run on this PR already reviewed. Overrides defaults.incremental. */
-    incremental: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    incremental: schemas/* boolean */.zMY().optional(),
     /** Model to use for this skill (e.g., 'openai/gpt-5.5'). Uses SDK default if not specified. */
-    model: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().optional(),
+    model: schemas/* string */.YjP().optional(),
     /** Maximum agentic turns (API round-trips) per hunk analysis. Overrides defaults.maxTurns. */
-    maxTurns: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
+    maxTurns: schemas/* number */.aig().int().positive().optional(),
     /** Candidate finding verification. Overrides defaults.verification. */
     verification: VerificationConfigSchema.optional(),
     /** Minimum confidence level for findings. Findings below this are filtered from output. */
-    minConfidence: _types_index_js__WEBPACK_IMPORTED_MODULE_2__/* .ConfidenceThresholdSchema */ .HA.optional(),
+    minConfidence: types/* ConfidenceThresholdSchema */.HA.optional(),
     /** Triggers defining when/where this skill runs. Omit to run everywhere (wildcard). */
-    triggers: zod__WEBPACK_IMPORTED_MODULE_3__/* .array */ .YOg(SkillTriggerSchema).optional(),
+    triggers: schemas/* array */.YOg(SkillTriggerSchema).optional(),
 });
 // Runner configuration
-const RunnerConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const RunnerConfigSchema = schemas/* object */.Ikc({
     /** Max concurrent hunk analyses across all skills (default: 4) */
-    concurrency: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
+    concurrency: schemas/* number */.aig().int().positive().optional(),
 });
 // File pattern for chunking configuration
-const FilePatternSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const FilePatternSchema = schemas/* object */.Ikc({
     /** Glob pattern to match files (e.g., "**\/pnpm-lock.yaml") */
-    pattern: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP(),
+    pattern: schemas/* string */.YjP(),
     /** How to handle matching files: 'per-hunk' (default), 'whole-file', or 'skip' */
-    mode: zod__WEBPACK_IMPORTED_MODULE_3__/* ["enum"] */ .k5n(['per-hunk', 'whole-file', 'skip']).default('skip'),
+    mode: schemas/* enum */.k5n(['per-hunk', 'whole-file', 'skip']).default('skip'),
 });
 // Coalescing configuration for merging nearby hunks
-const CoalesceConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const CoalesceConfigSchema = schemas/* object */.Ikc({
     /** Enable hunk coalescing (default: true) */
-    enabled: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().default(true),
+    enabled: schemas/* boolean */.zMY().default(true),
     /** Max lines gap between hunks to merge (default: 30) */
-    maxGapLines: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().nonnegative().default(30),
+    maxGapLines: schemas/* number */.aig().int().nonnegative().default(30),
     /** Target max size per chunk in characters (default: 8000) */
-    maxChunkSize: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().default(8000),
+    maxChunkSize: schemas/* number */.aig().int().positive().default(8000),
 });
 // Chunking configuration for controlling how files are processed
-const ChunkingConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const ChunkingConfigSchema = schemas/* object */.Ikc({
     /** Patterns to control file processing mode */
-    filePatterns: zod__WEBPACK_IMPORTED_MODULE_3__/* .array */ .YOg(FilePatternSchema).optional(),
+    filePatterns: schemas/* array */.YOg(FilePatternSchema).optional(),
     /** Coalescing options for merging nearby hunks */
     coalesce: CoalesceConfigSchema.optional(),
     /** Max number of "other files" to list in hunk prompts for PR context. 0 disables the section entirely. Default: 50 */
-    maxContextFiles: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().nonnegative().default(50),
+    maxContextFiles: schemas/* number */.aig().int().nonnegative().default(50),
 });
-const IgnoreConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const IgnoreConfigSchema = schemas/* object */.Ikc({
     /** Gitignore-style path patterns to ignore. Prefix with ! to re-include. */
-    paths: zod__WEBPACK_IMPORTED_MODULE_3__/* .array */ .YOg(zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP()).optional(),
+    paths: schemas/* array */.YOg(schemas/* string */.YjP()).optional(),
 }).strict();
-const ScanConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const ScanConfigSchema = schemas/* object */.Ikc({
     /** Max files to analyze after ignores are applied. Default: 150 */
-    maxFiles: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
+    maxFiles: schemas/* number */.aig().int().positive().optional(),
     /** Max changed lines to analyze after ignores are applied. Default: 10000 */
-    maxChangedLines: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
+    maxChangedLines: schemas/* number */.aig().int().positive().optional(),
     /** Max file size in bytes for files whose contents may be read. Default: 1048576 */
-    maxFileBytes: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
+    maxFileBytes: schemas/* number */.aig().int().positive().optional(),
     /** Max file length in lines for files whose contents may be read. Default: 3000 */
-    maxFileLines: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
+    maxFileLines: schemas/* number */.aig().int().positive().optional(),
 }).strict();
 const DEFAULT_SCAN_LIMITS = {
     maxFiles: 150,
@@ -10452,44 +10478,44 @@ const DEFAULT_SCAN_LIMITS = {
     maxFileLines: 3_000,
 };
 // Default configuration that skills inherit from
-const DefaultsSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const DefaultsSchema = schemas/* object */.Ikc({
     /** Fail the build when findings meet this severity */
-    failOn: _types_index_js__WEBPACK_IMPORTED_MODULE_2__/* .SeverityThresholdSchema */ .q$.optional(),
+    failOn: types/* SeverityThresholdSchema */.q$.optional(),
     /** Only report findings at or above this severity */
-    reportOn: _types_index_js__WEBPACK_IMPORTED_MODULE_2__/* .SeverityThresholdSchema */ .q$.optional(),
-    maxFindings: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
+    reportOn: types/* SeverityThresholdSchema */.q$.optional(),
+    maxFindings: schemas/* number */.aig().int().positive().optional(),
     /** Report even when there are no findings (default: false) */
-    reportOnSuccess: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    reportOnSuccess: schemas/* boolean */.zMY().optional(),
     /** Use REQUEST_CHANGES review event when findings exceed failOn. Default: false */
-    requestChanges: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    requestChanges: schemas/* boolean */.zMY().optional(),
     /** Fail the check run when findings exceed failOn. Default: false */
-    failCheck: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    failCheck: schemas/* boolean */.zMY().optional(),
     /**
      * Skip hunks an earlier clean run on this PR already reviewed with the same
      * skill config. Pull request runs in the GitHub Action only. Default: false
      */
-    incremental: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    incremental: schemas/* boolean */.zMY().optional(),
     /**
      * Slug of the GitHub App that writes Warden's check runs. Only its checks
      * count as incremental baselines or as runs that covered the PR for a
      * push-scoped gate. Required for incremental review; without it,
      * `integrity-review` scopes each push to that push alone.
      */
-    incrementalApp: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().min(1).optional(),
+    incrementalApp: schemas/* string */.YjP().min(1).optional(),
     /** Create/update GitHub Check runs (core + per-skill). Default: true */
-    postChecks: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    postChecks: schemas/* boolean */.zMY().optional(),
     /** Default model for all skills (e.g., 'openai/gpt-5.5') */
-    model: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().optional(),
+    model: schemas/* string */.YjP().optional(),
     /** Maximum agentic turns (API round-trips) per hunk analysis. Default: 50 */
-    maxTurns: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
+    maxTurns: schemas/* number */.aig().int().positive().optional(),
     /** Runtime backend for all model-backed execution. Default: pi */
-    runtime: _sdk_runtimes_types_js__WEBPACK_IMPORTED_MODULE_1__/* .RuntimeNameSchema */ .H.optional(),
+    runtime: RuntimeNameSchema.optional(),
     /**
      * Block network access for remote skills and Pi model-catalog refresh.
      * Prefer this durable setting for both. CLI `--offline` and `WARDEN_OFFLINE`
      * enable the same for one run.
      */
-    offline: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    offline: schemas/* boolean */.zMY().optional(),
     /** Model defaults for repo-aware skill execution. */
     agent: AgentRuntimeConfigSchema.optional(),
     /** Model defaults for auxiliary structured model calls. */
@@ -10499,11 +10525,11 @@ const DefaultsSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
     /** Candidate finding verification. Enabled by default; set enabled=false to opt out. */
     verification: VerificationConfigSchema.optional(),
     /** Minimum confidence level for findings. Findings below this are filtered from output. Default: medium */
-    minConfidence: _types_index_js__WEBPACK_IMPORTED_MODULE_2__/* .ConfidenceThresholdSchema */ .HA.optional(),
+    minConfidence: types/* ConfidenceThresholdSchema */.HA.optional(),
     /** Path patterns to exclude from all skills */
-    ignorePaths: zod__WEBPACK_IMPORTED_MODULE_3__/* .array */ .YOg(zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP()).optional(),
+    ignorePaths: schemas/* array */.YOg(schemas/* string */.YjP()).optional(),
     /** Default branch for the repository (e.g., 'main', 'master', 'develop'). Auto-detected if not specified. */
-    defaultBranch: zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().optional(),
+    defaultBranch: schemas/* string */.YjP().optional(),
     /** Chunking configuration for controlling how files are processed */
     chunking: ChunkingConfigSchema.optional(),
     /** Global file ignore policy applied before scan limits and chunking */
@@ -10511,20 +10537,20 @@ const DefaultsSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
     /** Global scan limits applied after ignore filtering */
     scan: ScanConfigSchema.optional(),
     /** Delay applied before each analysis dispatched after the first concurrent wave. Default: 0 */
-    batchDelayMs: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().nonnegative().optional(),
+    batchDelayMs: schemas/* number */.aig().int().nonnegative().optional(),
     /** Max retries for auxiliary structured model calls (extraction repair, merging, dedup, fix evaluation). Default: 5 */
-    auxiliaryMaxRetries: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().optional(),
+    auxiliaryMaxRetries: schemas/* number */.aig().int().positive().optional(),
 });
 // Log cleanup mode
-const LogCleanupModeSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* ["enum"] */ .k5n(['ask', 'auto', 'never']);
+const LogCleanupModeSchema = schemas/* enum */.k5n(['ask', 'auto', 'never']);
 // Logs configuration
-const LogsConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const LogsConfigSchema = schemas/* object */.Ikc({
     /** How to handle expired log files: 'ask' (default, prompt in TTY), 'auto' (silently delete), 'never' (keep all) */
     cleanup: LogCleanupModeSchema.default('ask'),
     /** Number of days to retain log files before considering them expired. Default: 30 */
-    retentionDays: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().positive().default(30),
+    retentionDays: schemas/* number */.aig().int().positive().default(30),
 });
-const ServiceEndpointSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP().url().refine((value) => {
+const ServiceEndpointSchema = schemas/* string */.YjP().url().refine((value) => {
     let endpoint;
     try {
         endpoint = new URL(value);
@@ -10539,29 +10565,29 @@ const ServiceEndpointSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .string */ .YjP
     return endpoint.protocol === 'http:'
         && ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
 }, 'Service URL must use HTTPS, except for local development');
-const ServiceConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
+const ServiceConfigSchema = schemas/* object */.Ikc({
     /** Optional endpoint. Environment credentials are never paired with a config-only URL. */
     url: ServiceEndpointSchema.optional(),
     /** Maximum class of run data sent to the service. Default: findings. */
-    data: _sentry_warden_service_api__WEBPACK_IMPORTED_MODULE_0__/* .DataProfileSchema */ .ly.default('findings'),
+    data: dist/* DataProfileSchema */.ly.default('findings'),
     /** Recall and learn repository memory. The final service resolver applies profile-aware defaults. */
-    memory: zod__WEBPACK_IMPORTED_MODULE_3__/* .boolean */ .zMY().optional(),
+    memory: schemas/* boolean */.zMY().optional(),
     /** Total deadline for each optional service operation. */
-    timeoutMs: zod__WEBPACK_IMPORTED_MODULE_3__/* .number */ .aig().int().min(100).max(30_000).default(2_000),
+    timeoutMs: schemas/* number */.aig().int().min(100).max(30_000).default(2_000),
 }).superRefine((service, context) => {
     if (service.memory && service.data === 'metrics') {
         context.addIssue({
-            code: zod__WEBPACK_IMPORTED_MODULE_4__/* .ZodIssueCode */ .eq.custom,
+            code: compat/* ZodIssueCode */.eq.custom,
             path: ['memory'],
             message: 'service.memory requires service.data to be findings or code',
         });
     }
 });
 // Main warden.toml configuration
-const WardenConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
-    version: zod__WEBPACK_IMPORTED_MODULE_3__/* .literal */ .euz(1),
+const WardenConfigSchema = schemas/* object */.Ikc({
+    version: schemas/* literal */.euz(1),
     defaults: DefaultsSchema.optional(),
-    skills: zod__WEBPACK_IMPORTED_MODULE_3__/* .array */ .YOg(SkillConfigSchema).default([]),
+    skills: schemas/* array */.YOg(SkillConfigSchema).default([]),
     runner: RunnerConfigSchema.optional(),
     logs: LogsConfigSchema.optional(),
     service: ServiceConfigSchema.optional(),
@@ -10571,7 +10597,7 @@ const WardenConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
     const duplicates = names.filter((name, i) => names.indexOf(name) !== i);
     if (duplicates.length > 0) {
         ctx.addIssue({
-            code: zod__WEBPACK_IMPORTED_MODULE_4__/* .ZodIssueCode */ .eq.custom,
+            code: compat/* ZodIssueCode */.eq.custom,
             message: `Duplicate skill names: ${[...new Set(duplicates)].join(', ')}`,
             path: ['skills'],
         });
@@ -10582,7 +10608,7 @@ const WardenConfigSchema = zod__WEBPACK_IMPORTED_MODULE_3__/* .object */ .Ikc({
             for (const trigger of skill.triggers) {
                 if (trigger.type === 'schedule' && (!skill.paths || skill.paths.length === 0)) {
                     ctx.addIssue({
-                        code: zod__WEBPACK_IMPORTED_MODULE_4__/* .ZodIssueCode */ .eq.custom,
+                        code: compat/* ZodIssueCode */.eq.custom,
                         message: "paths is required for skills with schedule triggers",
                         path: ['skills', i, 'paths'],
                     });
@@ -13438,18 +13464,16 @@ function buildFindingsOutput(reports, context, findingObservations = [], options
 /* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(98229);
 /* harmony import */ var _otel_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(85884);
 /* harmony import */ var _retry_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(2022);
-/* harmony import */ var _usage_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(44759);
+/* harmony import */ var _usage_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(44759);
 /* harmony import */ var _prompt_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(12204);
 /* harmony import */ var _extract_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(29709);
 /* harmony import */ var _post_process_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(10048);
-/* harmony import */ var _report_files_js__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(79418);
+/* harmony import */ var _report_files_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(79418);
 /* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(23473);
-/* harmony import */ var _runtimes_types_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(84641);
-/* harmony import */ var _types_js__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(88973);
-/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(15507);
-/* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(82272);
-/* harmony import */ var _sentry_trace_js__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(68016);
-
+/* harmony import */ var _types_js__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(88973);
+/* harmony import */ var _prepare_js__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(15507);
+/* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(82272);
+/* harmony import */ var _sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(68016);
 
 
 
@@ -13482,7 +13506,7 @@ function isCircuitBreakerCode(code) {
 function hunkFailureFromCircuit(reason, usage, attempts, trace, responseModel) {
     return {
         findings: [],
-        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(usage),
+        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(usage),
         failed: true,
         extractionFailed: false,
         failureCode: reason.code,
@@ -13519,7 +13543,7 @@ function allHunksFailedGuidance(runtime) {
 function buildHunkTrace(args) {
     if (!args.enabled)
         return undefined;
-    const spanContext = (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_13__/* .getSpanContext */ .w8)(args.span);
+    const spanContext = (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .getSpanContext */ .w8)(args.span);
     const spans = args.traceRecorder?.snapshot();
     const childTraceId = spans?.find((span) => span.traceId)?.traceId;
     const trace = {
@@ -13575,7 +13599,7 @@ async function parseHunkOutput(result, filename, skillName, options) {
                 findings: (0,_extract_js__WEBPACK_IMPORTED_MODULE_7__/* .validateFindings */ .Fk)(fallback.findings, filename),
                 extractionFailed: false,
                 extractionMethod: 'llm',
-                extractionUsage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(extractionUsage),
+                extractionUsage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(extractionUsage),
             };
         }
         lastFailure = fallback;
@@ -13586,7 +13610,7 @@ async function parseHunkOutput(result, filename, skillName, options) {
         extractionMethod: 'none',
         extractionError: lastFailure?.error ?? extracted.error,
         extractionPreview: lastFailure?.preview ?? extracted.preview,
-        extractionUsage: extractionUsage.length > 0 ? (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(extractionUsage) : undefined,
+        extractionUsage: extractionUsage.length > 0 ? (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(extractionUsage) : undefined,
     };
 }
 /**
@@ -13690,19 +13714,18 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
     }, async (span) => {
         const { abortController, retry } = options;
         const runtimeName = options.runtime ?? 'pi';
-        const traceRecorder = options.captureTraces ? (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_13__/* .startTraceRecorder */ .qr)(span) : undefined;
+        const traceRecorder = options.captureTraces ? (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .startTraceRecorder */ .qr)(span) : undefined;
         const systemPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkSystemPrompt */ .qE)(skill, options.historicalEvidence);
-        const maxTurns = options.maxTurns ?? _runtimes_types_js__WEBPACK_IMPORTED_MODULE_10__/* .DEFAULT_MAX_TURNS */ .y;
-        const userPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkUserPrompt */ ._R)(skill, hunkCtx, prContext, maxTurns);
+        const userPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkUserPrompt */ ._R)(skill, hunkCtx, prContext);
         // Report prompt size information
         const systemChars = systemPrompt.length;
         const userChars = userPrompt.length;
         const totalChars = systemChars + userChars;
-        const estimatedTokensCount = (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .estimateTokens */ .bP)(totalChars);
+        const estimatedTokensCount = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .estimateTokens */ .bP)(totalChars);
         // Always call onPromptSize if provided (for debug mode)
         callbacks?.onPromptSize?.(callbacks.lineRange, systemChars, userChars, totalChars, estimatedTokensCount);
         // Warn about large prompts
-        if (totalChars > _types_js__WEBPACK_IMPORTED_MODULE_15__/* .LARGE_PROMPT_THRESHOLD_CHARS */ .j) {
+        if (totalChars > _types_js__WEBPACK_IMPORTED_MODULE_14__/* .LARGE_PROMPT_THRESHOLD_CHARS */ .j) {
             callbacks?.onLargePrompt?.(callbacks.lineRange, totalChars, estimatedTokensCount);
         }
         // Merge retry config with defaults
@@ -13731,7 +13754,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted');
                 return {
                     findings: [],
-                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                     failed: true,
                     extractionFailed: false,
                     failureCode: 'aborted',
@@ -13750,7 +13773,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
             }
             try {
                 const runtime = (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_9__/* .getRuntime */ .fr)(runtimeName);
-                const { result: resultMessage, authError } = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_13__/* .withTraceRecorder */ .gP)(traceRecorder, () => runtime.runSkill({
+                const { result: resultMessage, authError } = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .withTraceRecorder */ .gP)(traceRecorder, () => runtime.runSkill({
                     apiKey: options.apiKey,
                     systemPrompt,
                     userPrompt,
@@ -13761,7 +13784,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     parentSpan: span,
                     traceRecorder,
                     options: {
-                        maxTurns,
+                        maxTurns: options.maxTurns,
                         model: options.model,
                         effort: options.effort,
                         abortController: options.abortController,
@@ -13779,7 +13802,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     notifyHunkFailed(callbacks, callbacks?.lineRange ?? lineRange, 'SDK returned no result');
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode: 'sdk_error',
@@ -13848,7 +13871,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     }
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode,
@@ -13868,7 +13891,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     };
                 }
                 options.circuitBreaker?.recordSuccess();
-                const parseResult = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_13__/* .withTraceRecorder */ .gP)(traceRecorder, () => parseHunkOutput(resultMessage, hunkCtx.filename, skill.name, options));
+                const parseResult = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_12__/* .withTraceRecorder */ .gP)(traceRecorder, () => parseHunkOutput(resultMessage, hunkCtx.filename, skill.name, options));
                 // The extra turn after the limit exists to salvage findings. When it
                 // returns nothing usable, fail like a run cut off at the limit.
                 if (resultMessage.wrapUp?.stage === 'final_turn' && parseResult.extractionFailed) {
@@ -13877,7 +13900,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     notifyHunkFailed(callbacks, callbacks?.lineRange ?? lineRange, failureMessage);
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode: 'max_turns',
@@ -13933,7 +13956,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 span.setAttribute('warden.finding.count', filteredFindings.length);
                 return {
                     findings: filteredFindings,
-                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                    usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                     failed: false,
                     extractionFailed: parseResult.extractionFailed,
                     extractionError: parseResult.extractionError,
@@ -13965,7 +13988,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted');
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode: 'aborted',
@@ -14027,7 +14050,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                     callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted during retry delay');
                     return {
                         findings: [],
-                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
                         failed: true,
                         extractionFailed: false,
                         failureCode: 'aborted',
@@ -14083,7 +14106,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
         }
         return {
             findings: [],
-            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(accumulatedUsage),
             failed: true,
             extractionFailed: false,
             failureCode: retryCode,
@@ -14147,8 +14170,8 @@ async function analyzeFile(skill, file, repoPath, options = {}, callbacks, prCon
         let failedExtractions = 0;
         const concurrency = options.parallel === false
             ? 1
-            : options.concurrency ?? _types_js__WEBPACK_IMPORTED_MODULE_15__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R;
-        const queue = analysisQueue ?? new _utils_index_js__WEBPACK_IMPORTED_MODULE_12__/* .AsyncWorkQueue */ .Z_(concurrency);
+            : options.concurrency ?? _types_js__WEBPACK_IMPORTED_MODULE_14__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R;
+        const queue = analysisQueue ?? new _utils_index_js__WEBPACK_IMPORTED_MODULE_11__/* .AsyncWorkQueue */ .Z_(concurrency);
         const batchDelayMs = options.parallel === false ? 0 : options.batchDelayMs;
         const completedHunks = await Promise.all(file.hunks.map((hunk, hunkIndex) => queue.run(async () => {
             if (abortController?.signal.aborted)
@@ -14245,7 +14268,7 @@ async function analyzeFile(skill, file, repoPath, options = {}, callbacks, prCon
         return {
             filename: file.filename,
             findings: fileFindings,
-            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(fileUsage),
+            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(fileUsage),
             failedHunks,
             failedExtractions,
             hunkFailures,
@@ -14315,7 +14338,7 @@ async function runSkillAnalysis(skill, context, options = {}) {
     if (!context.pullRequest) {
         throw new _errors_js__WEBPACK_IMPORTED_MODULE_3__/* .SkillRunnerError */ .cy('Pull request context required for skill execution');
     }
-    const { files: fileHunks, skippedFiles, hunkGate } = (0,_prepare_js__WEBPACK_IMPORTED_MODULE_11__/* .prepareSkillFiles */ .kV)(skill, context, {
+    const { files: fileHunks, skippedFiles, hunkGate } = (0,_prepare_js__WEBPACK_IMPORTED_MODULE_10__/* .prepareSkillFiles */ .kV)(skill, context, {
         contextLines: options.contextLines,
         ignore: options.ignore,
         scan: options.scan,
@@ -14325,9 +14348,9 @@ async function runSkillAnalysis(skill, context, options = {}) {
     if (fileHunks.length === 0) {
         const report = {
             skill: skill.name,
-            summary: (0,_prepare_js__WEBPACK_IMPORTED_MODULE_11__/* .emptyRunSummary */ .xc)(hunkGate),
+            summary: (0,_prepare_js__WEBPACK_IMPORTED_MODULE_10__/* .emptyRunSummary */ .xc)(hunkGate),
             findings: [],
-            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .emptyUsage */ .ly)(),
+            usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .emptyUsage */ .ly)(),
             durationMs: Date.now() - startTime,
             model: options.model,
             runtime: options.runtime ?? 'pi',
@@ -14420,9 +14443,9 @@ async function runSkillAnalysis(skill, context, options = {}) {
         };
     }
     const concurrency = parallel
-        ? options.concurrency ?? _types_js__WEBPACK_IMPORTED_MODULE_15__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R
+        ? options.concurrency ?? _types_js__WEBPACK_IMPORTED_MODULE_14__/* .DEFAULT_ANALYSIS_CONCURRENCY */ .R
         : 1;
-    const analysisQueue = new _utils_index_js__WEBPACK_IMPORTED_MODULE_12__/* .AsyncWorkQueue */ .Z_(concurrency);
+    const analysisQueue = new _utils_index_js__WEBPACK_IMPORTED_MODULE_11__/* .AsyncWorkQueue */ .Z_(concurrency);
     // Collect results in input order (Promise.all preserves order)
     const fileResults = [];
     // Process files - parallel or sequential based on options
@@ -14524,15 +14547,15 @@ async function runSkillAnalysis(skill, context, options = {}) {
     // Generate summary
     const summary = generateSummary(skill.name, finalFindings);
     // Aggregate usage across all hunks
-    const totalUsage = (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateUsage */ .Z$)(allUsage);
+    const totalUsage = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateUsage */ .Z$)(allUsage);
     const report = {
         skill: skill.name,
         summary,
         findings: finalFindings,
         usage: totalUsage,
         durationMs: Date.now() - startTime,
-        model: (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .resolveResponseModel */ .X5)(allResponseModels, options.model),
-        files: (0,_report_files_js__WEBPACK_IMPORTED_MODULE_16__/* .buildFileReports */ .K)(fileResults.map((fr) => ({
+        model: (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .resolveResponseModel */ .X5)(allResponseModels, options.model),
+        files: (0,_report_files_js__WEBPACK_IMPORTED_MODULE_15__/* .buildFileReports */ .K)(fileResults.map((fr) => ({
             filename: fr.filename,
             durationMs: fr.durationMs,
             usage: fr.result.usage,
@@ -14557,11 +14580,11 @@ async function runSkillAnalysis(skill, context, options = {}) {
     if (options.captureTraces && allTraces.length > 0) {
         report.traces = allTraces;
     }
-    const auxUsage = (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateAuxiliaryUsage */ .RL)(allAuxiliaryUsage);
+    const auxUsage = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateAuxiliaryUsage */ .RL)(allAuxiliaryUsage);
     if (auxUsage) {
         report.auxiliaryUsage = auxUsage;
     }
-    const auxAttribution = (0,_usage_js__WEBPACK_IMPORTED_MODULE_14__/* .aggregateAuxiliaryUsageAttribution */ .UN)(allAuxiliaryUsage);
+    const auxAttribution = (0,_usage_js__WEBPACK_IMPORTED_MODULE_13__/* .aggregateAuxiliaryUsageAttribution */ .UN)(allAuxiliaryUsage);
     if (auxAttribution) {
         report.auxiliaryUsageAttribution = auxAttribution;
     }
@@ -15933,8 +15956,7 @@ function emptyRunSummary(hunkGate) {
 /* harmony export */   hZ: () => (/* binding */ joinPromptSections),
 /* harmony export */   j2: () => (/* binding */ buildJsonOutputSection),
 /* harmony export */   kO: () => (/* binding */ formatIndexedFindingsForPrompt),
-/* harmony export */   sG: () => (/* binding */ buildTaggedSection),
-/* harmony export */   yO: () => (/* binding */ buildTurnBudgetSection)
+/* harmony export */   sG: () => (/* binding */ buildTaggedSection)
 /* harmony export */ });
 /* unused harmony export formatFindingForPrompt */
 /* harmony import */ var _types_index_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(78481);
@@ -15971,19 +15993,6 @@ function buildJsonOutputSection(instructions) {
     return `<output_format>
 ${lines.join('\n')}
 </output_format>`;
-}
-/**
- * Tell a repo-aware agent its turn budget so it can plan its exploration.
- */
-function buildTurnBudgetSection(maxTurns) {
-    if (maxTurns === undefined)
-        return undefined;
-    return buildTaggedSection('turn_budget', [
-        `You have ${maxTurns} turns. Each response that calls tools uses one turn.`,
-        'After your tool results you may get a `Budget remaining:` status with the turns you have left, counting your next response. It is information for pacing your work, not a request to stop.',
-        'Spend them on the evidence that decides your answer, not on broad exploration, and return your final answer before they run out.',
-        'If you are told your turns are nearly used up, stop calling tools and return your answer with what you have.',
-    ]);
 }
 /**
  * Build tagged pull request context shared by Warden agents.
@@ -16184,7 +16193,7 @@ You can read files from ${dirList} subdirectories using the Read tool with the f
 /**
  * Builds the user prompt for a single hunk.
  */
-function buildHunkUserPrompt(skill, hunkCtx, prContext, maxTurns) {
+function buildHunkUserPrompt(skill, hunkCtx, prContext) {
     return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .joinPromptSections */ .hZ)([
         `<task>
 Analyze this code change according to the "${skill.name}" skill criteria.
@@ -16195,7 +16204,6 @@ Analyze this code change according to the "${skill.name}" skill criteria.
         `<scope_reminder>
 Only report findings that are explicitly covered by the skill instructions. Do not report general code quality issues, bugs, or improvements unless the skill specifically asks for them. Return an empty findings array if no issues match the skill's criteria.
 </scope_reminder>`,
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_3__/* .buildTurnBudgetSection */ .yO)(maxTurns),
     ]);
 }
 
@@ -16375,10 +16383,7 @@ var otel = __webpack_require__(85884);
 var pricing = __webpack_require__(64602);
 // EXTERNAL MODULE: ./src/sdk/usage.ts
 var sdk_usage = __webpack_require__(44759);
-// EXTERNAL MODULE: ./src/sdk/runtimes/types.ts
-var types = __webpack_require__(84641);
 ;// CONCATENATED MODULE: ./src/sdk/runtimes/claude.ts
-
 
 
 
@@ -16607,7 +16612,7 @@ const claudeRuntime = {
     name: 'claude',
     async runSkill(request) {
         const { systemPrompt, userPrompt, repoPath, options, skillName, providerOptions, tools, allowMutatingTools, } = request;
-        const { maxTurns = types/* DEFAULT_MAX_TURNS */.y, model, effort, abortController } = options;
+        const { maxTurns = 50, model, effort, abortController } = options;
         const { pathToClaudeCodeExecutable } = getClaudeProviderOptions(providerOptions);
         const skillTools = resolveClaudeSkillTools(tools, allowMutatingTools);
         return (0,sentry_trace/* startTracedSpan */.wZ)({
@@ -16919,7 +16924,7 @@ function getRuntimeProviderOptions(name, options) {
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_2___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_2__);
 /* harmony import */ var ignore__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(22881);
 /* harmony import */ var ignore__WEBPACK_IMPORTED_MODULE_3___default = /*#__PURE__*/__webpack_require__.n(ignore__WEBPACK_IMPORTED_MODULE_3__);
-/* harmony import */ var _config_schema_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(6387);
+/* harmony import */ var _config_schema_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(96120);
 /* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(96497);
 /* harmony import */ var _utils_exec_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(82224);
 /* harmony import */ var _utils_path_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(60702);
@@ -17330,16 +17335,15 @@ const LARGE_PROMPT_THRESHOLD_CHARS = 100000;
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   q: () => (/* binding */ verifyFindings)
 /* harmony export */ });
-/* harmony import */ var zod__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(51737);
+/* harmony import */ var zod__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(51737);
 /* harmony import */ var _types_index_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(78481);
-/* harmony import */ var _usage_js__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(44759);
+/* harmony import */ var _usage_js__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(44759);
 /* harmony import */ var _extract_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(29709);
 /* harmony import */ var _prompt_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(12204);
 /* harmony import */ var _errors_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(98229);
 /* harmony import */ var _runtimes_index_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(23473);
-/* harmony import */ var _runtimes_types_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(84641);
-/* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(82272);
-/* harmony import */ var _prompt_sections_js__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(49893);
+/* harmony import */ var _utils_index_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(82272);
+/* harmony import */ var _prompt_sections_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(49893);
 
 
 
@@ -17349,11 +17353,10 @@ const LARGE_PROMPT_THRESHOLD_CHARS = 100000;
 
 
 
-
-const VerificationVerdictSchema = zod__WEBPACK_IMPORTED_MODULE_8__/* .object */ .Ikc({
-    verdict: zod__WEBPACK_IMPORTED_MODULE_8__/* ["enum"] */ .k5n(['keep', 'revise', 'reject']),
+const VerificationVerdictSchema = zod__WEBPACK_IMPORTED_MODULE_7__/* .object */ .Ikc({
+    verdict: zod__WEBPACK_IMPORTED_MODULE_7__/* ["enum"] */ .k5n(['keep', 'revise', 'reject']),
     finding: _types_index_js__WEBPACK_IMPORTED_MODULE_0__/* .FindingSchema */ .p_.nullish(),
-    reason: zod__WEBPACK_IMPORTED_MODULE_8__/* .string */ .YjP().optional(),
+    reason: zod__WEBPACK_IMPORTED_MODULE_7__/* .string */ .YjP().optional(),
 });
 const JSON_OBJECT_START = /\{/g;
 const VERIFICATION_CONCURRENCY = 4;
@@ -17391,7 +17394,7 @@ ${(0,_prompt_js__WEBPACK_IMPORTED_MODULE_2__/* .buildSkillResourcesSection */ .W
 For revised findings, write the "verification" field as evidence for the public Evidence block: 2-5 short Markdown bullets tracing the concrete code path, guard, condition, or behavior that makes the finding real. Use function/file names when useful. Do not use checklist labels, generic reasoning, or restate the description.
 </evidence>
 
-${(0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_7__/* .buildJsonOutputSection */ .j2)(`
+${(0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_6__/* .buildJsonOutputSection */ .j2)(`
 {"verdict":"keep|revise|reject","finding":{...},"reason":"short reason"}
 
 Use "finding" only for verdict "revise". For revised findings, return the complete Warden finding object and keep the original id.
@@ -17408,15 +17411,14 @@ function withFindingFileFirst(prContext, path) {
         changedFiles: [path, ...prContext.changedFiles.filter((f) => f !== path)],
     };
 }
-function buildVerificationUserPrompt(finding, maxTurns, prContext) {
-    return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_7__/* .joinPromptSections */ .hZ)([
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_7__/* .buildPullRequestContextSection */ .Dg)(prContext),
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_7__/* .buildChangedFilesSection */ .Pq)(withFindingFileFirst(prContext, finding.location?.path)),
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_7__/* .buildTaggedSection */ .sG)('candidate_finding', JSON.stringify(finding, null, 2)),
+function buildVerificationUserPrompt(finding, prContext) {
+    return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_6__/* .joinPromptSections */ .hZ)([
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_6__/* .buildPullRequestContextSection */ .Dg)(prContext),
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_6__/* .buildChangedFilesSection */ .Pq)(withFindingFileFirst(prContext, finding.location?.path)),
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_6__/* .buildTaggedSection */ .sG)('candidate_finding', JSON.stringify(finding, null, 2)),
         `<task>
 Verify this candidate. Return keep, revise, or reject.
 </task>`,
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_7__/* .buildTurnBudgetSection */ .yO)(maxTurns),
     ]);
 }
 function parseVerificationVerdict(text) {
@@ -17524,8 +17526,7 @@ async function verifyFindings(findings, options) {
     const runtimeName = options.runtime ?? 'pi';
     const runtime = (0,_runtimes_index_js__WEBPACK_IMPORTED_MODULE_4__/* .getRuntime */ .fr)(runtimeName);
     const systemPrompt = buildVerificationSystemPrompt(options.skill);
-    const maxTurns = options.maxTurns ?? _runtimes_types_js__WEBPACK_IMPORTED_MODULE_5__/* .DEFAULT_MAX_TURNS */ .y;
-    const results = await (0,_utils_index_js__WEBPACK_IMPORTED_MODULE_6__/* .runPool */ .kD)(findings, VERIFICATION_CONCURRENCY, async (finding) => {
+    const results = await (0,_utils_index_js__WEBPACK_IMPORTED_MODULE_5__/* .runPool */ .kD)(findings, VERIFICATION_CONCURRENCY, async (finding) => {
         if (options.abortController?.signal.aborted) {
             return keepFindingAfterInterruptedVerification(finding);
         }
@@ -17533,13 +17534,13 @@ async function verifyFindings(findings, options) {
             const { result, authError } = await runtime.runSkill({
                 apiKey: options.apiKey,
                 systemPrompt,
-                userPrompt: buildVerificationUserPrompt(finding, maxTurns, options.prContext),
+                userPrompt: buildVerificationUserPrompt(finding, options.prContext),
                 repoPath: options.repoPath,
                 skillName: `${options.skill.name}:verification`,
                 skillRoot: options.skill.rootDir,
                 options: {
                     model: options.model,
-                    maxTurns,
+                    maxTurns: options.maxTurns,
                     effort: options.effort,
                     abortController: options.abortController,
                 },
@@ -17584,7 +17585,7 @@ async function verifyFindings(findings, options) {
         .filter((reason) => reason !== undefined);
     return {
         findings: verified,
-        usage: usage.length > 0 ? (0,_usage_js__WEBPACK_IMPORTED_MODULE_9__/* .aggregateUsage */ .Z$)(usage) : undefined,
+        usage: usage.length > 0 ? (0,_usage_js__WEBPACK_IMPORTED_MODULE_8__/* .aggregateUsage */ .Z$)(usage) : undefined,
         verifierRejections: rejectionReasons.length > 0
             ? { count: rejectionReasons.length, reasons: rejectionReasons }
             : undefined,
@@ -18015,8 +18016,8 @@ function buildFindingsServiceRunEnvelope(output, service, source) {
     });
 }
 
-// EXTERNAL MODULE: ./src/config/schema.ts
-var schema = __webpack_require__(6387);
+// EXTERNAL MODULE: ./src/config/schema.ts + 1 modules
+var schema = __webpack_require__(96120);
 ;// CONCATENATED MODULE: ./src/service/options.ts
 
 

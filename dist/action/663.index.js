@@ -1332,8 +1332,6 @@ function createCheckoutFileTools(checkoutPath, toolNames, skillRoot) {
     return tools;
 }
 
-// EXTERNAL MODULE: ./src/sdk/runtimes/types.ts
-var types = __webpack_require__(84641);
 ;// CONCATENATED MODULE: ./src/sdk/runtimes/pi.ts
 /**
  * Pi runtime adapter.
@@ -1343,7 +1341,6 @@ var types = __webpack_require__(84641);
  * contract. Warden still owns prompt construction, finding extraction,
  * verification, deduplication, and reporting.
  */
-
 
 
 
@@ -1718,11 +1715,11 @@ function turnsRemaining(turnsLeft) {
     return `${turnsLeft} ${turnsLeft === 1 ? 'turn' : 'turns'} including this one`;
 }
 /**
- * Status appended after each tool turn's results, before the next model
- * request, modeled on Anthropic's task budget countdown and Pydantic AI's
- * ReportRemainingBudget. It is plain status: limits are enforced separately.
- * Each status is a new message and earlier ones are never rewritten, so the
- * cached prefix stays intact. A wrap-up notice rides in the same message
+ * Status appended after a tool turn's results once a limit is near, before
+ * the next model request, in the format of Pydantic AI's ReportRemainingBudget.
+ * It is not shown earlier: announcing the budget up front made agents explore
+ * more. Each status is a new message and earlier ones are never rewritten, so
+ * the cached prefix stays intact. A wrap-up notice rides in the same message
  * because Pi delivers one steering message per turn.
  */
 function budgetMessage(headroom, notice) {
@@ -2012,12 +2009,12 @@ async function runPiPrompt(options) {
                     wrapUp = { stage: 'final_turn', limit: headroom.limit };
                     steer(budgetMessage(headroom, finalTurnMessage(headroom)));
                 }
-                else if (headroom.turnsLeft <= headroom.warnAt && !wrapUp) {
+                else if (headroom.turnsLeft <= headroom.warnAt) {
+                    // Say nothing about the budget until the limit is near, then count
+                    // down each turn. The first status carries the wrap-up warning.
+                    const notice = wrapUp ? undefined : wrapUpWarningMessage(headroom);
                     wrapUp = { stage: 'warned', limit: headroom.limit };
-                    steer(budgetMessage(headroom, wrapUpWarningMessage(headroom)));
-                }
-                else {
-                    steer(budgetMessage(headroom));
+                    steer(budgetMessage(headroom, notice));
                 }
             }
         });
@@ -2191,7 +2188,7 @@ const piRuntime = {
     name: 'pi',
     async runSkill(request) {
         const { systemPrompt, userPrompt, repoPath, apiKey, options, skillName, tools, allowMutatingTools, } = request;
-        const { maxTurns = types/* DEFAULT_MAX_TURNS */.y, model, effort, abortController } = options;
+        const { maxTurns = 50, model, effort, abortController } = options;
         const skillTools = resolvePiSkillTools(tools, allowMutatingTools);
         return (0,sentry_trace/* startTracedSpan */.wZ)({
             op: 'gen_ai.invoke_agent',
@@ -2203,7 +2200,6 @@ const piRuntime = {
                 'gen_ai.agent.name': skillName,
                 ...(model ? { 'gen_ai.request.model': model } : {}),
                 'warden.request.max_turns': maxTurns,
-                'warden.sdk.budget_report': true,
             },
         }, async (span) => {
             (0,otel/* setGenAiSystemInstructionsAttr */.kq)(span, systemPrompt);
@@ -2284,36 +2280,6 @@ const piRuntime = {
         return runStructured({ kind: 'synthesis', ...request });
     },
 };
-
-
-/***/ }),
-
-/***/ 84641:
-/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
-
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   H: () => (/* binding */ RuntimeNameSchema),
-/* harmony export */   y: () => (/* binding */ DEFAULT_MAX_TURNS)
-/* harmony export */ });
-/* harmony import */ var zod__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(51737);
-/**
- * Runtime contract for model-backed providers.
- *
- * Warden's analysis pipeline builds prompts, handles retry policy, parses
- * findings, and aggregates report data. Runtime interfaces are backend
- * capabilities underneath that pipeline. Runtimes expose skill execution,
- * auxiliary model tasks, and synthesis tasks.
- *
- * Runtime implementations are responsible for backend-specific execution
- * details such as model identifiers, stream events, authentication side
- * channels, stderr/diagnostics, telemetry attributes, tool loops, and usage
- * normalization. Callers should be able to switch runtimes without changing
- * hunk parsing, extraction repair, deduplication, fix gates, or reporting.
- */
-
-const RuntimeNameSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* ["enum"] */ .k5n(['claude', 'pi']);
-/** Turn cap a skill run gets when its config sets no maxTurns. */
-const DEFAULT_MAX_TURNS = 50;
 
 
 /***/ }),
