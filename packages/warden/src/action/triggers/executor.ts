@@ -25,7 +25,7 @@ import { runSkillTask, createDefaultCallbacks } from '../../cli/output/tasks.js'
 import type { SkillTaskOptions } from '../../cli/output/tasks.js';
 import { renderSkillReport } from '../../output/renderer.js';
 import { logGroup, logGroupEnd } from '../workflow/base.js';
-import type { AnalysisChunkingConfig } from '../../sdk/types.js';
+import type { AnalysisSlicingConfig } from '../../sdk/types.js';
 import type { FindingProcessingEvent } from '../../sdk/types.js';
 import { SkillRunnerError } from '../../sdk/errors.js';
 import type { AsyncWorkQueue } from '../../utils/index.js';
@@ -51,23 +51,23 @@ import {
 /** Log-mode output for CI: no TTY, no color. */
 const CI_OUTPUT_MODE: OutputMode = { isTTY: false, supportsColor: false, columns: 120 };
 
-function toAnalysisChunkingConfig(
-  chunking: ResolvedTrigger['chunking']
-): AnalysisChunkingConfig | undefined {
-  if (!chunking) {
+function toAnalysisSlicingConfig(
+  slicing: ResolvedTrigger['slicing']
+): AnalysisSlicingConfig | undefined {
+  if (!slicing) {
     return undefined;
   }
 
-  const analysisChunking: AnalysisChunkingConfig = {};
-  if (chunking.filePatterns) {
-    analysisChunking.filePatterns = chunking.filePatterns;
+  const analysisSlicing: AnalysisSlicingConfig = {};
+  if (slicing.filePatterns) {
+    analysisSlicing.filePatterns = slicing.filePatterns;
   }
-  if (chunking.coalesce) {
-    analysisChunking.coalesce = chunking.coalesce;
+  if (slicing.coalesce) {
+    analysisSlicing.coalesce = slicing.coalesce;
   }
 
-  return analysisChunking.filePatterns || analysisChunking.coalesce
-    ? analysisChunking
+  return analysisSlicing.filePatterns || analysisSlicing.coalesce
+    ? analysisSlicing
     : undefined;
 }
 
@@ -259,7 +259,7 @@ export async function executeTrigger(
             maxContextFiles: trigger.maxContextFiles,
             ignore: trigger.ignore,
             scan: trigger.scan,
-            chunking: toAnalysisChunkingConfig(trigger.chunking),
+            slicing: toAnalysisSlicingConfig(trigger.slicing),
             pathToClaudeCodeExecutable: claudePath,
             auxiliaryMaxRetries: trigger.auxiliaryMaxRetries,
             verifyFindings: trigger.verifyFindings,

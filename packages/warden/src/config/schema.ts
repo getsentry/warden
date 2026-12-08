@@ -171,7 +171,7 @@ export const RunnerConfigSchema = z.object({
 });
 export type RunnerConfig = z.infer<typeof RunnerConfigSchema>;
 
-// File pattern for chunking configuration
+// File pattern for slicing configuration
 export const FilePatternSchema = z.object({
   /** Glob pattern to match files (e.g., "**\/pnpm-lock.yaml") */
   pattern: z.string(),
@@ -186,13 +186,13 @@ export const CoalesceConfigSchema = z.object({
   enabled: z.boolean().default(true),
   /** Max lines gap between hunks to merge (default: 30) */
   maxGapLines: z.number().int().nonnegative().default(30),
-  /** Target max size per chunk in characters (default: 8000) */
-  maxChunkSize: z.number().int().positive().default(8000),
+  /** Target max size per slice in characters (default: 8000) */
+  maxSliceSize: z.number().int().positive().default(8000),
 });
 export type CoalesceConfig = z.infer<typeof CoalesceConfigSchema>;
 
-// Chunking configuration for controlling how files are processed
-export const ChunkingConfigSchema = z.object({
+// Slicing configuration for controlling how files are processed
+export const SlicingConfigSchema = z.object({
   /** Patterns to control file processing mode */
   filePatterns: z.array(FilePatternSchema).optional(),
   /** Coalescing options for merging nearby hunks */
@@ -200,7 +200,7 @@ export const ChunkingConfigSchema = z.object({
   /** Max number of "other files" to list in hunk prompts for PR context. 0 disables the section entirely. Default: 50 */
   maxContextFiles: z.number().int().nonnegative().default(50),
 });
-export type ChunkingConfig = z.infer<typeof ChunkingConfigSchema>;
+export type SlicingConfig = z.infer<typeof SlicingConfigSchema>;
 
 export const IgnoreConfigSchema = z.object({
   /** Gitignore-style path patterns to ignore. Prefix with ! to re-include. */
@@ -280,9 +280,9 @@ export const DefaultsSchema = z.object({
   ignorePaths: z.array(z.string()).optional(),
   /** Default branch for the repository (e.g., 'main', 'master', 'develop'). Auto-detected if not specified. */
   defaultBranch: z.string().optional(),
-  /** Chunking configuration for controlling how files are processed */
-  chunking: ChunkingConfigSchema.optional(),
-  /** Global file ignore policy applied before scan limits and chunking */
+  /** Slicing configuration for controlling how files are processed */
+  slicing: SlicingConfigSchema.optional(),
+  /** Global file ignore policy applied before scan limits and slicing */
   ignore: IgnoreConfigSchema.optional(),
   /** Global scan limits applied after ignore filtering */
   scan: ScanConfigSchema.optional(),

@@ -189,7 +189,7 @@ export type AuxiliaryUsageMap = z.infer<typeof AuxiliaryUsageMapSchema>;
 export const AuxiliaryUsageAttributionMapSchema = z.record(z.string(), UsageAttributionSchema);
 export type AuxiliaryUsageAttributionMap = z.infer<typeof AuxiliaryUsageAttributionMapSchema>;
 
-// Skipped file info for scan policy, ignore policy, and chunking.
+// Skipped file info for scan policy, ignore policy, and slicing.
 export const SkippedFileSchema = z.object({
   filename: z.string(),
   reason: z.enum([
@@ -396,7 +396,7 @@ export const SkillReportSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
   durationMs: z.number().nonnegative().optional(),
   usage: UsageStatsSchema.optional(),
-  /** Files that were skipped due to chunking patterns */
+  /** Files that were skipped due to slicing patterns */
   skippedFiles: z.array(SkippedFileSchema).optional(),
   /** Hunks a skill's deterministic gate kept from the model. */
   hunkGate: HunkGateSchema.optional(),

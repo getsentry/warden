@@ -333,7 +333,7 @@ export async function runSkillTask(
           contextLines: runnerOptions.contextLines,
           ignore: runnerOptions.ignore,
           scan: runnerOptions.scan,
-          chunking: runnerOptions.chunking,
+          slicing: runnerOptions.slicing,
           skipHunks: runnerOptions.skipHunks,
         });
 

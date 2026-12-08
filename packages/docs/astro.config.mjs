@@ -10,6 +10,7 @@ export default defineConfig({
   site: 'https://warden.sentry.dev',
   redirects: {
     "/skill": "/agent-skill",
+    "/config/chunking": "/config/slicing",
     "/github-org-setup": "/github/org",
     "/installation": "/quickstart",
     "/config/workflow": "/github/workflow",
@@ -80,7 +81,7 @@ export default defineConfig({
                 { label: "Output and Defaults", link: "/config/output" },
                 { label: "Runner", link: "/config/runner" },
                 { label: "Scan Policy", link: "/config/scan" },
-                { label: "Chunking", link: "/config/chunking" },
+                { label: "Slicing", link: "/config/slicing" },
               ],
             },
             {

@@ -4,13 +4,13 @@ description: Configure Warden's global file ignore policy and scan limits.
 editUrl: false
 ---
 
-Warden applies a global scan policy before chunking files for analysis. The
+Warden applies a global scan policy before slicing files for analysis. The
 default policy skips common generated, build, lock, binary, media, archive, and
 large data artifacts.
 
 Use `defaults.ignore.paths` for gitignore-style path overrides. Prefix a pattern
 with `!` to re-include a file that would otherwise be ignored. Re-included files
-still use normal chunking rules.
+still use normal slicing rules.
 
 ```toml title="warden.toml"
 [defaults.ignore]
