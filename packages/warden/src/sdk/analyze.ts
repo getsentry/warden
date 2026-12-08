@@ -426,6 +426,8 @@ export async function analyzeHunk(
               maxTurns: options.maxTurns,
               model: options.model,
               effort: options.effort,
+              maxOutputTokens: options.maxOutputTokens,
+              turnTimeoutMs: options.turnTimeoutMs,
               abortController: options.abortController,
             },
             providerOptions: getRuntimeProviderOptions(runtimeName, {

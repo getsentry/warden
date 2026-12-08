@@ -333,6 +333,8 @@ async function runScheduleWorkflowInner(
         model: resolved.model,
         runtime: resolved.runtime,
         effort: resolved.effort,
+        maxOutputTokens: resolved.maxOutputTokens,
+        turnTimeoutMs: resolved.turnTimeoutMs,
         auxiliaryModel: resolved.auxiliaryModel,
         auxiliaryEffort: resolved.auxiliaryEffort,
         synthesisModel: resolved.synthesisModel,

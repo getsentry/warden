@@ -1083,6 +1083,20 @@ describe('piRuntime.runSkill', () => {
       });
     });
 
+    it('uses the configured output cap instead of the default', async () => {
+      piMocks.session.prompt.mockImplementation(async () => {
+        await piMocks.session.agent.streamFunction(piMocks.model, { messages: [] }, {});
+        emitSuccessfulRun();
+      });
+
+      await piRuntime.runSkill({
+        ...baseSkillRequest(),
+        options: { ...baseSkillRequest().options, maxOutputTokens: 8_000 },
+      });
+
+      expect(piMocks.streamFunction).toHaveBeenCalledWith(piMocks.model, { messages: [] }, { maxTokens: 8_000 });
+    });
+
     it('reports a response that used the whole cap as truncated when the provider says stop', async () => {
       // Grok 4.5 reasoned to its limit, wrote one line of plan, and reported
       // `stop`, which Warden recorded as a clean review (getsentry/warden#653).

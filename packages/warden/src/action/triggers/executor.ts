@@ -254,6 +254,8 @@ export async function executeTrigger(
             model: trigger.model,
             runtime: trigger.runtime,
             effort: trigger.effort,
+            maxOutputTokens: trigger.maxOutputTokens,
+            turnTimeoutMs: trigger.turnTimeoutMs,
             auxiliaryModel: trigger.auxiliaryModel,
             auxiliaryEffort: trigger.auxiliaryEffort,
             synthesisModel: trigger.synthesisModel,

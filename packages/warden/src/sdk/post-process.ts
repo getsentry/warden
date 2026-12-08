@@ -18,6 +18,8 @@ export interface PostProcessFindingsOptions {
   auxiliaryMaxRetries?: number;
   verifyFindings?: boolean;
   maxTurns?: number;
+  maxOutputTokens?: number;
+  turnTimeoutMs?: number;
   abortController?: AbortController;
   pathToClaudeCodeExecutable?: string;
   prContext?: PromptPRContext;
@@ -52,6 +54,8 @@ export async function postProcessFindings(
       runtime: options.runtime,
       model: options.auxiliaryModel,
       maxTurns: options.maxTurns,
+      maxOutputTokens: options.maxOutputTokens,
+      turnTimeoutMs: options.turnTimeoutMs,
       effort: options.auxiliaryEffort,
       abortController: options.abortController,
       pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,

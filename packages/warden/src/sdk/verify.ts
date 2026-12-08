@@ -37,6 +37,8 @@ export interface VerifyFindingsOptions {
   model?: string;
   maxTurns?: number;
   effort?: Effort;
+  maxOutputTokens?: number;
+  turnTimeoutMs?: number;
   abortController?: AbortController;
   pathToClaudeCodeExecutable?: string;
   prContext?: PromptPRContext;
@@ -297,6 +299,8 @@ export async function verifyFindings(
               model: options.model,
               maxTurns: options.maxTurns,
               effort: options.effort,
+              maxOutputTokens: options.maxOutputTokens,
+              turnTimeoutMs: options.turnTimeoutMs,
               abortController: options.abortController,
             },
             tools: options.skill.tools,
