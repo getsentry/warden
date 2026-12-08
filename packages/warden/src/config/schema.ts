@@ -164,6 +164,40 @@ export const SkillConfigSchema = z.object({
 });
 export type SkillConfig = z.infer<typeof SkillConfigSchema>;
 
+/** Plugin names are lowercase ids, the same rule `defineWardenPlugin` checks. */
+export const PLUGIN_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
+
+/** An exact npm version such as `1.4.2` or `2.0.0-beta.1`. Ranges are rejected. */
+const EXACT_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+// Plugin configuration ([plugins.<name>]). The section turns the plugin on.
+export const PluginConfigSchema = SkillConfigSchema.omit({ name: true, remote: true }).extend({
+  /** npm package that ships the plugin. Defaults to `@sentry/warden-plugin-<name>`. */
+  package: z.string().min(1).optional(),
+  /** Exact package version. Required for plugins that are not bundled with Warden. */
+  version: z.string().regex(EXACT_VERSION_PATTERN, 'version must be an exact version, such as 1.4.2').optional(),
+  /** Model settings for the reviewer's agent. Fall back to `model`/`maxTurns`, then `[defaults]`. */
+  agent: AgentRuntimeConfigSchema.optional(),
+  /** Model settings for `warden.ask` and other one-off calls. Fall back to `[defaults.auxiliary]`. */
+  auxiliary: AuxiliaryRuntimeConfigSchema.omit({ maxRetries: true }).optional(),
+  /** The plugin's own settings, checked by its `options` schema when the config loads. */
+  options: z.record(z.string(), z.unknown()).optional(),
+});
+export type PluginConfig = z.infer<typeof PluginConfigSchema>;
+
+/** Plugin packages bundled with Warden. Their version is the Warden version. */
+export const BUNDLED_PLUGIN_PACKAGES: readonly string[] = ['@sentry/warden-plugin-security-review', '@sentry/warden-plugin-code-review'];
+
+/** The monorepo directory of a bundled plugin package, such as `warden-plugin-security-review`. */
+export function bundledPluginDir(packageName: string): string {
+  return packageName.slice(packageName.indexOf('/') + 1);
+}
+
+/** The npm package a `[plugins.<name>]` section loads. */
+export function pluginPackageName(name: string, plugin: Pick<PluginConfig, 'package'>): string {
+  return plugin.package ?? `@sentry/warden-plugin-${name}`;
+}
+
 // Runner configuration
 export const RunnerConfigSchema = z.object({
   /** Max concurrent hunk analyses across all skills (default: 4) */
@@ -345,6 +379,7 @@ export const WardenConfigSchema = z
     version: z.literal(1),
     defaults: DefaultsSchema.optional(),
     skills: z.array(SkillConfigSchema).default([]),
+    plugins: z.record(z.string(), PluginConfigSchema).optional(),
     runner: RunnerConfigSchema.optional(),
     logs: LogsConfigSchema.optional(),
     service: ServiceConfigSchema.optional(),
@@ -358,6 +393,46 @@ export const WardenConfigSchema = z
         message: `Duplicate skill names: ${[...new Set(duplicates)].join(', ')}`,
         path: ['skills'],
       });
+    }
+
+    for (const [name, plugin] of Object.entries(config.plugins ?? {})) {
+      if (!PLUGIN_NAME_PATTERN.test(name)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Plugin name "${name}" must be a lowercase id, such as "security-review"`,
+          path: ['plugins', name],
+        });
+      }
+      if (names.includes(name)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `"${name}" is both a skill and a plugin. They share check run names, so rename one`,
+          path: ['plugins', name],
+        });
+      }
+      const bundled = BUNDLED_PLUGIN_PACKAGES.includes(pluginPackageName(name, plugin));
+      if (!bundled && !plugin.version) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Plugin "${name}" needs an exact version, such as version = "1.4.2", because it is not bundled with Warden`,
+          path: ['plugins', name, 'version'],
+        });
+      }
+      if (bundled && plugin.version) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Plugin "${name}" is bundled with Warden, so its version is the Warden version. Remove version`,
+          path: ['plugins', name, 'version'],
+        });
+      }
+      // A schedule run reviews whole files, so it needs paths to say which ones, as for skills.
+      if (plugin.triggers?.some((trigger) => trigger.type === 'schedule') && !plugin.paths?.length) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'paths is required for plugins with schedule triggers',
+          path: ['plugins', name, 'paths'],
+        });
+      }
     }
 
     // Validate schedule skills have paths

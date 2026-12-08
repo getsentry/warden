@@ -49,6 +49,7 @@ import {
 import type { ActionMemoryRecall } from '../service.js';
 import type { ResolvedServiceOptions } from '../../service/index.js';
 import { executeTrigger } from '../triggers/executor.js';
+import { loadConfiguredPlugins } from '../../plugins/loader.js';
 import {
   baselineExternalId,
   collectCarriedRanges,
@@ -471,6 +472,10 @@ async function initializeWorkflow(
       layered.config.defaults?.postChecks ??
       inputs.postChecks;
     const resolvedTriggers = resolveLayeredSkillConfigs(layered, undefined, skillRootsByName);
+    // Install and check every plugin now, so a bad plugin or option fails the run before any review.
+    if (inputs.mode !== 'report') {
+      await loadConfiguredPlugins(resolvedTriggers, { repoPath });
+    }
     const matchedTriggers = resolvedTriggers.filter((t) => matchTrigger(t, context, 'github'));
     const skippedTriggers = resolvedTriggers.filter(
       (t) => reportsPullRequestCheck(t, context) && !matchedTriggers.includes(t)

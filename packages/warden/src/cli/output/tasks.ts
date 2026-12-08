@@ -20,6 +20,8 @@ import {
 } from '../../sdk/runner.js';
 import { ProviderFailureCircuitBreaker } from '../../sdk/circuit-breaker.js';
 import { DEFAULT_ANALYSIS_CONCURRENCY } from '../../sdk/types.js';
+import { runReviewer, type ReviewerRunOptions } from '../../sdk/reviewer/run.js';
+import type { LoadedPlugin } from '../../plugins/loader.js';
 import chalk from 'chalk';
 import figures from 'figures';
 import { Verbosity } from './verbosity.js';
@@ -199,6 +201,14 @@ export interface SkillTaskOptions {
   context: EventContext;
   /** Options passed to the runner */
   runnerOptions?: SkillRunnerOptions;
+  /** Set for a plugin reviewer. The task runs the plugin instead of `resolveSkill`. */
+  reviewer?: ReviewerTask;
+}
+
+/** What a plugin reviewer task needs besides the shared runner options. */
+export interface ReviewerTask extends Pick<ReviewerRunOptions, 'pluginOptions' | 'settings' | 'filters'> {
+  /** Load the plugin. Warden loads each plugin once per run, so this is cheap after config load. */
+  load: () => Promise<LoadedPlugin>;
 }
 
 /**
@@ -269,6 +279,9 @@ export async function runSkillTask(
     ? 1
     : runnerOptions.concurrency ?? DEFAULT_ANALYSIS_CONCURRENCY;
   const analysisQueue = sharedAnalysisQueue ?? new AsyncWorkQueue(taskConcurrency);
+  if (options.reviewer) {
+    return runReviewerTask(options, options.reviewer, callbacks, runnerOptions, analysisQueue);
+  }
 
   return Sentry.startSpan(
     { op: 'skill.run', name: `run ${displayName}` },
@@ -495,6 +508,60 @@ export async function runSkillTask(
       }
     },
   );
+}
+
+/** Run a plugin reviewer as a task. `runReviewer` owns the span, metrics, and report. */
+async function runReviewerTask(
+  options: SkillTaskOptions,
+  reviewer: ReviewerTask,
+  callbacks: SkillProgressCallbacks,
+  runnerOptions: SkillRunnerOptions,
+  analysisQueue: AsyncWorkQueue,
+): Promise<SkillTaskResult> {
+  const { name, displayName = name, triggerName, failOn, minConfidence, context } = options;
+  const startTime = Date.now();
+  callbacks.onSkillStart({ name, displayName, status: 'running', startTime, files: [], findings: [] });
+  try {
+    const { plugin, version } = await reviewer.load();
+    const report = await runReviewer(plugin, context, {
+      ...runnerOptions,
+      analysisQueue,
+      triggerName,
+      pluginOptions: reviewer.pluginOptions,
+      pluginVersion: version,
+      settings: reviewer.settings,
+      filters: reviewer.filters,
+      onLog: (line) => logger.info(logger.fmt`${displayName}: ${line}`),
+      callbacks: {
+        ...runnerOptions.callbacks,
+        onFindingProcessing: (event) => callbacks.onFindingProcessing?.(name, event),
+      },
+    });
+    callbacks.onSkillUpdate(name, {
+      status: 'done',
+      durationMs: report.durationMs,
+      findings: report.findings,
+      usage: report.usage,
+      auxiliaryUsage: report.auxiliaryUsage,
+    });
+    callbacks.onSkillComplete(name, report);
+    return { name, report, failOn, minConfidence };
+  } catch (err) {
+    const { code, message } = classifyError(err);
+    callbacks.onSkillError(name, message);
+    const errorReport: SkillReport = {
+      skill: name,
+      summary: `${name}: failed (${code})`,
+      findings: [],
+      durationMs: Date.now() - startTime,
+      model: runnerOptions.model,
+      runtime: runnerOptions.runtime ?? 'pi',
+      error: { code, message, timestamp: new Date().toISOString() },
+    };
+    callbacks.onSkillUpdate(name, { status: 'error', durationMs: errorReport.durationMs, findings: [] });
+    callbacks.onSkillComplete(name, errorReport);
+    return { name, report: errorReport, error: err, failOn, minConfidence };
+  }
 }
 
 /**

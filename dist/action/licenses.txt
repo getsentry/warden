@@ -3932,6 +3932,12 @@ https://github.com/getsentry/cli/blob/main/LICENSE.md
 @sentry/warden-plugin-api
 Apache-2.0
 
+@sentry/warden-plugin-code-review
+Apache-2.0
+
+@sentry/warden-plugin-security-review
+Apache-2.0
+
 @sentry/warden-service-api
 Apache-2.0
 

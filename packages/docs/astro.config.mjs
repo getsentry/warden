@@ -77,6 +77,7 @@ export default defineConfig({
                 { label: "Overview", link: "/config" },
                 { label: "Models and Runtimes", link: "/config/models" },
                 { label: "Skill Entries", link: "/config/skills" },
+                { label: "Plugins", link: "/config/plugins" },
                 { label: "Triggers", link: "/config/triggers" },
                 { label: "Output and Defaults", link: "/config/output" },
                 { label: "Runner", link: "/config/runner" },
