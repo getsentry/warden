@@ -20,7 +20,7 @@ import type {
 import type { RenderResult } from '../../output/types.js';
 import type { OutputMode } from '../../cli/output/tty.js';
 import { resolveSkillAsync } from '../../skills/loader.js';
-import { pluginReviewerTask, pluginSkillIdentity } from '../../plugins/loader.js';
+import { loadPlugin, pluginReviewerTask, pluginSkillIdentity } from '../../plugins/loader.js';
 import { filterContextByPaths } from '../../triggers/matcher.js';
 import { runSkillTask, createDefaultCallbacks } from '../../cli/output/tasks.js';
 import type { SkillTaskOptions } from '../../cli/output/tasks.js';
@@ -227,7 +227,8 @@ export async function executeTrigger(
       // skill before the run, and a resolution error must surface from the run.
       let resolvedSkill: Promise<SkillDefinition> | undefined;
       const resolveSkill = () => (resolvedSkill ??= trigger.plugin
-        ? Promise.resolve(pluginSkillIdentity(trigger.skill))
+        ? loadPlugin(trigger.skill, trigger.plugin, { repoPath: context.repoPath })
+          .then(({ plugin }) => pluginSkillIdentity(trigger.skill, plugin.root))
         : resolveSkillAsync(trigger.skill, skillRoot, {
           remote: trigger.remote,
           offline: isWardenOffline(),

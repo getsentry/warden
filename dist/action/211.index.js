@@ -3136,7 +3136,8 @@ async function executeTrigger(trigger, deps) {
         // skill before the run, and a resolution error must surface from the run.
         let resolvedSkill;
         const resolveSkill = () => (resolvedSkill ??= trigger.plugin
-            ? Promise.resolve((0,_plugins_loader_js__WEBPACK_IMPORTED_MODULE_3__/* .pluginSkillIdentity */ .h0)(trigger.skill))
+            ? (0,_plugins_loader_js__WEBPACK_IMPORTED_MODULE_3__/* .loadPlugin */ .W3)(trigger.skill, trigger.plugin, { repoPath: context.repoPath })
+                .then(({ plugin }) => (0,_plugins_loader_js__WEBPACK_IMPORTED_MODULE_3__/* .pluginSkillIdentity */ .h0)(trigger.skill, plugin.root))
             : (0,_skills_loader_js__WEBPACK_IMPORTED_MODULE_2__/* .resolveSkillAsync */ .Cy)(trigger.skill, skillRoot, {
                 remote: trigger.remote,
                 offline: (0,_sdk_offline_js__WEBPACK_IMPORTED_MODULE_13__/* .isWardenOffline */ .XK)(),
@@ -13371,11 +13372,12 @@ async function resolveStaleComments(octokit, staleComments, options = {}) {
 // EXPORTS
 __webpack_require__.d(__webpack_exports__, {
   fG: () => (/* binding */ loadConfiguredPlugins),
+  W3: () => (/* binding */ loadPlugin),
   mu: () => (/* binding */ pluginReviewerTask),
   h0: () => (/* binding */ pluginSkillIdentity)
 });
 
-// UNUSED EXPORTS: BUNDLED_PLUGINS, PluginLoadError, loadPlugin
+// UNUSED EXPORTS: BUNDLED_PLUGINS, PluginLoadError
 
 // EXTERNAL MODULE: external "node:fs"
 var external_node_fs_ = __webpack_require__(73024);
@@ -13417,11 +13419,14 @@ const securityReviewPlugin = (0,dist/* defineWardenPlugin */.is)({
 var schema = __webpack_require__(96120);
 // EXTERNAL MODULE: ./src/skills/loader.ts
 var loader = __webpack_require__(34691);
+// EXTERNAL MODULE: ./src/skills/resources.ts
+var resources = __webpack_require__(18771);
 // EXTERNAL MODULE: ./src/utils/exec.ts
 var exec = __webpack_require__(82224);
 // EXTERNAL MODULE: ./src/sdk/offline.ts
 var offline = __webpack_require__(8695);
 ;// CONCATENATED MODULE: ./src/plugins/loader.ts
+
 
 
 
@@ -13592,11 +13597,14 @@ function pluginReviewerTask(trigger, options) {
 }
 /**
  * Stand-in skill for a plugin trigger, for code that keys on a skill, such as
- * the incremental fingerprint. The plugin package and version are keyed
- * separately, so the prompt is empty.
+ * the incremental fingerprint. The package and version are keyed separately.
+ * Bundled plugins have no version of their own, so the prompt carries a hash
+ * of the plugin's `skills/` tree: editing a shipped skill starts a new
+ * baseline, the way editing a SKILL.md skill does.
  */
-function pluginSkillIdentity(name) {
-    return { name, description: `Warden plugin ${name}`, prompt: '' };
+function pluginSkillIdentity(name, root) {
+    const prompt = root ? `skills:${(0,resources/* hashFileTree */.J)(root, ['skills'])}` : '';
+    return { name, description: `Warden plugin ${name}`, prompt };
 }
 
 
