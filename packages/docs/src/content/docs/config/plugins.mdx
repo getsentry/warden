@@ -51,8 +51,8 @@ Everything else means what it means on a [skill entry](/config/skills/): `paths`
 
 | Section | Runs |
 |---------|------|
-| `[plugins.security-review]` | the `security-review` skill, on the same hunks as the built-in skill |
-| `[plugins.code-review]` | the `code-review` skill, on the same hunks as the built-in skill |
+| `[plugins.security-review]` | the `security-review` skill, skipping test, fixture, vendored, migration, and prose files. It reads comment-only changes, because a comment can hold a secret |
+| `[plugins.code-review]` | the `code-review` skill, skipping hunks that change only comments or whitespace |
 
 Each bundled plugin has the name of the skill it runs, so its check run and findings keep their names. Use it in place of a `[[skills]]` entry for that skill, not next to one.
 
