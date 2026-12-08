@@ -293,6 +293,8 @@ export async function reportEvals(
       metadata: {
         repository: env['GITHUB_REPOSITORY'] ?? null,
         result_files: files.length,
+        // Same variable the suite reads; Node runs this file without workspace packages.
+        plugins: env['WARDEN_EVAL_PLUGINS']?.trim() || 'on',
       },
       scenarios: scenarios.map(({ name }) => ({ name })),
     },

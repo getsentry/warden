@@ -40,6 +40,7 @@ packages/
 ├── docs/              # Astro docs site (warden-docs), deployed via Vercel
 ├── evals/             # Private eval package: runner, scenarios, fixtures, test skills
 ├── warden-plugin-api/       # @sentry/warden-plugin-api: plugin contract and defineWardenPlugin
+├── warden-plugin-<name>/    # @sentry/warden-plugin-<name>: first-party plugins (skills plus hooks)
 ```
 
 ## Key Conventions

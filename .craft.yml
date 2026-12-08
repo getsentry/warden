@@ -8,6 +8,14 @@ targets:
     includeNames: /^sentry-warden-plugin-api-\d.*\.tgz$/
     access: public
   - name: npm
+    id: "@sentry/warden-plugin-security-review"
+    includeNames: /^sentry-warden-plugin-security-review-\d.*\.tgz$/
+    access: public
+  - name: npm
+    id: "@sentry/warden-plugin-code-review"
+    includeNames: /^sentry-warden-plugin-code-review-\d.*\.tgz$/
+    access: public
+  - name: npm
     id: "@sentry/warden-service-api"
     includeNames: /^sentry-warden-service-api-\d.*\.tgz$/
     access: public
