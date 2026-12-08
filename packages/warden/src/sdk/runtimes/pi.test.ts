@@ -610,7 +610,7 @@ describe('piRuntime.runSkill', () => {
         expect.stringMatching(/^Budget remaining:\n- this run: no tool turns\n\nYou have reached your 2-turn budget\. Do not call any more tools\./),
       ]);
       // tool_choice and the tool list stay as they were, so the cached prefix still matches.
-      expect(piMocks.streamFunction).toHaveBeenCalledWith(piMocks.model, { messages: [] }, {});
+      expect(piMocks.streamFunction).toHaveBeenCalledWith(piMocks.model, { messages: [] }, { maxTokens: 32_000 });
       expect(piMocks.session.abort).not.toHaveBeenCalled();
       expect(result.result).toMatchObject({
         status: 'success',
@@ -1067,6 +1067,75 @@ describe('piRuntime.runSkill', () => {
     })).rejects.toThrow('Pi runtime model must use provider/model format');
 
     expect(piMocks.modelRuntime.getModel).not.toHaveBeenCalled();
+  });
+
+  describe('runaway model turns', () => {
+    it('caps the output tokens of each skill model request', async () => {
+      piMocks.session.prompt.mockImplementation(async () => {
+        await piMocks.session.agent.streamFunction(piMocks.model, { messages: [] }, { reasoning: 'high' });
+        emitSuccessfulRun();
+      });
+
+      await piRuntime.runSkill(baseSkillRequest());
+
+      expect(piMocks.streamFunction).toHaveBeenCalledWith(piMocks.model, { messages: [] }, {
+        reasoning: 'high', maxTokens: 32_000,
+      });
+    });
+
+    it('reports a response that used the whole cap as truncated when the provider says stop', async () => {
+      // Grok 4.5 reasoned to its limit, wrote one line of plan, and reported
+      // `stop`, which Warden recorded as a clean review (getsentry/warden#653).
+      piMocks.session.prompt.mockImplementation(async () => emitSuccessfulRun(assistantMessage({
+        stopReason: 'stop',
+        content: [{ type: 'text', text: "I'll inspect the changed hook and spec files for any real PII exposure." }],
+        usage: { ...assistantMessage().usage, output: 32_000 },
+      })));
+
+      const { result } = await piRuntime.runSkill(baseSkillRequest());
+
+      expect(result).toMatchObject({
+        status: 'output_limit',
+        errors: [expect.stringContaining('max_tokens=32000')],
+      });
+    });
+
+    it('stops a model turn that runs past its deadline and reports a provider error', async () => {
+      vi.useFakeTimers();
+      try {
+        let promptStarted!: () => void;
+        const started = new Promise<void>((resolve) => { promptStarted = resolve; });
+        let endTurn: (() => void) | undefined;
+        piMocks.session.prompt.mockImplementation(() => new Promise<void>((resolve) => {
+          piMocks.listeners[0]!({ type: 'turn_start' });
+          endTurn = () => {
+            piMocks.listeners[0]!({
+              type: 'message_end',
+              message: assistantMessage({ stopReason: 'aborted', content: [] }),
+            });
+            resolve();
+          };
+          promptStarted();
+        }));
+        piMocks.session.abort.mockImplementationOnce(async () => {
+          endTurn?.();
+          return undefined;
+        });
+
+        const pending = piRuntime.runSkill(baseSkillRequest());
+        await started;
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        const { result } = await pending;
+
+        expect(piMocks.session.abort).toHaveBeenCalledTimes(1);
+        expect(result).toMatchObject({
+          status: 'provider_error',
+          errors: [expect.stringContaining('deadline')],
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
 

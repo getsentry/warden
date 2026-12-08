@@ -366,6 +366,7 @@ export async function analyzeHunk(
       let lastError: unknown;
       // Track accumulated usage across retry attempts for accurate cost reporting
       const accumulatedUsage: UsageStats[] = [];
+      let resampledOutputLimit = false;
 
       for (let attempt = 0; attempt <= retryConfig.maxRetries; attempt++) {
         const circuitReason = options.circuitBreaker?.reason;
@@ -498,6 +499,14 @@ export async function analyzeHunk(
                   ? 'provider_unavailable'
                   : 'sdk_error';
             const failureMessage = `Runtime execution failed: ${errorSummary}`;
+            // A response that runs to the output cap is usually a one-off runaway,
+            // and a fresh sample of the same hunk finishes. Resample once.
+            if (resultMessage.status === 'output_limit' && !resampledOutputLimit && attempt < retryConfig.maxRetries) {
+              resampledOutputLimit = true;
+              emitRetryMetric(skill.name, attempt + 1);
+              callbacks?.onRetry?.(callbacks.lineRange, attempt + 1, retryConfig.maxRetries, failureMessage, 0);
+              continue;
+            }
             // Provider errors are often transient. Retry them like thrown API errors;
             // the last attempt falls through and reports the failure.
             if (failureCode === 'provider_unavailable' && attempt < retryConfig.maxRetries) {
