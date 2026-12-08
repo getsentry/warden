@@ -1,4 +1,49 @@
 # Changelog
+## 0.57.0
+
+### Breaking Changes 🛠
+
+- (plugins) Add the Warden plugin API and rename chunking to slicing by @sentry-junior, @claude and @getsantry in [#617](https://github.com/getsentry/warden/pull/617)
+
+### New Features ✨
+
+#### Evals
+
+- Record agent turns for each eval finding by @dcramer with @sentry-junior in [#623](https://github.com/getsentry/warden/pull/623)
+- Add code-review corpus bench by @dcramer with @sentry-junior in [#614](https://github.com/getsentry/warden/pull/614)
+- Add 37 security corpus bugs and fixed-code controls by @dcramer with @sentry-junior in [#613](https://github.com/getsentry/warden/pull/613)
+- Report scenario metadata as Sentry Evals case attributes by @dcramer with @sentry-junior in [#612](https://github.com/getsentry/warden/pull/612)
+- Add vetted security corpus bugs and severity tiers by @dcramer with @sentry-junior in [#611](https://github.com/getsentry/warden/pull/611)
+- Send eval traces to Sentry and link them from Sentry Evals by @dcramer with @sentry-junior and @getsantry in [#608](https://github.com/getsentry/warden/pull/608)
+
+#### Plugins
+
+- Add warden.decide for typed decisions by @dcramer with @sentry-junior and @claude in [#634](https://github.com/getsentry/warden/pull/634)
+- Load plugins from warden.toml and bundle first-party plugins by @sentry-junior, @claude and @getsantry in [#624](https://github.com/getsentry/warden/pull/624)
+- Add the security-review and code-review plugins by @sentry-junior and @claude in [#628](https://github.com/getsentry/warden/pull/628)
+- Run skills and plugins through one reviewer entry point by @sentry-junior, @claude and @getsantry in [#619](https://github.com/getsentry/warden/pull/619)
+
+#### Other
+
+- (code-review) Structure the code-review skill like security-review by @dcramer with @sentry-junior in [#639](https://github.com/getsentry/warden/pull/639)
+- (sdk) Let agents wrap up within their turn budget by @dcramer with @sentry-junior and @getsantry in [#625](https://github.com/getsentry/warden/pull/625)
+- (telemetry) Record hunk turns and verifier verdicts on spans by @dcramer with @sentry-junior and @getsantry in [#622](https://github.com/getsentry/warden/pull/622)
+
+### Bug Fixes 🐛
+
+- (config) Accept the old chunking config keys with a warning by @dcramer with @sentry-junior and @getsantry in [#656](https://github.com/getsentry/warden/pull/656)
+- (pi) Cap output and time on skill model turns by @dcramer with @sentry-junior and @getsantry in [#654](https://github.com/getsentry/warden/pull/654)
+- (sdk) Keep the hunk system prompt fixed per skill by @dcramer with @sentry-junior and @getsantry in [#626](https://github.com/getsentry/warden/pull/626)
+
+### Documentation 📚
+
+- (benchmarking) Add November 2026 model swap report by @gricha in [#631](https://github.com/getsentry/warden/pull/631)
+- (plugins) Add a page on how plugins work by @sentry-junior in [#629](https://github.com/getsentry/warden/pull/629)
+
+### Internal Changes 🔧
+
+- Relicense from FSL-1.1-ALv2 to Apache-2.0 by @dcramer with @sentry-junior and @getsantry in [#616](https://github.com/getsentry/warden/pull/616)
+
 ## 0.56.0
 
 ### New Features ✨
