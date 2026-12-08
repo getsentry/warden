@@ -536,12 +536,16 @@ describe('runReviewer', () => {
   it('reports agent failures with their real cause and trips the stop switch', async () => {
     const circuitBreaker = { reason: undefined, recordSuccess: vi.fn(), recordFailure: vi.fn() };
     const failure = (status: string) => ({ result: { status, text: '', errors: ['boom'], usage: usage(0) } });
-    runtimeMock.runSkill.mockResolvedValueOnce(failure('aborted')).mockResolvedValueOnce(failure('provider_error'));
+    runtimeMock.runSkill
+      .mockResolvedValueOnce(failure('aborted'))
+      .mockResolvedValueOnce(failure('provider_error'))
+      // Claude enforces maxTurns inside its SDK and has no final answer turn.
+      .mockResolvedValueOnce(failure('turn_limit'));
     const codes: string[] = [];
     const plugin = defineWardenPlugin({
       name: 'agent',
       async review(_pr, warden) {
-        for (let i = 0; i < 2; i++) {
+        for (let i = 0; i < 3; i++) {
           await warden.runAgent('Look').catch((error: { code: string }) => codes.push(error.code));
         }
         return { findings: [] };
@@ -550,7 +554,7 @@ describe('runReviewer', () => {
 
     await runReviewer(plugin, context, { retry: { maxRetries: 0, initialDelayMs: 0, backoffMultiplier: 1, maxDelayMs: 0 }, circuitBreaker: circuitBreaker as never });
 
-    expect(codes).toEqual(['aborted', 'provider_unavailable']);
+    expect(codes).toEqual(['aborted', 'provider_unavailable', 'max_turns']);
     expect(circuitBreaker.recordFailure).toHaveBeenCalledTimes(1);
     expect(circuitBreaker.recordFailure).toHaveBeenCalledWith('provider_unavailable', expect.stringContaining('boom'));
   });

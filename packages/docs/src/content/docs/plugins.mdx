@@ -136,6 +136,7 @@ A plugin returns `{ findings }`, in the same shape skills produce.
 Limits apply where a model is called, so a plugin that never calls one needs none.
 
 - Each agent loop, from `runAgent` or the default `reviewSlice`, stops at `agent.maxTurns` from `warden.toml`. A plugin can ask `runAgent` for fewer turns, never more.
+- Agent loops wrap up on their own. A few turns before the limit, the agent is told it is close and should finish. If it is still calling tools at the limit, it gets one more turn without tools to answer from what it has, and `runAgent` returns that answer. Only when that last turn still calls tools or says nothing does the loop fail with `max_turns`. The agent hears nothing about its budget until then. This needs no setup. On the Claude runtime the SDK enforces the limit itself, so there is no warning or extra turn, and the loop fails with `max_turns`.
 - `ask` and `verify` are single calls. Their cost is recorded like the rest.
 - Warden does not cap a plugin's total cost. A plugin that wants a cost limit takes it as an option and checks `warden.spent()` before its next model call.
 

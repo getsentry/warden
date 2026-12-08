@@ -958,6 +958,60 @@ describe('reviewing one file', () => {
     expect(result.hunkFailures[0]?.message).toContain('max turns reached');
     consoleSpy.mockRestore();
   });
+
+  describe('wrap-up at limits', () => {
+    const skill: SkillDefinition = {
+      name: 'code-review',
+      description: 'Code review.',
+      prompt: 'Return findings as JSON.',
+    };
+
+    function mockFinalTurn(text: string, extraction: { success: false; error: string }) {
+      const runSkill = vi.fn(async () => ({
+        result: {
+          status: 'success',
+          text,
+          errors: [],
+          usage: makeUsage(),
+          numTurns: 31,
+          wrapUp: { stage: 'final_turn', limit: 'turns' },
+        },
+      }));
+      vi.mocked(getRuntime).mockReturnValue({
+        name: 'pi',
+        runSkill,
+        runAuxiliary: vi.fn().mockResolvedValue(extraction),
+        runSynthesis: vi.fn(),
+      } as unknown as Runtime);
+      return runSkill;
+    }
+
+    it('keeps findings returned in the final turn after the limit', async () => {
+      mockFinalTurn(
+        JSON.stringify({ findings: [{ ...makeFinding(1), location: { path: 'src/example.ts', startLine: 1 } }] }),
+        { success: false, error: 'unused' },
+      );
+
+      const result = await reviewPreparedFile(skill, makePreparedFile(), '/tmp/repo', { maxTurns: 30 });
+
+      expect(result.failedHunks).toBe(0);
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0]?.location?.startLine).toBe(1);
+    });
+
+    it('fails the hunk with max_turns when the final turn returns nothing usable', async () => {
+      mockFinalTurn('I ran out of turns before I could finish.', { success: false, error: 'no findings JSON' });
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const result = await reviewPreparedFile(skill, makePreparedFile(), '/tmp/repo', { maxTurns: 30 });
+
+      expect(result.findings).toEqual([]);
+      expect(result.failedHunks).toBe(1);
+      expect(result.failedExtractions).toBe(0);
+      expect(result.hunkFailures[0]?.code).toBe('max_turns');
+      consoleSpy.mockRestore();
+    });
+  });
 });
 
 describe('runSkill', () => {

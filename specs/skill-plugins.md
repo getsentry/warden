@@ -233,12 +233,16 @@ A plugin that never calls a model needs none.
   limit it takes from its own `options`. Warden does not cap a plugin's
   total cost.
 
-getsentry/warden#625 makes the turn limit a budget the agent can see: it
-tells the agent how many turns it has, warns it near the end, and gives it
-a last turn to finish. It works inside the agent runtime, so every agent
-loop above gets it without changes here. A cost limit per agent loop is
-planned on top of getsentry/warden#625, as a sibling of `maxTurns` in the same `agent`
-settings and the same check.
+Every agent loop wraps up at its turn limit without any setup. The agent
+hears nothing about its budget until the limit is near. Then it is warned
+to finish, and if it is still calling tools at the limit, it gets one more
+turn without tools, and that answer is the loop's result. The loop fails with
+`max_turns` only when that last turn still calls tools or returns nothing.
+This lives in the Pi runtime, so `warden.runAgent`, `warden.runSkill`,
+verification, and auxiliary tool loops all get it. The Claude runtime's SDK
+enforces `maxTurns` itself: there is no warning or extra turn, and the loop
+fails with `max_turns`. A cost limit per agent loop can join the same check
+later, as a sibling of `maxTurns` in the same `agent` settings.
 
 ### Schedule runs
 

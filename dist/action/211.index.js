@@ -14131,6 +14131,11 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 // Extract usage from the result, regardless of success/error status
                 const usage = resultMessage.usage;
                 accumulatedUsage.push(usage);
+                // Shows how often a run limit, not the agent, ended a review.
+                const wrapUp = resultMessage.status === 'turn_limit' ? 'exhausted' : resultMessage.wrapUp?.stage;
+                if (wrapUp) {
+                    span.setAttribute('warden.hunk.wrap_up', wrapUp);
+                }
                 // Check if the SDK returned an error result (e.g., max turns, budget exceeded)
                 const isError = resultMessage.status !== 'success';
                 if (isError) {
@@ -14196,6 +14201,41 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
                 }
                 options.circuitBreaker?.recordSuccess();
                 const parseResult = await (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_9__/* .withTraceRecorder */ .gP)(traceRecorder, () => parseHunkOutput(resultMessage, hunkCtx.filename, skill.name, options));
+                // The extra turn after the limit exists to salvage findings. When it
+                // returns nothing usable, fail like a run cut off at the limit.
+                if (resultMessage.wrapUp?.stage === 'final_turn' && parseResult.extractionFailed) {
+                    span.setAttribute('warden.hunk.wrap_up', 'exhausted');
+                    const failureMessage = 'Runtime execution failed: the final turn after the turn limit returned no usable findings';
+                    notifyHunkFailed(callbacks, callbacks?.lineRange ?? lineRange, failureMessage);
+                    return {
+                        findings: [],
+                        usage: (0,_usage_js__WEBPACK_IMPORTED_MODULE_10__/* .aggregateUsage */ .Z$)(accumulatedUsage),
+                        failed: true,
+                        extractionFailed: false,
+                        failureCode: 'max_turns',
+                        failureMessage,
+                        attempts: attempt + 1,
+                        auxiliaryUsage: parseResult.extractionUsage
+                            ? [{
+                                    agent: 'extraction',
+                                    usage: parseResult.extractionUsage,
+                                    model: options.auxiliaryModel,
+                                    runtime: runtimeName,
+                                }]
+                            : undefined,
+                        responseModel: resultMessage.responseModel,
+                        trace: buildHunkTrace({
+                            enabled: options.captureTraces,
+                            span,
+                            filename: hunkCtx.filename,
+                            lineRange,
+                            runtime: runtimeName,
+                            status: 'turn_limit',
+                            result: resultMessage,
+                            traceRecorder,
+                        }),
+                    };
+                }
                 // Filter findings outside hunk line range (defense-in-depth)
                 const hunkRange = (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_1__/* .getHunkLineRange */ .sK)(hunkCtx.hunk);
                 const { filtered, dropped } = filterOutOfRangeFindings(parseResult.findings, hunkRange);
