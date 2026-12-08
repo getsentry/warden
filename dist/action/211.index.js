@@ -235,6 +235,7 @@ async function markSkillCheckBaseline(octokit, checkRunId, externalId, options) 
         repo: options.repo,
         check_run_id: checkRunId,
         external_id: externalId,
+        ...(options.output && { output: options.output }),
     });
 }
 const MAX_CHECK_SUMMARY_BYTES = 65000;
@@ -1269,6 +1270,7 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 /* harmony export */   Bc: () => (/* binding */ incrementalExternalId),
 /* harmony export */   Cv: () => (/* binding */ planIncrementalReview),
 /* harmony export */   D1: () => (/* binding */ incompleteReason),
+/* harmony export */   DX: () => (/* binding */ undeliveredFiles),
 /* harmony export */   GR: () => (/* binding */ feedbackDelivered),
 /* harmony export */   P7: () => (/* binding */ createIncrementalBaselineSource),
 /* harmony export */   SW: () => (/* binding */ hasOpenCarriedComment),
@@ -1276,10 +1278,12 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 /* harmony export */   VI: () => (/* binding */ gateCoveredEverything),
 /* harmony export */   Z5: () => (/* binding */ collectCarriedRanges),
 /* harmony export */   _W: () => (/* binding */ gateScopeMarker),
+/* harmony export */   pL: () => (/* binding */ uncoveredFiles),
+/* harmony export */   qN: () => (/* binding */ withUncoveredMarker),
 /* harmony export */   qw: () => (/* binding */ baselineExternalId),
 /* harmony export */   y3: () => (/* binding */ isOnCarriedHunk)
 /* harmony export */ });
-/* unused harmony exports hunkFingerprint, buildReviewedHunkIndex, gateIncompleteReason */
+/* unused harmony exports hunkFingerprint, buildReviewedHunkIndex, gateIncompleteReason, readUncoveredMarker */
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(77598);
 /* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(96497);
@@ -1334,6 +1338,9 @@ function logIncremental(message, fields) {
         ...(fields.carriedHunkCount !== undefined && {
             'warden.incremental.carried_hunk_count': fields.carriedHunkCount,
         }),
+        ...(fields.uncoveredFileCount !== undefined && {
+            'warden.incremental.uncovered_file_count': fields.uncoveredFileCount,
+        }),
     });
 }
 function sha256(value) {
@@ -1346,11 +1353,11 @@ function hunkFingerprint(filename, lines) {
         end--;
     return sha256(`${filename}\0${lines.slice(0, end).join('\n')}`);
 }
-/** Index every hunk in a set of file patches. */
-function buildReviewedHunkIndex(files) {
+/** Index every hunk in a set of file patches, except files the run did not cover. */
+function buildReviewedHunkIndex(files, uncovered = new Set()) {
     const index = new Map();
     for (const file of files) {
-        if (!file.patch)
+        if (!file.patch || uncovered.has(file.filename))
             continue;
         for (const hunk of (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_1__/* .parsePatch */ .iz)(file.patch)) {
             const key = hunkFingerprint(file.filename, hunk.lines);
@@ -1501,6 +1508,28 @@ function incompleteReason(report) {
     }
     return undefined;
 }
+/**
+ * Files a run did not fully review, or undefined when the gap cannot be tied
+ * to files. Content-based file skips and failed hunks name their file, so the
+ * rest of the run can still be a baseline: the next push reviews those files
+ * again and carries the others. A failed run, skill gate skips, and hunks a
+ * plugin left out of `covered` carry no file, so they leave no baseline.
+ */
+function uncoveredFiles(report) {
+    if (report.error)
+        return undefined;
+    if ((report.hunkGate?.skippedHunks ?? 0) > 0 || (report.plugin?.uncoveredHunks ?? 0) > 0)
+        return undefined;
+    const failures = report.hunkFailures ?? [];
+    if (failures.length < (report.failedHunks ?? 0) + (report.failedExtractions ?? 0))
+        return undefined;
+    const files = new Set(failures.map((failure) => failure.filename));
+    for (const file of report.skippedFiles ?? []) {
+        if (!PATH_ONLY_SKIPS.has(file.reason))
+            files.add(file.filename);
+    }
+    return [...files].sort();
+}
 /** Whether a run analyzed every hunk its gate passed. See `gateIncompleteReason`. */
 function gateCoveredEverything(report) {
     return gateIncompleteReason(report) === undefined;
@@ -1524,13 +1553,63 @@ const UNDELIVERED_SKIPS = new Set([
     'pull_request_changed',
     'review_not_posted',
 ]);
+function undelivered(o) {
+    return o.outcome === 'failed' || (o.outcome === 'skipped' && UNDELIVERED_SKIPS.has(o.skippedReason));
+}
 /**
  * Whether every reportable finding from one trigger reached the PR, either as
  * a new comment or as a match on an existing one. Skipped hunks are never
  * re-reported, so a run whose findings did not reach the PR is not a baseline.
  */
 function feedbackDelivered(observations) {
-    return observations.every((o) => o.outcome !== 'failed' && !(o.outcome === 'skipped' && UNDELIVERED_SKIPS.has(o.skippedReason)));
+    return !observations.some(undelivered);
+}
+/**
+ * Files holding a finding that did not reach the PR, or undefined when such a
+ * finding has no file. Leaving those files out of the baseline makes the next
+ * push review them again, so the finding is found and posted again.
+ */
+function undeliveredFiles(observations) {
+    const files = new Set();
+    for (const o of observations.filter(undelivered)) {
+        const path = o.finding.location?.path;
+        if (!path)
+            return undefined;
+        files.add(path);
+    }
+    return [...files];
+}
+const UNCOVERED_MARKER = /<!-- warden-incremental-uncovered:([A-Za-z0-9+/=]*) -->/;
+/** GitHub caps check run output text at 65535 characters. */
+const MAX_CHECK_TEXT = 65_000;
+/**
+ * Append the files a baseline did not cover to a check's output text, as a
+ * hidden marker the next push reads back. Returns undefined when the marker
+ * does not fit, so the caller records no baseline rather than a wrong one.
+ */
+function withUncoveredMarker(text, files) {
+    const marker = `<!-- warden-incremental-uncovered:${Buffer.from(JSON.stringify(files)).toString('base64')} -->`;
+    const next = text ? `${text.replace(UNCOVERED_MARKER, '').trimEnd()}\n\n${marker}` : marker;
+    return next.length <= MAX_CHECK_TEXT ? next : undefined;
+}
+/**
+ * Files a baseline check did not cover, read from its output text. Empty when
+ * the check has no marker. Undefined when the marker cannot be read, so the
+ * check is not used as a baseline.
+ */
+function readUncoveredMarker(text) {
+    const match = text ? UNCOVERED_MARKER.exec(text) : null;
+    if (!match)
+        return new Set();
+    try {
+        const files = JSON.parse(Buffer.from(match[1] ?? '', 'base64').toString('utf8'));
+        if (!Array.isArray(files) || !files.every((file) => typeof file === 'string'))
+            return undefined;
+        return new Set(files);
+    }
+    catch {
+        return undefined;
+    }
 }
 /** Carried ranges from all reports, tagged with the skill that carried them. */
 function collectCarriedRanges(reports) {
@@ -1578,7 +1657,7 @@ function baselineKey(externalId, app) {
 function createIncrementalBaselineSource(octokit, options) {
     const warn = options.warn ?? ((message) => console.warn(message));
     let baselineShas;
-    const indexes = new Map();
+    const diffs = new Map();
     /** Marked checks by key, or undefined when the checks could not be read. */
     const findBaselineShas = async () => {
         const found = new Map();
@@ -1614,7 +1693,10 @@ function createIncrementalBaselineSource(octokit, options) {
                         continue;
                     if (check.conclusion !== 'success' && check.conclusion !== 'neutral')
                         continue;
-                    found.set(key, { sha, rank });
+                    const uncovered = readUncoveredMarker(check.output?.text);
+                    if (!uncovered)
+                        continue;
+                    found.set(key, { sha, rank, uncovered });
                 }
             }
         }
@@ -1624,7 +1706,7 @@ function createIncrementalBaselineSource(octokit, options) {
         }
         return found;
     };
-    const loadIndex = async (sha) => {
+    const loadDiff = async (sha) => {
         try {
             // Three-dot compare yields the PR diff as it stood at `sha`. Files are
             // returned with the first page; per_page only limits the commit list.
@@ -1634,7 +1716,7 @@ function createIncrementalBaselineSource(octokit, options) {
                 basehead: `${options.baseSha}...${sha}`,
                 per_page: 1,
             });
-            return buildReviewedHunkIndex(data.files ?? []);
+            return (data.files ?? []).map((file) => ({ filename: file.filename, patch: file.patch }));
         }
         catch (error) {
             warn(`Incremental review: could not load the diff at ${sha.slice(0, 7)}, reviewing the full PR: ${error}`);
@@ -1647,16 +1729,18 @@ function createIncrementalBaselineSource(octokit, options) {
             const found = await baselineShas;
             if (!found)
                 return { reason: 'checks_unreadable' };
-            const sha = found.get(baselineKey(externalId, trustedApp))?.sha;
-            if (!sha)
+            const marked = found.get(baselineKey(externalId, trustedApp));
+            if (!marked)
                 return { reason: 'no_matching_check' };
-            let index = indexes.get(sha);
-            if (!index) {
-                index = loadIndex(sha);
-                indexes.set(sha, index);
+            let diff = diffs.get(marked.sha);
+            if (!diff) {
+                diff = loadDiff(marked.sha);
+                diffs.set(marked.sha, diff);
             }
-            const reviewed = await index;
-            return reviewed ? { baseline: { sha, reviewed } } : { reason: 'diff_unreadable' };
+            const files = await diff;
+            if (!files)
+                return { reason: 'diff_unreadable' };
+            return { baseline: { sha: marked.sha, reviewed: buildReviewedHunkIndex(files, marked.uncovered) } };
         },
         async lastCoveredSha(marker, trustedApp) {
             if (!marker.startsWith(SCOPE_ID_PREFIX))
@@ -2856,17 +2940,25 @@ async function executeTrigger(trigger, deps) {
             // without recording them as failed, so an aborted run is never a baseline.
             const aborted = deps.abortController?.signal.aborted ?? false;
             if (incremental) {
+                // A partial run can still be a baseline that leaves out the files it
+                // missed. Push-scoped gates also read the baseline as full coverage,
+                // so their runs must cover everything.
+                const uncovered = aborted || gateScope ? undefined : (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .uncoveredFiles */ .pL)(report);
                 const reason = aborted
                     ? { code: 'run_stopped', message: 'the run was stopped early' }
-                    : (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .incompleteReason */ .D1)(report);
+                    : uncovered ? undefined : (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .incompleteReason */ .D1)(report);
                 report.incremental = {
                     ...incremental.review,
                     complete: reason === undefined,
                     ...(reason && { incompleteReason: reason.code }),
+                    ...(uncovered?.length && { uncoveredFiles: uncovered }),
                 };
+                // stdout: workflow commands, not Sentry logs. Report mode logs the final outcome.
                 if (reason) {
-                    // stdout: a workflow command, not a Sentry log. Report mode logs the final outcome.
                     console.log(`::notice::${trigger.name}: not recorded for the next push because ${reason.message}. The next push reviews these hunks again`);
+                }
+                else if (uncovered?.length) {
+                    console.log(`::notice::${trigger.name}: ${uncovered.length} file(s) were not fully reviewed. The next push reviews them again`);
                 }
             }
             if (gateScope) {
@@ -4079,15 +4171,28 @@ async function recordIncrementalBaseline(octokit, context, result, observations)
         notSaved('findings requested changes', 'requested_changes');
         return;
     }
-    if (!(0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .feedbackDelivered */ .GR)(observations)) {
+    // A baseline that leaves files out only works for the incremental marker.
+    // A gate scope marker means the whole PR was covered.
+    const partial = externalId === incremental?.externalId && !report.gateScope;
+    const missed = partial ? (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .undeliveredFiles */ .DX)(observations) : (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .feedbackDelivered */ .GR)(observations) ? [] : undefined;
+    if (!missed) {
         notSaved('some findings did not reach the PR', 'findings_not_delivered');
         return;
     }
+    const uncovered = [...new Set([...(incremental?.uncoveredFiles ?? []), ...missed])].sort();
+    const repo = { owner: context.repository.owner, repo: context.repository.name };
     try {
-        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .markSkillCheckBaseline */ .Y9)(octokit, result.checkRunId, externalId, {
-            owner: context.repository.owner,
-            repo: context.repository.name,
-        });
+        let output;
+        if (partial && uncovered.length > 0) {
+            const { data } = await octokit.checks.get({ ...repo, check_run_id: result.checkRunId });
+            const text = (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .withUncoveredMarker */ .qN)(data.output.text, uncovered);
+            if (!text) {
+                notSaved(`${uncovered.length} files were not reviewed, too many to record`, 'too_many_uncovered_files');
+                return;
+            }
+            output = { title: data.output.title ?? result.skillName, summary: data.output.summary ?? '', text };
+        }
+        await (0,_checks_manager_js__WEBPACK_IMPORTED_MODULE_21__/* .markSkillCheckBaseline */ .Y9)(octokit, result.checkRunId, externalId, { ...repo, output });
     }
     catch (error) {
         _sentry_js__WEBPACK_IMPORTED_MODULE_2__/* .Sentry.captureException */ .sQ.captureException(error, { tags: { operation: 'mark_incremental_baseline' } });
@@ -4098,7 +4203,12 @@ async function recordIncrementalBaseline(octokit, context, result, observations)
     if (!incremental)
         return;
     if (externalId === incremental.externalId) {
-        (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .logIncremental */ .Tq)('saved for the next push', { ...fields, outcome: 'saved' });
+        const except = uncovered.length > 0 ? `, except ${uncovered.length} file(s) the next push reviews again` : '';
+        (0,_incremental_js__WEBPACK_IMPORTED_MODULE_16__/* .logIncremental */ .Tq)(`saved for the next push${except}`, {
+            ...fields,
+            outcome: 'saved',
+            uncoveredFileCount: uncovered.length,
+        });
     }
     else {
         // Only the gate scope was recorded, not the incremental baseline.

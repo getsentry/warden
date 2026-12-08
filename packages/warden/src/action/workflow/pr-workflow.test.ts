@@ -135,6 +135,7 @@ import { clearSkillsCache } from '../../skills/loader.js';
 import { AsyncWorkQueue } from '../../utils/index.js';
 import { buildFindingsOutput } from '../../reporting/output.js';
 import { Sentry } from '../../sentry.js';
+import { readUncoveredMarker } from '../incremental.js';
 
 // Type the mocks
 const mockRunSkillTask = vi.mocked(runSkillTask);
@@ -207,6 +208,7 @@ function createMockOctokit(options: MockOctokitOptions = {}): Octokit {
         })
       ),
       update: vi.fn(() => Promise.resolve({ data: {} })),
+      get: vi.fn(() => Promise.resolve({ data: { output: { title: 'Check title', summary: 'Check summary', text: null } } })),
     },
     apps: {
       getAuthenticated: vi.fn(() => Promise.resolve({ data: { slug: 'warden' } })),
@@ -1447,6 +1449,44 @@ describe('runPRWorkflow', () => {
         'warden.trigger.name': 'test-skill',
         'warden.incremental.outcome': 'not_saved',
         'warden.incremental.reason': 'file_skipped',
+      }));
+      info.mockRestore();
+    });
+
+    it('report mode saves a partial baseline that names the files it left out', async () => {
+      const report = createSkillReport({
+        skippedFiles: [{ filename: 'src/big.ts', reason: 'limit:file_lines' }],
+        incremental: {
+          externalId: 'warden-incremental:v1:abc',
+          carriedRanges: [],
+          complete: true,
+          uncoveredFiles: ['src/big.ts'],
+        },
+      });
+      const findingsFile = writeFindingsArtifact([report], [
+        { triggerName: 'test-skill', skillName: 'test-skill', report },
+      ]);
+      const info = vi.spyOn(Sentry.logger, 'info');
+
+      try {
+        await runPRWorkflow(
+          mockOctokit,
+          createDefaultInputs({ mode: 'report', findingsFile }),
+          'pull_request',
+          EVENT_PAYLOAD_PATH,
+          FIXTURES_DIR
+        );
+      } finally {
+        rmSync(dirname(findingsFile), { recursive: true, force: true });
+      }
+
+      const marked = vi.mocked(mockOctokit.checks.update).mock.calls
+        .map(([args]) => args)
+        .find((args) => args?.external_id === 'warden-incremental:v1:abc');
+      expect(readUncoveredMarker(marked?.output?.text)).toEqual(new Set(['src/big.ts']));
+      expect(info).toHaveBeenCalledWith('Incremental review', expect.objectContaining({
+        'warden.incremental.outcome': 'saved',
+        'warden.incremental.uncovered_file_count': 1,
       }));
       info.mockRestore();
     });
@@ -2727,9 +2767,27 @@ describe('runPRWorkflow', () => {
       );
     });
 
-    it('records no baseline when the review with its findings fails to post', async () => {
+    it('leaves the files of findings that failed to post out of the baseline', async () => {
+      // Regression: one undelivered finding used to drop the baseline for every file.
       const report = createSkillReport({
         findings: [createFinding()],
+        incremental: { externalId: 'warden-incremental:v1:abc', carriedRanges: [], complete: true },
+      });
+      mockRunSkillTask.mockResolvedValue({ name: 'test-trigger', report });
+      vi.mocked(mockOctokit.pulls.createReview).mockRejectedValue(new Error('Bad review credentials'));
+
+      await runPRWorkflow(mockOctokit, createDefaultInputs(), 'pull_request', EVENT_PAYLOAD_PATH, FIXTURES_DIR);
+
+      const marked = vi.mocked(mockOctokit.checks.update).mock.calls
+        .map(([args]) => args)
+        .find((args) => args?.external_id === 'warden-incremental:v1:abc');
+      expect(readUncoveredMarker(marked?.output?.text)).toEqual(new Set(['src/test.ts']));
+      expect(marked?.output).toEqual(expect.objectContaining({ title: 'Check title', summary: 'Check summary' }));
+    });
+
+    it('records no baseline when a finding with no file fails to post', async () => {
+      const report = createSkillReport({
+        findings: [createFinding({ location: undefined })],
         incremental: { externalId: 'warden-incremental:v1:abc', carriedRanges: [], complete: true },
       });
       mockRunSkillTask.mockResolvedValue({ name: 'test-trigger', report });

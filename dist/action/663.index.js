@@ -3501,6 +3501,8 @@ const IncrementalReviewSchema = zod__WEBPACK_IMPORTED_MODULE_0__/* .object */ .I
     complete: zod__WEBPACK_IMPORTED_MODULE_0__/* .boolean */ .zMY(),
     /** Stable code for why an incomplete run is no baseline, such as `file_skipped`. */
     incompleteReason: zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP().optional(),
+    /** Files a complete run did not review, left out of the baseline so the next push reviews them. */
+    uncoveredFiles: zod__WEBPACK_IMPORTED_MODULE_0__/* .array */ .YOg(zod__WEBPACK_IMPORTED_MODULE_0__/* .string */ .YjP()).optional(),
 });
 /**
  * Gate coverage for one run of a skill whose hunk gate is scoped to recent

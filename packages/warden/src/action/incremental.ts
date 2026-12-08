@@ -60,7 +60,7 @@ export interface IncrementalPlan {
   hunkCount: number;
 }
 
-/** A baseline commit and the hunks its PR diff contained. */
+/** A baseline commit and the hunks of its PR diff that its run reviewed. */
 export interface IncrementalBaseline {
   sha: string;
   reviewed: ReviewedHunkIndex;
@@ -111,6 +111,8 @@ export interface IncrementalLogFields {
   baselineSha?: string;
   hunkCount?: number;
   carriedHunkCount?: number;
+  /** Files a saved baseline left out because the run did not review them. */
+  uncoveredFileCount?: number;
 }
 
 /**
@@ -131,6 +133,9 @@ export function logIncremental(message: string, fields: IncrementalLogFields): v
     ...(fields.carriedHunkCount !== undefined && {
       'warden.incremental.carried_hunk_count': fields.carriedHunkCount,
     }),
+    ...(fields.uncoveredFileCount !== undefined && {
+      'warden.incremental.uncovered_file_count': fields.uncoveredFileCount,
+    }),
   });
 }
 
@@ -145,13 +150,14 @@ export function hunkFingerprint(filename: string, lines: readonly string[]): str
   return sha256(`${filename}\0${lines.slice(0, end).join('\n')}`);
 }
 
-/** Index every hunk in a set of file patches. */
+/** Index every hunk in a set of file patches, except files the run did not cover. */
 export function buildReviewedHunkIndex(
-  files: readonly Pick<FileChange, 'filename' | 'patch'>[]
+  files: readonly Pick<FileChange, 'filename' | 'patch'>[],
+  uncovered: ReadonlySet<string> = new Set()
 ): ReviewedHunkIndex {
   const index = new Map<string, number>();
   for (const file of files) {
-    if (!file.patch) continue;
+    if (!file.patch || uncovered.has(file.filename)) continue;
     for (const hunk of parsePatch(file.patch)) {
       const key = hunkFingerprint(file.filename, hunk.lines);
       index.set(key, (index.get(key) ?? 0) + 1);
@@ -343,6 +349,25 @@ export function incompleteReason(report: SkillReport): IncompleteReason | undefi
   return undefined;
 }
 
+/**
+ * Files a run did not fully review, or undefined when the gap cannot be tied
+ * to files. Content-based file skips and failed hunks name their file, so the
+ * rest of the run can still be a baseline: the next push reviews those files
+ * again and carries the others. A failed run, skill gate skips, and hunks a
+ * plugin left out of `covered` carry no file, so they leave no baseline.
+ */
+export function uncoveredFiles(report: SkillReport): string[] | undefined {
+  if (report.error) return undefined;
+  if ((report.hunkGate?.skippedHunks ?? 0) > 0 || (report.plugin?.uncoveredHunks ?? 0) > 0) return undefined;
+  const failures = report.hunkFailures ?? [];
+  if (failures.length < (report.failedHunks ?? 0) + (report.failedExtractions ?? 0)) return undefined;
+  const files = new Set(failures.map((failure) => failure.filename));
+  for (const file of report.skippedFiles ?? []) {
+    if (!PATH_ONLY_SKIPS.has(file.reason)) files.add(file.filename);
+  }
+  return [...files].sort();
+}
+
 /** Whether a run analyzed every hunk its gate passed. See `gateIncompleteReason`. */
 export function gateCoveredEverything(report: SkillReport): boolean {
   return gateIncompleteReason(report) === undefined;
@@ -368,15 +393,65 @@ const UNDELIVERED_SKIPS: ReadonlySet<SkippedReason> = new Set([
   'review_not_posted',
 ]);
 
+function undelivered(o: FindingObservation): boolean {
+  return o.outcome === 'failed' || (o.outcome === 'skipped' && UNDELIVERED_SKIPS.has(o.skippedReason));
+}
+
 /**
  * Whether every reportable finding from one trigger reached the PR, either as
  * a new comment or as a match on an existing one. Skipped hunks are never
  * re-reported, so a run whose findings did not reach the PR is not a baseline.
  */
 export function feedbackDelivered(observations: readonly FindingObservation[]): boolean {
-  return observations.every(
-    (o) => o.outcome !== 'failed' && !(o.outcome === 'skipped' && UNDELIVERED_SKIPS.has(o.skippedReason))
-  );
+  return !observations.some(undelivered);
+}
+
+/**
+ * Files holding a finding that did not reach the PR, or undefined when such a
+ * finding has no file. Leaving those files out of the baseline makes the next
+ * push review them again, so the finding is found and posted again.
+ */
+export function undeliveredFiles(observations: readonly FindingObservation[]): string[] | undefined {
+  const files = new Set<string>();
+  for (const o of observations.filter(undelivered)) {
+    const path = o.finding.location?.path;
+    if (!path) return undefined;
+    files.add(path);
+  }
+  return [...files];
+}
+
+const UNCOVERED_MARKER = /<!-- warden-incremental-uncovered:([A-Za-z0-9+/=]*) -->/;
+
+/** GitHub caps check run output text at 65535 characters. */
+const MAX_CHECK_TEXT = 65_000;
+
+/**
+ * Append the files a baseline did not cover to a check's output text, as a
+ * hidden marker the next push reads back. Returns undefined when the marker
+ * does not fit, so the caller records no baseline rather than a wrong one.
+ */
+export function withUncoveredMarker(text: string | null | undefined, files: readonly string[]): string | undefined {
+  const marker = `<!-- warden-incremental-uncovered:${Buffer.from(JSON.stringify(files)).toString('base64')} -->`;
+  const next = text ? `${text.replace(UNCOVERED_MARKER, '').trimEnd()}\n\n${marker}` : marker;
+  return next.length <= MAX_CHECK_TEXT ? next : undefined;
+}
+
+/**
+ * Files a baseline check did not cover, read from its output text. Empty when
+ * the check has no marker. Undefined when the marker cannot be read, so the
+ * check is not used as a baseline.
+ */
+export function readUncoveredMarker(text: string | null | undefined): Set<string> | undefined {
+  const match = text ? UNCOVERED_MARKER.exec(text) : null;
+  if (!match) return new Set();
+  try {
+    const files: unknown = JSON.parse(Buffer.from(match[1] ?? '', 'base64').toString('utf8'));
+    if (!Array.isArray(files) || !files.every((file) => typeof file === 'string')) return undefined;
+    return new Set(files);
+  } catch {
+    return undefined;
+  }
 }
 
 /** A carried hunk range tagged with the skill that skipped it. */
@@ -437,6 +512,8 @@ function baselineKey(externalId: string, app: string): string {
 interface MarkedCommit {
   sha: string;
   rank: number;
+  /** Files the run behind the check did not review. */
+  uncovered: ReadonlySet<string>;
 }
 
 interface BaselineSourceOptions {
@@ -459,7 +536,7 @@ export function createIncrementalBaselineSource(
 ): PullRequestCheckHistory {
   const warn = options.warn ?? ((message: string) => console.warn(message));
   let baselineShas: Promise<Map<string, MarkedCommit> | undefined> | undefined;
-  const indexes = new Map<string, Promise<ReviewedHunkIndex | undefined>>();
+  const diffs = new Map<string, Promise<Pick<FileChange, 'filename' | 'patch'>[] | undefined>>();
 
   /** Marked checks by key, or undefined when the checks could not be read. */
   const findBaselineShas = async (): Promise<Map<string, MarkedCommit> | undefined> => {
@@ -493,7 +570,9 @@ export function createIncrementalBaselineSource(
           if (found.has(key)) continue;
           if (!check.name.startsWith('warden: ') || check.status !== 'completed') continue;
           if (check.conclusion !== 'success' && check.conclusion !== 'neutral') continue;
-          found.set(key, { sha, rank });
+          const uncovered = readUncoveredMarker(check.output?.text);
+          if (!uncovered) continue;
+          found.set(key, { sha, rank, uncovered });
         }
       }
     } catch (error) {
@@ -503,7 +582,7 @@ export function createIncrementalBaselineSource(
     return found;
   };
 
-  const loadIndex = async (sha: string): Promise<ReviewedHunkIndex | undefined> => {
+  const loadDiff = async (sha: string): Promise<Pick<FileChange, 'filename' | 'patch'>[] | undefined> => {
     try {
       // Three-dot compare yields the PR diff as it stood at `sha`. Files are
       // returned with the first page; per_page only limits the commit list.
@@ -513,7 +592,7 @@ export function createIncrementalBaselineSource(
         basehead: `${options.baseSha}...${sha}`,
         per_page: 1,
       });
-      return buildReviewedHunkIndex(data.files ?? []);
+      return (data.files ?? []).map((file) => ({ filename: file.filename, patch: file.patch }));
     } catch (error) {
       warn(`Incremental review: could not load the diff at ${sha.slice(0, 7)}, reviewing the full PR: ${error}`);
       return undefined;
@@ -525,16 +604,17 @@ export function createIncrementalBaselineSource(
       baselineShas ??= findBaselineShas();
       const found = await baselineShas;
       if (!found) return { reason: 'checks_unreadable' };
-      const sha = found.get(baselineKey(externalId, trustedApp))?.sha;
-      if (!sha) return { reason: 'no_matching_check' };
+      const marked = found.get(baselineKey(externalId, trustedApp));
+      if (!marked) return { reason: 'no_matching_check' };
 
-      let index = indexes.get(sha);
-      if (!index) {
-        index = loadIndex(sha);
-        indexes.set(sha, index);
+      let diff = diffs.get(marked.sha);
+      if (!diff) {
+        diff = loadDiff(marked.sha);
+        diffs.set(marked.sha, diff);
       }
-      const reviewed = await index;
-      return reviewed ? { baseline: { sha, reviewed } } : { reason: 'diff_unreadable' };
+      const files = await diff;
+      if (!files) return { reason: 'diff_unreadable' };
+      return { baseline: { sha: marked.sha, reviewed: buildReviewedHunkIndex(files, marked.uncovered) } };
     },
 
     async lastCoveredSha(marker, trustedApp) {

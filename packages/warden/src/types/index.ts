@@ -387,6 +387,8 @@ export const IncrementalReviewSchema = z.object({
   complete: z.boolean(),
   /** Stable code for why an incomplete run is no baseline, such as `file_skipped`. */
   incompleteReason: z.string().optional(),
+  /** Files a complete run did not review, left out of the baseline so the next push reviews them. */
+  uncoveredFiles: z.array(z.string()).optional(),
 });
 export type IncrementalReview = z.infer<typeof IncrementalReviewSchema>;
 

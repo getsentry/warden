@@ -246,7 +246,7 @@ describe('executeTrigger', () => {
     it('records why an incomplete run is no baseline, for report mode to log', async () => {
       vi.mocked(runSkillTask).mockResolvedValue({
         name: 'test-trigger',
-        report: { ...createReport(), skippedFiles: [{ filename: 'src/big.ts', reason: 'limit:file_lines' }] },
+        report: { ...createReport(), hunkGate: { skippedHunks: 2, pushScoped: false } },
       });
 
       const result = await executeTrigger(incrementalTrigger, {
@@ -257,8 +257,28 @@ describe('executeTrigger', () => {
 
       expect(result.report?.incremental).toEqual(expect.objectContaining({
         complete: false,
-        incompleteReason: 'file_skipped',
+        incompleteReason: 'gate_skipped_hunks',
       }));
+    });
+
+    it('records a run that skipped one oversized file as a baseline without that file', async () => {
+      // Regression: one file over maxFileLines kept every run on the PR from saving a baseline.
+      vi.mocked(runSkillTask).mockResolvedValue({
+        name: 'test-trigger',
+        report: { ...createReport(), skippedFiles: [{ filename: 'src/big.ts', reason: 'limit:file_lines' }] },
+      });
+
+      const result = await executeTrigger(incrementalTrigger, {
+        ...mockDeps,
+        context: incrementalContext,
+        incremental: { baselineFor: async () => ({ reason: 'no_matching_check' as const }) },
+      });
+
+      expect(result.report?.incremental).toEqual(expect.objectContaining({
+        complete: true,
+        uncoveredFiles: ['src/big.ts'],
+      }));
+      expect(result.report?.incremental?.incompleteReason).toBeUndefined();
     });
 
     it('reviews the full PR and still records a baseline when none exists', async () => {

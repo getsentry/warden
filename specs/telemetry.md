@@ -462,13 +462,17 @@ gets the same line in plain text.
 | `warden.incremental.baseline_sha` | string | `matched` |
 | `warden.incremental.hunk_count` | number | `matched`: hunks in the current PR diff |
 | `warden.incremental.carried_hunk_count` | number | `matched`: hunks skipped as already reviewed |
+| `warden.incremental.uncovered_file_count` | number | `saved`: files left out of the baseline for the next push to review again |
 
 Reasons: `no_incremental_app`, `skill_unresolved` (disabled);
 `no_matching_check`, `checks_unreadable`, `diff_unreadable` (no baseline);
 `run_failed`, `run_stopped`, `hunks_failed`, `extractions_failed`,
 `file_skipped`, `gate_skipped_hunks`, `uncovered_hunks`, `no_check_run`,
 `check_failed`, `requested_changes`, `findings_not_delivered`,
-`write_failed` (not saved).
+`too_many_uncovered_files`, `write_failed` (not saved). A run that skipped
+files or failed hunks with a known file is `saved` with an uncovered file
+count, so `file_skipped`, `hunks_failed`, and `extractions_failed` mostly come
+from skills with a push-scoped gate.
 
 ---
 

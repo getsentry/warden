@@ -835,6 +835,12 @@
             },
             "incompleteReason": {
               "type": "string"
+            },
+            "uncoveredFiles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [

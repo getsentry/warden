@@ -15,6 +15,10 @@ import {
   incrementalExternalId,
   isOnCarriedHunk,
   planIncrementalReview,
+  readUncoveredMarker,
+  uncoveredFiles,
+  undeliveredFiles,
+  withUncoveredMarker,
 } from './incremental.js';
 
 const AUTH_PATCH = [
@@ -331,6 +335,71 @@ describe('isOnCarriedHunk', () => {
   });
 });
 
+describe('uncoveredFiles', () => {
+  it('names the files a partial run did not review', () => {
+    // Regression: one file over the line limit kept every run on a PR from being a baseline.
+    expect(uncoveredFiles(report({ skippedFiles: [{ filename: 'src/big.ts', reason: 'limit:file_lines' }] })))
+      .toEqual(['src/big.ts']);
+    expect(uncoveredFiles(report({
+      failedHunks: 1,
+      failedExtractions: 1,
+      hunkFailures: [
+        { type: 'analysis', filename: 'src/b.ts', lineRange: '1-4', code: 'unknown', message: 'timeout' },
+        { type: 'extraction', filename: 'src/a.ts', lineRange: '9-12', code: 'unknown', message: 'bad json' },
+      ],
+      skippedFiles: [
+        { filename: 'src/schema.ts', reason: 'ignored:generated' },
+        { filename: 'pnpm-lock.yaml', reason: 'ignored:builtin' },
+      ],
+    }))).toEqual(['src/a.ts', 'src/b.ts', 'src/schema.ts']);
+    expect(uncoveredFiles(report())).toEqual([]);
+  });
+
+  it('gives up when the gap is not tied to files', () => {
+    expect(uncoveredFiles(report({ error: { code: 'unknown', message: 'boom' } } as Partial<SkillReport>))).toBeUndefined();
+    expect(uncoveredFiles(report({ hunkGate: { skippedHunks: 1, pushScoped: false } }))).toBeUndefined();
+    expect(uncoveredFiles(report({ plugin: { name: 'security', droppedFindings: 0, uncoveredHunks: 1 } }))).toBeUndefined();
+    // A failure count with no per-hunk detail cannot say which file to review again.
+    expect(uncoveredFiles(report({ failedHunks: 1 }))).toBeUndefined();
+  });
+});
+
+describe('undeliveredFiles', () => {
+  const finding = { id: 'f', severity: 'medium' as const, title: 't', description: 'd' };
+  const at = (path: string) => ({ ...finding, location: { path, startLine: 3 } });
+
+  it('names files whose findings did not reach the PR', () => {
+    expect(undeliveredFiles([
+      { outcome: 'posted', finding: at('src/ok.ts') },
+      { outcome: 'failed', finding: at('src/a.ts') },
+      { outcome: 'skipped', finding: at('src/b.ts'), skippedReason: 'max_findings' },
+    ])).toEqual(['src/a.ts', 'src/b.ts']);
+  });
+
+  it('gives up when an undelivered finding has no file', () => {
+    expect(undeliveredFiles([{ outcome: 'skipped', finding, skippedReason: 'review_not_posted' }])).toBeUndefined();
+  });
+});
+
+describe('uncovered marker', () => {
+  it('round-trips through check output text and keeps existing text', () => {
+    const text = withUncoveredMarker('Details', ['src/big.ts', 'src/a b.ts']);
+    expect(text).toMatch(/^Details\n\n<!-- warden-incremental-uncovered:/);
+    expect(readUncoveredMarker(text)).toEqual(new Set(['src/big.ts', 'src/a b.ts']));
+    expect(readUncoveredMarker(withUncoveredMarker(text, ['src/c.ts']))).toEqual(new Set(['src/c.ts']));
+  });
+
+  it('reads no marker as nothing left out and a corrupt marker as unusable', () => {
+    expect(readUncoveredMarker(null)).toEqual(new Set());
+    expect(readUncoveredMarker('<!-- warden-incremental-uncovered:bm90IGpzb24= -->')).toBeUndefined();
+  });
+
+  it('refuses a marker that does not fit in a check', () => {
+    const files = Array.from({ length: 3000 }, (_, i) => `src/generated/module-${i}/index.ts`);
+    expect(withUncoveredMarker(null, files)).toBeUndefined();
+  });
+});
+
 describe('feedbackDelivered', () => {
   const finding = { id: 'f', severity: 'medium' as const, title: 't', description: 'd' };
 
@@ -522,6 +591,34 @@ describe('createIncrementalBaselineSource', () => {
       expect(compareCommitsWithBasehead).toHaveBeenCalledWith(expect.objectContaining({ basehead: 'c1...head' }));
       expect(changes).toEqual(expect.objectContaining({ beforeSha: 'c1', files: [expect.objectContaining({ filename: 'src/auth.ts' })] }));
     });
+  });
+
+  it('leaves files the baseline run did not review out of its index', async () => {
+    const { octokit } = mockOctokit({
+      c3: [checkRun({ output: { text: withUncoveredMarker(null, ['src/auth.ts']) } })],
+      c2: [checkRun({ external_id: 'warden-incremental:v1:other' })],
+    });
+    const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
+
+    const [own, other] = await Promise.all([
+      source.baselineFor(externalId, trustedApp),
+      source.baselineFor('warden-incremental:v1:other', trustedApp),
+    ]);
+
+    expect(own.baseline?.sha).toBe('c3');
+    expect(own.baseline?.reviewed.size).toBe(0);
+    // Another skill's baseline on a commit with the same diff keeps its own coverage.
+    expect(other.baseline?.reviewed.size).toBe(2);
+  });
+
+  it('skips a baseline whose uncovered marker cannot be read', async () => {
+    const { octokit } = mockOctokit({
+      c3: [checkRun({ output: { text: '<!-- warden-incremental-uncovered:bm90IGpzb24= -->' } })],
+      c2: [checkRun()],
+    });
+    const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
+
+    expect((await source.baselineFor(externalId, trustedApp)).baseline?.sha).toBe('c2');
   });
 
   it('fails open when the baseline diff cannot be loaded', async () => {

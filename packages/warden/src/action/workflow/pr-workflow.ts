@@ -58,6 +58,8 @@ import {
   feedbackDelivered,
   hasOpenCarriedComment,
   isOnCarriedHunk,
+  undeliveredFiles,
+  withUncoveredMarker,
   type PullRequestCheckHistory,
   type SkillCarriedRange,
 } from '../incremental.js';
@@ -86,6 +88,7 @@ import {
   determineCoreConclusion,
   determineConclusion,
   type CheckOptions,
+  type CheckRunOutput,
   type CoreCheckSummaryData,
 } from '../checks/manager.js';
 import {
@@ -788,15 +791,28 @@ async function recordIncrementalBaseline(
     notSaved('findings requested changes', 'requested_changes');
     return;
   }
-  if (!feedbackDelivered(observations)) {
+  // A baseline that leaves files out only works for the incremental marker.
+  // A gate scope marker means the whole PR was covered.
+  const partial = externalId === incremental?.externalId && !report.gateScope;
+  const missed = partial ? undeliveredFiles(observations) : feedbackDelivered(observations) ? [] : undefined;
+  if (!missed) {
     notSaved('some findings did not reach the PR', 'findings_not_delivered');
     return;
   }
+  const uncovered = [...new Set([...(incremental?.uncoveredFiles ?? []), ...missed])].sort();
+  const repo = { owner: context.repository.owner, repo: context.repository.name };
   try {
-    await markSkillCheckBaseline(octokit, result.checkRunId, externalId, {
-      owner: context.repository.owner,
-      repo: context.repository.name,
-    });
+    let output: CheckRunOutput | undefined;
+    if (partial && uncovered.length > 0) {
+      const { data } = await octokit.checks.get({ ...repo, check_run_id: result.checkRunId });
+      const text = withUncoveredMarker(data.output.text, uncovered);
+      if (!text) {
+        notSaved(`${uncovered.length} files were not reviewed, too many to record`, 'too_many_uncovered_files');
+        return;
+      }
+      output = { title: data.output.title ?? result.skillName, summary: data.output.summary ?? '', text };
+    }
+    await markSkillCheckBaseline(octokit, result.checkRunId, externalId, { ...repo, output });
   } catch (error) {
     Sentry.captureException(error, { tags: { operation: 'mark_incremental_baseline' } });
     warnAction(`Failed to record incremental baseline for ${result.triggerName}: ${error}`);
@@ -805,7 +821,12 @@ async function recordIncrementalBaseline(
   }
   if (!incremental) return;
   if (externalId === incremental.externalId) {
-    logIncremental('saved for the next push', { ...fields, outcome: 'saved' });
+    const except = uncovered.length > 0 ? `, except ${uncovered.length} file(s) the next push reviews again` : '';
+    logIncremental(`saved for the next push${except}`, {
+      ...fields,
+      outcome: 'saved',
+      uncoveredFileCount: uncovered.length,
+    });
   } else {
     // Only the gate scope was recorded, not the incremental baseline.
     notSaved('the run did not review every hunk', incompleteCode);

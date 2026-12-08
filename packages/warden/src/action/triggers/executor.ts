@@ -45,6 +45,7 @@ import {
   incrementalExternalId,
   logIncremental,
   planIncrementalReview,
+  uncoveredFiles,
   type IncompleteReason,
   type GateScopeSource,
   type IncrementalBaselineSource,
@@ -312,17 +313,24 @@ export async function executeTrigger(
         // without recording them as failed, so an aborted run is never a baseline.
         const aborted = deps.abortController?.signal.aborted ?? false;
         if (incremental) {
+          // A partial run can still be a baseline that leaves out the files it
+          // missed. Push-scoped gates also read the baseline as full coverage,
+          // so their runs must cover everything.
+          const uncovered = aborted || gateScope ? undefined : uncoveredFiles(report);
           const reason: IncompleteReason | undefined = aborted
             ? { code: 'run_stopped', message: 'the run was stopped early' }
-            : incompleteReason(report);
+            : uncovered ? undefined : incompleteReason(report);
           report.incremental = {
             ...incremental.review,
             complete: reason === undefined,
             ...(reason && { incompleteReason: reason.code }),
+            ...(uncovered?.length && { uncoveredFiles: uncovered }),
           };
+          // stdout: workflow commands, not Sentry logs. Report mode logs the final outcome.
           if (reason) {
-            // stdout: a workflow command, not a Sentry log. Report mode logs the final outcome.
             console.log(`::notice::${trigger.name}: not recorded for the next push because ${reason.message}. The next push reviews these hunks again`);
+          } else if (uncovered?.length) {
+            console.log(`::notice::${trigger.name}: ${uncovered.length} file(s) were not fully reviewed. The next push reviews them again`);
           }
         }
         if (gateScope) {
