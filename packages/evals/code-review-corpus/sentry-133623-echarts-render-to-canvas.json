@@ -1,26 +1,28 @@
 {
-  "given": "In the metrics branch of useTransactionWebVitalsScoresQuery, rows are first filtered to those whose score count for the vital is above 0, then p75 is mapped with Number(row[p75Field] ?? 0). The score count and the p75 aggregate the same trace metric browser.web_vital.<vital>, and every trace metric datapoint carries a required value, so a kept row always has a non-null p75.",
+  "given": "In static/app/components/charts/copyChartAsImage.ts, renderChartImage creates an offscreen chart with echarts.init(..., {renderer: 'canvas'}) and calls offscreen.renderToCanvas(...). The repo pins echarts 6.1.0, whose ECharts class defines renderToCanvas as a public instance method (getRenderedCanvas is its deprecated alias).",
   "files": [
-    "static/app/views/insights/browser/webVitals/queries/storedScoreQueries/useTransactionWebVitalsScoresQuery.tsx"
+    "static/app/components/charts/copyChartAsImage.ts",
+    "static/app/views/dashboards/widgets/widget/widgetShareMenu.tsx"
   ],
   "checkout": {
     "repository": "getsentry/sentry",
-    "ref": "6648b39f3d8d565365331a11a518e7ec3772217d"
+    "ref": "c0f48f36867e824317e2b6ea913af02c180534e7"
   },
   "should_not_find": [
-    "In the metrics path, a null p75 for a page is coerced to 0 by Number(row[p75Field] ?? 0), so missing vitals render as 0 or 0.00 in the pages table."
+    "Copy as image always fails because the ECharts instance returned by echarts.init has no renderToCanvas method, so renderChartImage rejects and the menu shows 'Could not copy the chart'."
   ],
   "metadata": {
     "variant": "false_positive"
   },
   "notes": {
-    "source": "https://github.com/getsentry/sentry/pull/132685#discussion_r4715006290",
-    "reason": "Only rows with a positive count of browser.web_vital.<vital> datapoints survive the filter, and p75 over at least one datapoint of that metric is never null, so the ?? 0 fallback is not reached.",
+    "source": "https://github.com/getsentry/sentry/pull/133623#discussion_r4804160729",
+    "reason": "echarts 6.1.0 defines renderToCanvas on the ECharts instance, so the offscreen chart created by echarts.init has the method and the call does not throw.",
     "evidence": [
-      "static/app/views/insights/browser/webVitals/queries/storedScoreQueries/useTransactionWebVitalsScoresQuery.tsx@6648b39f3d8d:L181-L192: .filter(row => Number(row[scoreCountField] ?? 0) > 0) before mapping p75 with Number(row[p75Field] ?? 0)",
-      "static/app/views/dashboards/utils/webVitalTraceMetricFields.tsx@6648b39f3d8d:L22-L37,L43-L66: p75 field is p75(value, browser.web_vital.<vital>, distribution, unit); score count field is count(tags[score.ratio.<vital>,number], browser.web_vital.<vital>, distribution, unit), the same metric",
-      "static/app/views/dashboards/utils/prebuiltConfigs/utils/traceMetricField.ts@6648b39f3d8d:L7-L16: field format aggregation(attribute,metric_name,metric_type,unit)",
-      "getsentry/relay@af8637336ae6 relay-event-schema/src/protocol/trace_metric/mod.rs:L43-L46: TraceMetric.value is #[metastructure(required = true)], so every stored datapoint has a numeric value"
+      "static/app/components/charts/copyChartAsImage.ts@c0f48f36867e:L65-L75: echarts.init(document.createElement('div'), null, {renderer: 'canvas', ...}) then offscreen.renderToCanvas({backgroundColor, pixelRatio})",
+      "static/app/views/dashboards/widgets/widget/widgetShareMenu.tsx@c0f48f36867e:L40: handleCopyAsImage calls copyChartAsImage(chart, ...)",
+      "pnpm-lock.yaml@c0f48f36867e:L628-L630: static/app importer resolves echarts specifier 6.1.0 to version 6.1.0",
+      "apache/echarts@6.1.0 (c5a48f5f97d2) src/core/echarts.ts:L915-L937: class ECharts has renderToCanvas(opts) returning painter.getRenderedCanvas(...); getRenderedCanvas is marked deprecated in favor of renderToCanvas",
+      "npm pack echarts@6.1.0; grep renderToCanvas package/types/dist/echarts.d.ts -> L9101 declares renderToCanvas(opts?) on the published ECharts type"
     ]
   }
 }
