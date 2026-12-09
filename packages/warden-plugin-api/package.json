@@ -1,6 +1,6 @@
 {
   "name": "@sentry/warden-plugin-api",
-  "version": "0.57.0",
+  "version": "0.58.0",
   "description": "Types and helpers for Warden plugins",
   "type": "module",
   "main": "dist/index.js",

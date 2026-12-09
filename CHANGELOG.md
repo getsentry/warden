@@ -1,4 +1,10 @@
 # Changelog
+## 0.58.0
+
+### Bug Fixes 🐛
+
+- (incremental) Keep review baselines across pushes, rebases and releases by @dcramer with @sentry-junior in [#643](https://github.com/getsentry/warden/pull/643)
+
 ## 0.57.0
 
 ### Breaking Changes 🛠

@@ -1,6 +1,6 @@
 {
   "name": "@sentry/warden-plugin-security-review",
-  "version": "0.57.0",
+  "version": "0.58.0",
   "description": "Warden security-review plugin: the security-review skill as a Warden reviewer",
   "type": "module",
   "main": "dist/index.js",
