@@ -18,7 +18,8 @@
       "@sentry/warden": ["../warden/src/index.ts"],
       "@sentry/warden-plugin-api": ["../warden-plugin-api/src/index.ts"],
       "@sentry/warden-plugin-code-review": ["../warden-plugin-code-review/src/index.ts"],
-      "@sentry/warden-plugin-security-review": ["../warden-plugin-security-review/src/index.ts"]
+      "@sentry/warden-plugin-security-review": ["../warden-plugin-security-review/src/index.ts"],
+      "@sentry/warden-plugin-security-review-orchestrated": ["../warden-plugin-security-review-orchestrated/src/index.ts"]
     },
     "types": ["node", "vitest"]
   },

@@ -10,6 +10,7 @@ export default defineConfig({
       '@sentry/warden-plugin-api': fileURLToPath(new URL('../warden-plugin-api/src/index.ts', import.meta.url)),
       '@sentry/warden-plugin-code-review': fileURLToPath(new URL('../warden-plugin-code-review/src/index.ts', import.meta.url)),
       '@sentry/warden-plugin-security-review': fileURLToPath(new URL('../warden-plugin-security-review/src/index.ts', import.meta.url)),
+      '@sentry/warden-plugin-security-review-orchestrated': fileURLToPath(new URL('../warden-plugin-security-review-orchestrated/src/index.ts', import.meta.url)),
     },
   },
   test: {

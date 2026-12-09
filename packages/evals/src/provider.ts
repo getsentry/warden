@@ -15,11 +15,20 @@ const EVAL_EFFORT_ENV = 'WARDEN_EVAL_EFFORT';
 /** Env var for auxiliary call effort, like `[defaults.auxiliary] effort`. */
 const EVAL_AUXILIARY_EFFORT_ENV = 'WARDEN_EVAL_AUXILIARY_EFFORT';
 
-/** Env var for A/B runs of the same commit: `on` (default) registers Warden plugins, `off` runs built-in skills. */
+/**
+ * Env var for A/B runs of the same commit: `on` (default) registers Warden
+ * plugins, `off` runs built-in skills, and `orchestrated` runs the
+ * experimental orchestrated security-review plugin.
+ */
 const EVAL_PLUGINS_ENV = 'WARDEN_EVAL_PLUGINS';
 
 /** Judge model used when no eval model is configured. */
 export const DEFAULT_JUDGE_MODEL = 'anthropic/claude-sonnet-4-6';
+
+/** Which reviewer the evals run. See `WARDEN_EVAL_PLUGINS`. */
+export type EvalPluginsMode = 'on' | 'off' | 'orchestrated';
+
+const EVAL_PLUGINS_MODES: readonly EvalPluginsMode[] = ['on', 'off', 'orchestrated'];
 
 export interface EvalProviderConfig {
   /** Anthropic key for Warden's legacy `apiKey` option. Empty when unset. */
@@ -39,8 +48,8 @@ export interface EvalProviderConfig {
   auxiliaryEffort?: Effort;
   /** Pi model selector for the LLM judge. */
   judgeModel: string;
-  /** Whether evals register Warden plugins instead of running built-in skills. */
-  plugins: boolean;
+  /** Whether evals register Warden plugins, run built-in skills, or run the orchestrated variant. */
+  plugins: EvalPluginsMode;
   /** Whether live evals have a configured model or Anthropic key to run with. */
   enabled: boolean;
 }
@@ -69,12 +78,13 @@ function readEffort(env: NodeJS.ProcessEnv, name: string): Effort | undefined {
 }
 
 /** Read `WARDEN_EVAL_PLUGINS`. Unset means on. */
-function readEvalPlugins(env: NodeJS.ProcessEnv): boolean {
+function readEvalPlugins(env: NodeJS.ProcessEnv): EvalPluginsMode {
   const value = env[EVAL_PLUGINS_ENV]?.trim() || 'on';
-  if (value !== 'on' && value !== 'off') {
-    throw new Error(`${EVAL_PLUGINS_ENV} must be on or off, got ${value}`);
+  const mode = EVAL_PLUGINS_MODES.find((option) => option === value);
+  if (!mode) {
+    throw new Error(`${EVAL_PLUGINS_ENV} must be ${EVAL_PLUGINS_MODES.join(', ')}, got ${value}`);
   }
-  return value === 'on';
+  return mode;
 }
 
 /**

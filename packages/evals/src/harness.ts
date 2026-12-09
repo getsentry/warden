@@ -32,6 +32,8 @@ export const WardenEvalOutputSchema = z.object({
   findingTurns: z.array(z.number().int().nonnegative().nullable()).optional(),
   failedHunks: z.number().int().nonnegative().optional(),
   failedExtractions: z.number().int().nonnegative().optional(),
+  /** Hunks a plugin reviewer left out of `covered`, so they were not reviewed. */
+  uncoveredHunks: z.number().int().nonnegative().optional(),
   hunkFailures: z.array(HunkFailureSchema).optional(),
 });
 export type WardenEvalOutput = z.infer<typeof WardenEvalOutputSchema>;
@@ -83,6 +85,7 @@ function reportToOutput(name: string, report: SkillReport): WardenEvalOutput {
     findingTurns: findingTurns(report.findings, report.traces),
     failedHunks: report.failedHunks,
     failedExtractions: report.failedExtractions,
+    ...(report.plugin?.uncoveredHunks ? { uncoveredHunks: report.plugin.uncoveredHunks } : {}),
     hunkFailures: report.hunkFailures,
   };
 }
