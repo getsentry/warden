@@ -164,15 +164,13 @@ inputs; the findings file does not store a copy of `warden.toml`.
 
 ## Incremental Review
 
-By default, every push re-reviews every hunk in the pull request. Set
-`incremental = true` in `warden.toml` to have a skill review only hunks that
-changed since its last clean run on the same pull request. Like `failCheck`, it
-can be set in `[defaults]`, per skill, or per trigger, so each skill picks its
-own mode.
+Once `incrementalApp` is set, each skill reviews only hunks that changed since
+its last clean run on the same pull request. Without it, every push re-reviews
+every hunk. Set `incremental = false` to turn it off. Like `failCheck`, it can be
+set in `[defaults]`, per skill, or per trigger, so each skill picks its own mode.
 
 ```toml title="warden.toml"
 [defaults]
-incremental = true
 incrementalApp = "my-warden-app"
 
 [[skills]]
@@ -190,8 +188,8 @@ run step uses to write Warden's checks (see
 app, so look-alike checks from other apps cannot make it skip hunks. Use an app
 that only Warden uses. `github-actions` is not accepted: any workflow on the
 pull request, including one its author adds, can write checks as
-`github-actions`. Without a usable `incrementalApp`, Warden warns and reviews
-the full PR. With a base config, repo-defined skills inherit the base `incremental` and
+`github-actions`. Without a usable `incrementalApp`, Warden reviews the full PR,
+and warns if a skill sets `incremental = true`. With a base config, repo-defined skills inherit the base `incremental` and
 `incrementalApp` defaults. A repo can set `incremental = false` in its own
 `[defaults]`, skill, or trigger to opt its skills out, but it cannot change the
 mode of skills the base config defines.
@@ -243,6 +241,10 @@ change is not reviewed again. Skipped hunks do not count against scan limits.
 
 Warden falls back to a full review when:
 
+- the pull request was just marked ready for review, so a draft gets one full
+  pass when it leaves draft
+- the pull request has the `warden: full-review` label; remove it to go back to
+  incremental review
 - no earlier commit has a matching check, for example on the first push, after
   a config or skill change, or after the pull request is retargeted to another
   base branch

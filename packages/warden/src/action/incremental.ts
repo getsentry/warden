@@ -82,6 +82,9 @@ const REVIEW_EPOCH = 2;
 /** Fingerprints of files whose whole PR change a run reviewed. See `fileFingerprint`. */
 export type ReviewedFileIndex = ReadonlyMap<string, number>;
 
+/** Pull request label that makes every skill review the whole PR while the label is on. */
+export const FULL_REVIEW_LABEL = 'warden: full-review';
+
 /** Reporting policy that changes what a carried-forward finding means. */
 export interface IncrementalPolicy {
   failOn?: string;

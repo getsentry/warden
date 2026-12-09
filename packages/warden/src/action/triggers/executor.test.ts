@@ -230,6 +230,26 @@ describe('executeTrigger', () => {
       info.mockRestore();
     });
 
+    it.each([
+      ['the PR was just marked ready for review', { action: 'ready_for_review' }, undefined],
+      ['the PR has the full-review label', {}, ['warden: full-review']],
+    ])('reviews the full PR and still records a baseline when %s', async (_name, event, labels) => {
+      vi.mocked(runSkillTask).mockResolvedValue({ name: 'test-trigger', report: createReport() });
+      const baselineFor = vi.fn();
+      const context: EventContext = {
+        ...incrementalContext,
+        ...event,
+        pullRequest: { ...incrementalContext.pullRequest!, ...(labels && { labels }) },
+      };
+
+      const result = await executeTrigger(incrementalTrigger, { ...mockDeps, context, incremental: { baselineFor } });
+
+      expect(baselineFor).not.toHaveBeenCalled();
+      const runnerOptions = vi.mocked(runSkillTask).mock.calls[0]?.[0].runnerOptions;
+      expect(runnerOptions?.skipHunks?.size ?? 0).toBe(0);
+      expect(result.report?.incremental?.externalId).toMatch(/^warden-incremental:v1:/);
+    });
+
     it('logs why no baseline was found', async () => {
       vi.mocked(runSkillTask).mockResolvedValue({ name: 'test-trigger', report: createReport() });
       const info = vi.spyOn(Sentry.logger, 'info');

@@ -57,7 +57,7 @@ and runtime defaults live under [Models and Runtimes](/config/models/).
       <code>incremental</code>
       <span class="sentry-property-meta">boolean</span>
     </dt>
-    <dd>Skip hunks that an earlier clean run on the same pull request already reviewed. GitHub Action pull request runs only. Needs <code>defaults.incrementalApp</code>. See <a href="/github/workflow/#incremental-review">Incremental Review</a>. Default: <code>false</code>.</dd>
+    <dd>Skip hunks that an earlier clean run on the same pull request already reviewed. GitHub Action pull request runs only. Needs <code>defaults.incrementalApp</code>. See <a href="/github/workflow/#incremental-review">Incremental Review</a>. Default: <code>true</code> when <code>defaults.incrementalApp</code> is set, <code>false</code> otherwise.</dd>
   </div>
 </dl>
 

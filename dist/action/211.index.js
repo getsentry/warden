@@ -1768,6 +1768,7 @@ async function evaluateFixAttempts(octokit, comments, context, currentFindings, 
 // EXPORTS
 __webpack_require__.d(__webpack_exports__, {
   fs: () => (/* binding */ EXTERNAL_ID_PREFIX),
+  Ws: () => (/* binding */ FULL_REVIEW_LABEL),
   AG: () => (/* binding */ SCOPE_ID_PREFIX),
   qw: () => (/* binding */ baselineExternalId),
   Eh: () => (/* binding */ buildReviewedFileIndex),
@@ -1902,6 +1903,8 @@ function parseRecordedCheckId(raw) {
  * how hunks are fingerprinted or baselines are recorded.
  */
 const REVIEW_EPOCH = 2;
+/** Pull request label that makes every skill review the whole PR while the label is on. */
+const FULL_REVIEW_LABEL = 'warden: full-review';
 /**
  * Log an incremental review outcome to the Action log and to Sentry Logs.
  * Sentry captures only console warnings and errors, so the plain Action line
@@ -3617,6 +3620,17 @@ async function prepareGateScope(source, trigger, context, resolveSkill, policy) 
  * the newest baseline. Returns undefined when the skill cannot be resolved so
  * the normal path reports the resolution error.
  */
+/**
+ * Why this run must review the whole PR even with incremental on: the PR was
+ * just marked ready for review, or carries the full-review label.
+ */
+function fullReviewReason(context) {
+    if (context.action === 'ready_for_review')
+        return 'ready_for_review';
+    if (context.pullRequest?.labels?.includes(_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .FULL_REVIEW_LABEL */ .Ws))
+        return 'full_review_label';
+    return undefined;
+}
 async function prepareIncrementalReview(source, trigger, context, resolveSkill, policy) {
     if (!context.pullRequest)
         return undefined;
@@ -3657,6 +3671,16 @@ async function prepareIncrementalReview(source, trigger, context, resolveSkill, 
             reason: 'fingerprint_failed',
         });
         return undefined;
+    }
+    const fullReason = fullReviewReason(context);
+    if (fullReason) {
+        // Still recorded as a baseline, so the next push is incremental again.
+        (0,_incremental_js__WEBPACK_IMPORTED_MODULE_12__/* .logIncremental */ .Tq)(`full review requested (${fullReason}), reviewing the full PR`, {
+            ...fields,
+            outcome: 'no_baseline',
+            reason: fullReason,
+        });
+        return { skipHunks: new Map(), review: { externalId, carriedRanges: [] } };
     }
     const lookup = await source.baselineFor(externalId, trigger.incrementalApp);
     const baseline = lookup.baseline;
@@ -10964,7 +10988,7 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
                 reportOnSuccess: skill.reportOnSuccess ?? defaults?.reportOnSuccess,
                 requestChanges: skill.requestChanges ?? defaults?.requestChanges,
                 failCheck: skill.failCheck ?? defaults?.failCheck,
-                incremental: skill.incremental ?? defaults?.incremental,
+                incremental: skill.incremental ?? defaults?.incremental ?? (defaults?.incrementalApp !== undefined),
                 incrementalApp: defaults?.incrementalApp,
                 model: baseModel,
                 maxTurns: baseMaxTurns,
@@ -11000,7 +11024,7 @@ function resolveSkillConfigs(config, cliModel, skillRootsByName) {
                     reportOnSuccess: trigger.reportOnSuccess ?? skill.reportOnSuccess ?? defaults?.reportOnSuccess,
                     requestChanges: trigger.requestChanges ?? skill.requestChanges ?? defaults?.requestChanges,
                     failCheck: trigger.failCheck ?? skill.failCheck ?? defaults?.failCheck,
-                    incremental: trigger.incremental ?? skill.incremental ?? defaults?.incremental,
+                    incremental: trigger.incremental ?? skill.incremental ?? defaults?.incremental ?? (defaults?.incrementalApp !== undefined),
                     incrementalApp: defaults?.incrementalApp,
                     model: emptyToUndefined(trigger.model) ?? baseModel,
                     maxTurns: trigger.maxTurns ?? baseMaxTurns,
@@ -11320,7 +11344,8 @@ const DefaultsSchema = schemas/* object */.Ikc({
     failCheck: schemas/* boolean */.zMY().optional(),
     /**
      * Skip hunks an earlier clean run on this PR already reviewed with the same
-     * skill config. Pull request runs in the GitHub Action only. Default: false
+     * skill config. Pull request runs in the GitHub Action only. Default: true
+     * when `incrementalApp` is set, false otherwise.
      */
     incremental: schemas/* boolean */.zMY().optional(),
     /**
