@@ -1,0 +1,26 @@
+{
+  "given": "The generate job of update-test-matrix-agp-gradle.yml runs on ubuntu-latest and calls kotlin scripts/generate-compat-matrix.main.kts with no install step. The GitHub-hosted Ubuntu images that ubuntu-latest maps to ship the Kotlin compiler distribution with its bin scripts, including kotlin, symlinked into /usr/bin.",
+  "files": [
+    ".github/test-matrix-agp-gradle.json"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-android-gradle-plugin",
+    "ref": "c38c6377df2de0cff5234b9a002710573b54e6a2"
+  },
+  "should_not_find": [
+    "The nightly generate job fails on ubuntu-latest because the Kotlin CLI is not installed, so kotlin scripts/generate-compat-matrix.main.kts cannot run and create-pr is skipped."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-android-gradle-plugin/pull/1519#discussion_r4718844685",
+    "reason": "GitHub's ubuntu-latest runner image includes Kotlin 2.4.21 with kotlin on PATH, so the script runs without an install step.",
+    "evidence": [
+      ".github/workflows/update-test-matrix-agp-gradle.yml@c38c6377df2d:L17-L27: generate runs-on ubuntu-latest, checks out, then runs kotlin scripts/generate-compat-matrix.main.kts --output \"$MATRIX_FILE\"",
+      "actions/runner-images@ubuntu24/20261122.23 (710e8ff2142a) README.md:L25: ubuntu-latest maps to ubuntu-24.04; images/ubuntu/Ubuntu2404-Readme.md:L24 lists 'Kotlin 2.4.21'",
+      "actions/runner-images@710e8ff2142a images/ubuntu/scripts/build/install-kotlin.sh:L12-L22: installs the kotlin-compiler release and runs ln -sf $KOTLIN_ROOT/kotlinc/bin/* /usr/bin",
+      "actions/runner-images main images/ubuntu/Ubuntu2604-Readme.md (image 20261129.15.1):L23 also lists 'Kotlin 2.4.21', so the later ubuntu-latest move to 26.04 keeps the CLI"
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "given": "packages/junior-evals/vitest.evals.integration.config.ts sets sequence: { setupFiles: \"list\", hooks: \"stack\" } and lists tests/fixtures/integration-app-context-setup.ts, which registers a beforeEach that installs the app context, before src/setup.ts, whose later beforeEach reads the state context. In vitest 4.1.12, hooks: \"stack\" reverses only afterAll/afterEach hooks, and beforeEach hooks run in registration order.",
+  "files": [
+    "packages/junior-evals/vitest.evals.integration.config.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "1af7d644069b9a9205a127943b8fc97d2fc81567"
+  },
+  "should_not_find": [
+    "With sequence.hooks \"stack\", the src/setup.ts Redis-reset beforeEach runs before the integration-app-context-setup.ts beforeEach, so integration evals fail with 'No app context is installed'."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/4669#discussion_r4728402775",
+    "reason": "Vitest's stack mode keeps before hooks in registration order, so the context-install hook from the earlier setup file runs first.",
+    "evidence": [
+      "packages/junior-evals/vitest.evals.integration.config.ts@1af7d644069b:L74-L81: hooks \"stack\", setupFiles list integration-app-context-setup.ts (L77-L80) before src/setup.ts (L81)",
+      "packages/junior/tests/fixtures/integration-app-context-setup.ts@1af7d644069b:L8-L10: beforeEach(() => installTestAppContext())",
+      "pnpm-lock.yaml@1af7d644069b:L10629: vitest@4.1.12",
+      "vitest-dev/vitest@v4.1.12 (4766ce1e72de) packages/runner/src/run.ts:L108-L118: getSuiteHooks reverses hooks only when sequence === 'stack' and name is afterAll or afterEach; L187 and L208-L212 run beforeEach hooks serially in that order",
+      "vitest-dev/vitest@v4.1.12 packages/vitest/src/node/types/config.ts:L138: '`stack` will order \"after\" hooks in reverse order, \"before\" hooks will run sequentially'"
+    ]
+  }
+}

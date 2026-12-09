@@ -1,0 +1,26 @@
+{
+  "given": "In packages/cli/src/lib/db/auth.ts, setAuthToken takes options?: SetAuthTokenOptions, stores const reauthorizeId = options?.accountId, and inside the withDbSpan callback reads options.host only in the branch where reauthorizeId is truthy. options is a parameter that is never reassigned, so TypeScript's aliased condition narrowing (4.4+) narrows it to SetAuthTokenOptions in that branch and tsc accepts the access under strict mode.",
+  "files": [
+    "packages/cli/src/lib/db/auth.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/toolkit",
+    "ref": "fe484b4b12f15d77de7c6de1c2c36f0d5591435a"
+  },
+  "should_not_find": [
+    "options.host in the reauthorizeId branch of setAuthToken fails tsc --noEmit under strictNullChecks, because a truthiness check on the separate const reauthorizeId = options?.accountId does not narrow the optional options parameter."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/toolkit/pull/2249#discussion_r4566794821",
+    "reason": "A truthy check on a const alias of options?.accountId narrows the never-reassigned parameter options to non-undefined, so options.host typechecks.",
+    "evidence": [
+      "packages/cli/src/lib/db/auth.ts@fe484b4b12f1:L687-L694: setAuthToken(token, expiresIn?, newRefreshToken?, options?: SetAuthTokenOptions) declares const reauthorizeId = options?.accountId; options is never reassigned in the function",
+      "packages/cli/src/lib/db/auth.ts@fe484b4b12f1:L713-L717: const existing = reauthorizeId ? findAccountToReauthorize(reauthorizeId, options.host) : options?.newAccount ? undefined : findAccountToReplace(options?.host)",
+      "pnpm-workspace.yaml@fe484b4b12f1:L101 and packages/cli/tsconfig.json@fe484b4b12f1:L15,L25: TypeScript catalog ^5.9.3 (pnpm-lock typescript@5.9.3) with strict and strictNullChecks true",
+      "Local repro: a minimal copy of the pattern (optional options parameter, const alias, ternary inside a callback) passes `npx tsc --noEmit --strict t.ts` with typescript@5.9.3 (exit 0); changing const reauthorizeId to let gives error TS18048 'options' is possibly 'undefined'"
+    ]
+  }
+}

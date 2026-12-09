@@ -1,0 +1,25 @@
+{
+  "given": "In src/Sentry.Bindings.Cocoa/Sentry.Bindings.Cocoa.csproj, _EnsureSupportedCocoaMajor sets _SentryCocoaMajor with Regex::Match(ReadAllText(...), `(?<=MARKETING_VERSION\\s*=\\s*)\\d+`).Value, quoting the pattern in backticks. MSBuild property functions accept backticks as string delimiters alongside single and double quotes and strip them from the argument.",
+  "files": [
+    "src/Sentry.Bindings.Cocoa/Sentry.Bindings.Cocoa.csproj"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-dotnet",
+    "ref": "c0f85dcd10509d22be2b18ca8cb9e843bb514c50"
+  },
+  "should_not_find": [
+    "MSBuild property-function strings only accept ' or \" delimiters, so the backtick-quoted regex never matches MARKETING_VERSION, _SentryCocoaMajor stays empty, and _EnsureSupportedCocoaMajor always fails the macOS build."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-dotnet/pull/5960#discussion_r4620852870",
+    "reason": "MSBuild treats backticks as string delimiters in property-function arguments, so the pattern matches and extracts the major version.",
+    "evidence": [
+      "src/Sentry.Bindings.Cocoa/Sentry.Bindings.Cocoa.csproj@c0f85dcd1050:L79-L88: _EnsureSupportedCocoaMajor computes _SentryCocoaMajor with the backtick-quoted Regex::Match pattern and errors if it is empty",
+      "dotnet/msbuild@5533949cab5b src/Build/Evaluation/Expander.cs:L498 scans ', `, and \" as quote characters; L559-L561 trims surrounding backticks from an argument",
+      "Local repro: dotnet SDK 10.0.405 (MSBuild 18.9.25.57119), a target with the same Regex::Match expression over a file containing 'MARKETING_VERSION = 9.35.0' prints major=[9]"
+    ]
+  }
+}

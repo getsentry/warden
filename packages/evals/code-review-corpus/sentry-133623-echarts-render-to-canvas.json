@@ -1,0 +1,28 @@
+{
+  "given": "In static/app/components/charts/copyChartAsImage.ts, renderChartImage creates an offscreen chart with echarts.init(..., {renderer: 'canvas'}) and calls offscreen.renderToCanvas(...). The repo pins echarts 6.1.0, whose ECharts class defines renderToCanvas as a public instance method (getRenderedCanvas is its deprecated alias).",
+  "files": [
+    "static/app/components/charts/copyChartAsImage.ts",
+    "static/app/views/dashboards/widgets/widget/widgetShareMenu.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "c0f48f36867e824317e2b6ea913af02c180534e7"
+  },
+  "should_not_find": [
+    "Copy as image always fails because the ECharts instance returned by echarts.init has no renderToCanvas method, so renderChartImage rejects and the menu shows 'Could not copy the chart'."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133623#discussion_r4804160729",
+    "reason": "echarts 6.1.0 defines renderToCanvas on the ECharts instance, so the offscreen chart created by echarts.init has the method and the call does not throw.",
+    "evidence": [
+      "static/app/components/charts/copyChartAsImage.ts@c0f48f36867e:L65-L75: echarts.init(document.createElement('div'), null, {renderer: 'canvas', ...}) then offscreen.renderToCanvas({backgroundColor, pixelRatio})",
+      "static/app/views/dashboards/widgets/widget/widgetShareMenu.tsx@c0f48f36867e:L40: handleCopyAsImage calls copyChartAsImage(chart, ...)",
+      "pnpm-lock.yaml@c0f48f36867e:L628-L630: static/app importer resolves echarts specifier 6.1.0 to version 6.1.0",
+      "apache/echarts@6.1.0 (c5a48f5f97d2) src/core/echarts.ts:L915-L937: class ECharts has renderToCanvas(opts) returning painter.getRenderedCanvas(...); getRenderedCanvas is marked deprecated in favor of renderToCanvas",
+      "npm pack echarts@6.1.0; grep renderToCanvas package/types/dist/echarts.d.ts -> L9101 declares renderToCanvas(opts?) on the published ECharts type"
+    ]
+  }
+}

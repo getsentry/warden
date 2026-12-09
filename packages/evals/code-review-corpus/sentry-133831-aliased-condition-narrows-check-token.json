@@ -1,0 +1,27 @@
+{
+  "given": "In static/oxlint/eslintPluginScraps/src/ast/extractor/index.ts, checkToken is an optional callback destructured from the createStyleVisitors parameter and never reassigned. checkValue stores const token = checkToken && findTokenReference(node) and calls checkToken(property, token) inside if (token). TypeScript 4.4+ aliased-condition narrowing inlines the const initializer, so the truthy branch also narrows checkToken to defined.",
+  "files": [
+    "static/oxlint/eslintPluginScraps/src/ast/extractor/index.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "31d5876038aec66e98dc6548ccb81b9465bf31da"
+  },
+  "should_not_find": [
+    "checkToken(property, token) inside if (token) is a strict-nullness type error that fails pnpm typecheck, because const token = checkToken && findTokenReference(node) does not narrow checkToken."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133831#discussion_r4832490128",
+    "reason": "token is a const alias of checkToken && ..., and TypeScript narrows checkToken through it, so the call type-checks.",
+    "evidence": [
+      "static/oxlint/eslintPluginScraps/src/ast/extractor/index.ts@31d5876038ae:L42-L45: createStyleVisitors destructures {token: checkToken, staticValue: checkStatic}; checkToken is never reassigned",
+      "static/oxlint/eslintPluginScraps/src/ast/extractor/index.ts@31d5876038ae:L113-L119: const token = checkToken && findTokenReference(node); if (token) { checkToken(property, token); }",
+      "package.json@31d5876038ae:L130: typescript is npm:@typescript/typescript6@6.0.2",
+      "Local repro with @typescript/typescript6@6.0.2, tsc --strict --noEmit on a copy of the function: exit 0; changing const token to let token gives TS2722 'Cannot invoke an object which is possibly undefined'",
+      "The typescript check run on getsentry/sentry@31d5876038ae concluded success: https://github.com/getsentry/sentry/actions/runs/47919618342/job/146978969899"
+    ]
+  }
+}

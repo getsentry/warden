@@ -1,0 +1,25 @@
+{
+  "given": "findBasePr in dev-packages/size-limit-gh-action/index.mjs tries candidates [mergedBaseSha, ...second parents] and calls listPullRequestsAssociatedWithCommit for each. GitHub does not associate a PR with its own test-merge commit, so the mergedBaseSha candidate returns no PRs and the loop returns the second parent, which is the base PR head that workflow runs are indexed by.",
+  "files": [
+    "dev-packages/size-limit-gh-action/index.mjs"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-javascript",
+    "ref": "2f15f3578dbddd0819a754d2fc8ff5b098feab35"
+  },
+  "should_not_find": [
+    "On GitHub stacks findBasePr matches the base PR on its test-merge SHA and returns that merge commit, so waitForSizeCheck and getArtifactForCommit look up runs by a SHA no workflow run has and the stacked PR fails with no baseline."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-javascript/pull/26758#discussion_r4691927348",
+    "reason": "listPullRequestsAssociatedWithCommit returns an empty list for a PR's test-merge commit, so the merge SHA never matches and the base PR head candidate is used.",
+    "evidence": [
+      "dev-packages/size-limit-gh-action/index.mjs@2f15f3578dbd:L124-L142: findBasePr iterates [mergedBaseSha, ...parents.slice(1)] and returns the first sha with a matching open PR",
+      "dev-packages/size-limit-gh-action/index.mjs@2f15f3578dbd:L144-L149: listOpenPrsWithCommit calls octokit.rest.repos.listPullRequestsAssociatedWithCommit",
+      "GitHub REST check on 2026-12-09: GET /repos/getsentry/sentry-javascript/commits/{merge_commit_sha}/pulls returned [] for all 8 open PRs sampled (e.g. #27304 merge e7c5ea364431), while GET .../commits/{head.sha}/pulls returned the PR itself"
+    ]
+  }
+}

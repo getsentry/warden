@@ -1,0 +1,27 @@
+{
+  "given": "packages/junior-excalidraw/package.json adds a workspace package with no dependencies, and pnpm-lock.yaml has no packages/junior-excalidraw importer. CI runs pnpm install --frozen-lockfile with pnpm 12.18.0, which accepts the lockfile because a dependency-free workspace project needs no importer entry.",
+  "files": [
+    "packages/junior-excalidraw/package.json",
+    "pnpm-lock.yaml"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "e724a9956d629ea49369e79789f870f8390a24a2"
+  },
+  "should_not_find": [
+    "@sentry/junior-excalidraw has no pnpm-lock.yaml importer, so pnpm install --frozen-lockfile rejects the lockfile and fails in CI."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/5144#discussion_r4789470431",
+    "reason": "The new workspace package has no dependencies, and pnpm 12.18.0 frozen-lockfile install treats the lockfile as up to date without an importer for it.",
+    "evidence": [
+      "packages/junior-excalidraw/package.json@e724a9956d62:L1-L17: name, version, publishConfig, repository, files only; no dependencies or devDependencies",
+      "pnpm-lock.yaml@e724a9956d62:L873,L1080: sibling importers packages/junior-figma: {} and packages/junior-restream: {}; no junior-excalidraw entry",
+      ".github/actions/setup-node-pnpm/action.yml@e724a9956d62:L18: pnpm install --frozen-lockfile; package.json@e724a9956d62:L4: packageManager pnpm@12.18.0",
+      "CI on e724a9956d62: check / types ran pnpm install --frozen-lockfile, logged 'Scope: all 28 workspace projects', 'Lockfile is up to date, resolution step is skipped', 'Done in 4.2s using pnpm v12.18.0', and succeeded, https://github.com/getsentry/junior/actions/runs/47171658145/job/144486936156"
+    ]
+  }
+}
