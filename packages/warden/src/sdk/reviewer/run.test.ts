@@ -9,7 +9,7 @@ import type { EventContext, FileChange } from '../../types/index.js';
 import type { HunkWithContext } from '../../diff/index.js';
 import type { HunkAnalysisResult } from '../types.js';
 import { clearFileCache } from '../../diff/index.js';
-import { incompleteReason } from '../../action/incremental.js';
+import { incompleteReason, uncoveredFiles } from '../../action/incremental.js';
 import type { Runtime } from '../runtimes/index.js';
 import { reviewWith, runReviewer } from './run.js';
 import { ProviderFailureCircuitBreaker } from '../circuit-breaker.js';
@@ -127,7 +127,7 @@ describe('runReviewer', () => {
     expect(await seen.app?.after()).toContain('// new note');
     expect(report.skill).toBe('probe');
     expect(report.skippedFiles).toEqual([{ filename: 'pnpm-lock.yaml', reason: 'ignored:builtin' }]);
-    expect(report.plugin).toEqual({ name: 'probe', droppedFindings: 0, uncoveredHunks: 0 });
+    expect(report.plugin).toEqual({ name: 'probe', customReview: true, droppedFindings: 0, uncoveredHunks: 0 });
   });
 
   it('runs the default loop: select, slice, reviewSlice, then verify', async () => {
@@ -168,7 +168,7 @@ describe('runReviewer', () => {
 
     expect(report.failedHunks).toBe(1);
     expect(report.hunkFailures?.[0]).toMatchObject({ type: 'analysis', code: 'provider_unavailable' });
-    expect(incompleteReason(report)).toBe('1 hunk failed to analyze');
+    expect(incompleteReason(report)?.message).toBe('1 hunk failed to analyze');
 
     analyzeHunkMock.mockResolvedValue(hunkResult({ failed: true, failureCode: 'provider_unavailable', failureMessage: 'down' }));
     const outcome = await reviewWith(plugin, context, { verifyFindings: false });
@@ -278,7 +278,60 @@ describe('runReviewer', () => {
     const report = await runReviewer(plugin, context);
 
     expect(report.plugin?.uncoveredHunks).toBe(2);
-    expect(incompleteReason(report)).toBe('the reviewer left 2 hunks out of covered');
+    expect(incompleteReason(report)?.message).toBe('the reviewer left 2 hunks out of covered');
+  });
+
+  it('counts slices that were planned but never reviewed as failed, so their file is reviewed again', async () => {
+    // With the default review loop, every slice warden.slice plans should
+    // reach the model. One that does not was never read.
+    analyzeHunkMock.mockResolvedValue(hunkResult());
+    const plugin = defineWardenPlugin({
+      name: 'drops-slices',
+      skill: 'security-review',
+      slice(file, hunks, warden) {
+        const slices = warden.slice(file, hunks);
+        return file.path === 'src/app.ts' ? slices.slice(1) : slices;
+      },
+    });
+
+    const report = await runReviewer(plugin, context, { verifyFindings: false });
+
+    expect(report.hunkFailures).toEqual([expect.objectContaining({ filename: 'src/app.ts', message: '1 planned slice(s) were never analyzed' })]);
+    expect(uncoveredFiles(report)).toEqual(['src/app.ts']);
+    expect(report.plugin?.customReview).toBeUndefined();
+  });
+
+  it('still fails the run when every slice that ran failed and another was dropped', async () => {
+    // Regression: the dropped slice's entry made the failures outnumber the
+    // slices, so the run returned a report instead of failing.
+    analyzeHunkMock.mockResolvedValue(hunkResult({ failed: true, failureCode: 'provider_unavailable', failureMessage: 'down' }));
+    const plugin = defineWardenPlugin({
+      name: 'drops-slices',
+      skill: 'security-review',
+      slice(file, hunks, warden) {
+        const slices = warden.slice(file, hunks);
+        return file.path === 'src/app.ts' ? slices.slice(1) : slices;
+      },
+    });
+
+    await expect(runReviewer(plugin, context, { verifyFindings: false })).rejects.toThrow('all 1 chunk failed');
+  });
+
+  it('counts a slice that failed with an abort the run did not ask for', async () => {
+    analyzeHunkMock
+      .mockResolvedValueOnce(hunkResult({ failed: true, failureCode: 'aborted', failureMessage: 'Request was aborted' }))
+      .mockResolvedValue(hunkResult());
+    const plugin = defineWardenPlugin({ name: 'flaky', skill: 'security-review' });
+
+    const report = await runReviewer(plugin, context, { verifyFindings: false });
+
+    expect(report.failedHunks).toBe(1);
+    expect(report.hunkFailures?.[0]).toMatchObject({ code: 'aborted' });
+  });
+
+  it('marks plugins with their own review loop', async () => {
+    const plugin = defineWardenPlugin({ name: 'custom', async review() { return { findings: [] }; } });
+    expect((await runReviewer(plugin, context)).plugin?.customReview).toBe(true);
   });
 
   it('checks options against the plugin schema', async () => {

@@ -49,6 +49,7 @@ packages/
 - Zod for runtime validation
 - ESM modules (`"type": "module"`)
 - Vitest for testing
+- `REVIEW_SOURCES_HASH` in `packages/warden/src/action/review-sources.ts` is part of every incremental fingerprint. `review-sources.test.ts` fails when files under `REVIEW_SOURCE_PATHS` (prompts, analysis, verification, ignore lists, runtime defaults, built-in skills, bundled plugins) change; set it to the value the test prints. Bump `REVIEW_EPOCH` in `packages/warden/src/action/incremental.ts` for review changes outside those paths, such as file fingerprints or the baseline format. Either one resets incremental baselines on every open PR.
 
 ## TypeScript Exports
 

@@ -219,6 +219,20 @@ fields=timestamp,span.op,span_id,span.duration,code.file.path,warden.hunk.line_r
 sort=timestamp
 ```
 
+Incremental review outcomes for a skill. A high `not_saved` count, or
+`matched` lines whose `carried_hunk_count` stays near zero, means later
+pushes re-review code that was already reviewed. `lookup_path` and
+`github_calls` show what each lookup cost in GitHub API calls, and
+`diff_source` whether the baseline diff came from git or the compare API,
+and `fallbacks` why a cheaper step was passed over.
+
+```text
+dataset=logs query='message:"Incremental review" gen_ai.agent.name:"<skill_name>"'
+fields=timestamp,trace_id,vcs.repository.name,warden.trigger.name,warden.incremental.outcome,warden.incremental.reason,warden.incremental.hunk_count,warden.incremental.carried_hunk_count,warden.incremental.lookup_path,warden.incremental.github_calls,warden.incremental.diff_source,warden.incremental.fallbacks
+aggregate=count() by warden.incremental.outcome,warden.incremental.reason
+sort=-timestamp
+```
+
 ## Domains
 
 ### Workflow Entry

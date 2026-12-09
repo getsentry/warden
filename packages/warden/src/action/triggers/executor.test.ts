@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Octokit } from '@octokit/rest';
 import type { ErrorEvent } from '@sentry/core';
@@ -40,6 +43,7 @@ import { runSkillTask } from '../../cli/output/tasks.js';
 import { createSkillCheck, updateSkillCheck, failSkillCheck } from '../../output/github-checks.js';
 import { renderSkillReport } from '../../output/renderer.js';
 import { resolveSkillAsync } from '../../skills/loader.js';
+import { MAX_HASHED_FILE_BYTES } from '../../skills/resources.js';
 import { InvalidPiModelSelectorError } from '../../sdk/runtimes/model-selectors.js';
 import { SkillRunnerError } from '../../sdk/errors.js';
 import { resetWardenOfflineForTests } from '../../sdk/offline.js';
@@ -155,7 +159,7 @@ describe('executeTrigger', () => {
       ...mockContext,
       pullRequest: {
         ...mockContext.pullRequest!,
-        files: [{ filename: 'src/a.ts', status: 'modified', additions: 1, deletions: 0, patch, chunks: 1 }],
+        files: [{ filename: 'src/a.ts', status: 'modified', additions: 1, deletions: 0, patch, chunks: 1, headBlob: 'a'.repeat(40) }],
       },
     };
 
@@ -176,10 +180,9 @@ describe('executeTrigger', () => {
         await taskOptions.resolveSkill();
         return { name: 'test-trigger', report: createReport() };
       });
-      const { buildReviewedHunkIndex } = await import('../incremental.js');
+      const { buildReviewedFileIndex } = await import('../incremental.js');
       const baselineFor = vi.fn(async (_externalId: string, _trustedApp: string) => ({
-        sha: 'prev123',
-        reviewed: buildReviewedHunkIndex([{ filename: 'src/a.ts', patch }]),
+        baseline: { sha: 'prev123', reviewed: buildReviewedFileIndex([{ filename: 'src/a.ts', patch, headBlob: 'a'.repeat(40) }]) },
       }));
 
       const result = await executeTrigger(incrementalTrigger, {
@@ -202,13 +205,100 @@ describe('executeTrigger', () => {
       expect(vi.mocked(updateSkillCheck).mock.calls[0]?.[3]).not.toHaveProperty('externalId');
     });
 
+    it('logs how many hunks the baseline carried, so a baseline that matches nothing is visible', async () => {
+      vi.mocked(runSkillTask).mockResolvedValue({ name: 'test-trigger', report: createReport() });
+      const { buildReviewedFileIndex } = await import('../incremental.js');
+      const info = vi.spyOn(Sentry.logger, 'info');
+
+      await executeTrigger(incrementalTrigger, {
+        ...mockDeps,
+        context: incrementalContext,
+        incremental: {
+          baselineFor: async () => ({
+            baseline: { sha: 'prev123', reviewed: buildReviewedFileIndex([{ filename: 'src/other.ts', patch }]) },
+          }),
+        },
+      });
+
+      expect(info).toHaveBeenCalledWith('Incremental review', expect.objectContaining({
+        'warden.trigger.name': incrementalTrigger.name,
+        'warden.incremental.outcome': 'matched',
+        'warden.incremental.baseline_sha': 'prev123',
+        'warden.incremental.hunk_count': 1,
+        'warden.incremental.carried_hunk_count': 0,
+      }));
+      info.mockRestore();
+    });
+
+    it('logs why no baseline was found', async () => {
+      vi.mocked(runSkillTask).mockResolvedValue({ name: 'test-trigger', report: createReport() });
+      const info = vi.spyOn(Sentry.logger, 'info');
+
+      await executeTrigger(incrementalTrigger, {
+        ...mockDeps,
+        context: incrementalContext,
+        incremental: {
+          baselineFor: async () => ({
+            reason: 'checks_unreadable' as const,
+            stats: { path: 'slow' as const, githubCalls: 3 },
+          }),
+        },
+      });
+
+      expect(info).toHaveBeenCalledWith('Incremental review', expect.objectContaining({
+        'warden.incremental.outcome': 'no_baseline',
+        'warden.incremental.reason': 'checks_unreadable',
+        'warden.incremental.lookup_path': 'slow',
+        'warden.incremental.github_calls': 3,
+      }));
+      info.mockRestore();
+    });
+
+    it('records why an incomplete run is no baseline, for report mode to log', async () => {
+      vi.mocked(runSkillTask).mockResolvedValue({
+        name: 'test-trigger',
+        report: { ...createReport(), hunkGate: { skippedHunks: 2, pushScoped: false } },
+      });
+
+      const result = await executeTrigger(incrementalTrigger, {
+        ...mockDeps,
+        context: incrementalContext,
+        incremental: { baselineFor: async () => ({ reason: 'no_matching_check' as const }) },
+      });
+
+      expect(result.report?.incremental).toEqual(expect.objectContaining({
+        complete: false,
+        incompleteReason: 'gate_skipped_hunks',
+      }));
+    });
+
+    it('records a run that skipped one oversized file as a baseline without that file', async () => {
+      // Regression: one file over maxFileLines kept every run on the PR from saving a baseline.
+      vi.mocked(runSkillTask).mockResolvedValue({
+        name: 'test-trigger',
+        report: { ...createReport(), skippedFiles: [{ filename: 'src/big.ts', reason: 'limit:file_lines' }] },
+      });
+
+      const result = await executeTrigger(incrementalTrigger, {
+        ...mockDeps,
+        context: incrementalContext,
+        incremental: { baselineFor: async () => ({ reason: 'no_matching_check' as const }) },
+      });
+
+      expect(result.report?.incremental).toEqual(expect.objectContaining({
+        complete: true,
+        uncoveredFiles: ['src/big.ts'],
+      }));
+      expect(result.report?.incremental?.incompleteReason).toBeUndefined();
+    });
+
     it('reviews the full PR and still records a baseline when none exists', async () => {
       vi.mocked(runSkillTask).mockResolvedValue({ name: 'test-trigger', report: createReport() });
 
       const result = await executeTrigger(incrementalTrigger, {
         ...mockDeps,
         context: incrementalContext,
-        incremental: { baselineFor: async () => undefined },
+        incremental: { baselineFor: async () => ({ reason: 'no_matching_check' as const }) },
       });
 
       const runnerOptions = vi.mocked(runSkillTask).mock.calls[0]?.[0].runnerOptions;
@@ -228,7 +318,7 @@ describe('executeTrigger', () => {
         ...mockDeps,
         context: incrementalContext,
         abortController,
-        incremental: { baselineFor: async () => undefined },
+        incremental: { baselineFor: async () => ({ reason: 'no_matching_check' as const }) },
       });
 
       expect(result.report?.incremental?.complete).toBe(false);
@@ -248,6 +338,32 @@ describe('executeTrigger', () => {
       expect(baselineFor).not.toHaveBeenCalled();
       expect(result.report?.incremental).toBeUndefined();
       expect(vi.mocked(runSkillTask).mock.calls[0]?.[0].runnerOptions?.skipHunks).toBeUndefined();
+    });
+
+    it('reviews the full PR and records nothing when the skill files cannot be hashed', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'warden-skill-'));
+      writeFileSync(join(root, 'SKILL.md'), '---\nname: test-skill\n---\nReview');
+      writeFileSync(join(root, 'big.bin'), '');
+      truncateSync(join(root, 'big.bin'), MAX_HASHED_FILE_BYTES + 1);
+      vi.mocked(resolveSkillAsync).mockResolvedValue({ name: 'test-skill', description: 'Test', prompt: 'Review', rootDir: root });
+      vi.mocked(runSkillTask).mockResolvedValue({ name: 'test-trigger', report: createReport() });
+      const baselineFor = vi.fn();
+      const logSpy = vi.spyOn(console, 'log');
+
+      try {
+        const result = await executeTrigger(incrementalTrigger, {
+          ...mockDeps,
+          context: incrementalContext,
+          incremental: { baselineFor },
+        });
+
+        expect(baselineFor).not.toHaveBeenCalled();
+        expect(result.report?.incremental).toBeUndefined();
+        expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('off, the skill could not be fingerprinted'));
+      } finally {
+        logSpy.mockRestore();
+        rmSync(root, { recursive: true, force: true });
+      }
     });
 
     it('reviews the full PR for skills without incremental on', async () => {
@@ -279,6 +395,23 @@ describe('executeTrigger', () => {
       expect(baselineFor).not.toHaveBeenCalled();
       expect(result.report?.incremental).toBeUndefined();
       expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('defaults.incrementalApp'));
+      consoleErrorSpy.mockRestore();
+    });
+
+    it('never trusts checks from github-actions, which any workflow on the PR can write', async () => {
+      vi.mocked(runSkillTask).mockResolvedValue({ name: 'test-trigger', report: createReport() });
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const baselineFor = vi.fn();
+
+      const result = await executeTrigger({ ...incrementalTrigger, incrementalApp: 'github-actions' }, {
+        ...mockDeps,
+        context: incrementalContext,
+        incremental: { baselineFor },
+      });
+
+      expect(baselineFor).not.toHaveBeenCalled();
+      expect(result.report?.incremental).toBeUndefined();
+      expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('cannot trust checks from github-actions'));
       consoleErrorSpy.mockRestore();
     });
   });
@@ -319,6 +452,28 @@ describe('executeTrigger', () => {
       vi.mocked(runSkillTask).mockResolvedValue({ name: 'integrity-review', report: gatedReport() });
       vi.mocked(createSkillCheck).mockResolvedValue({ checkRunId: 123, url: 'https://github.com/check/123' });
       vi.mocked(updateSkillCheck).mockResolvedValue(undefined);
+    });
+
+    it('gates the full PR and records no marker when the skill cannot be fingerprinted', async () => {
+      const tmp = mkdtempSync(join(tmpdir(), 'warden-skill-'));
+      const rootDir = join(tmp, 'builtin-skills', 'integrity-review');
+      mkdirSync(rootDir, { recursive: true });
+      writeFileSync(join(rootDir, 'SKILL.md'), '---\nname: integrity-review\n---\nFind sabotage.');
+      writeFileSync(join(rootDir, 'big.bin'), '');
+      truncateSync(join(rootDir, 'big.bin'), MAX_HASHED_FILE_BYTES + 1);
+      vi.mocked(resolveSkillAsync).mockResolvedValue({ ...integritySkill, rootDir });
+      const source = scopeSource('covered123');
+
+      try {
+        const result = await executeTrigger(integrityTrigger, { ...mockDeps, context: syncContext, gateScope: source });
+
+        expect(source.lastCoveredSha).not.toHaveBeenCalled();
+        expect(runContext()?.pullRequest).toBeDefined();
+        expect(runContext()?.pullRequest?.push).toBeUndefined();
+        expect(result.report?.gateScope).toBeUndefined();
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
     });
 
     it('gates every change since the last covered run and records a marker despite gated-out hunks', async () => {
@@ -382,6 +537,22 @@ describe('executeTrigger', () => {
       consoleErrorSpy.mockRestore();
     });
 
+    it('keeps the triggering push when incrementalApp is github-actions', async () => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const source = scopeSource('covered123');
+
+      const result = await executeTrigger({ ...integrityTrigger, incrementalApp: 'github-actions' }, {
+        ...mockDeps,
+        context: syncContext,
+        gateScope: source,
+      });
+
+      expect(source.lastCoveredSha).not.toHaveBeenCalled();
+      expect(runContext()?.pullRequest?.push?.beforeSha).toBe('before123');
+      expect(result.report?.gateScope).toBeUndefined();
+      consoleErrorSpy.mockRestore();
+    });
+
     it('leaves skills without a push-scoped gate alone', async () => {
       vi.mocked(resolveSkillAsync).mockResolvedValue({ name: 'test-skill', description: 'Test', prompt: 'Review' });
       vi.mocked(runSkillTask).mockResolvedValue({ name: 'test-trigger', report: createReport() });
@@ -400,8 +571,9 @@ describe('executeTrigger', () => {
   });
 
   it('runs a plugin trigger as a reviewer, without resolving a skill', async () => {
+    let resolved: unknown;
     vi.mocked(runSkillTask).mockImplementation(async (taskOptions) => {
-      expect(await taskOptions.resolveSkill()).toMatchObject({ name: 'security-review', prompt: '' });
+      resolved = await taskOptions.resolveSkill();
       return { name: 'security-review', report: createReport() };
     });
     vi.mocked(createSkillCheck).mockResolvedValue({ checkRunId: 123, url: 'https://github.com/check/123' });
@@ -416,6 +588,8 @@ describe('executeTrigger', () => {
       plugin: { package: '@sentry/warden-plugin-security-review' },
     }, mockDeps);
 
+    // Asserted outside the mock: executeTrigger catches errors the task throws.
+    expect(resolved).toMatchObject({ name: 'security-review', prompt: expect.stringMatching(/^skills:[0-9a-f]+$/) });
     expect(resolveSkillAsync).not.toHaveBeenCalled();
     const reviewer = vi.mocked(runSkillTask).mock.calls[0]?.[0].reviewer;
     expect(reviewer?.settings).toMatchObject({ paths: ['src/**'], failOn: 'high' });

@@ -10,6 +10,7 @@ import type { ResolvedPlugin, ResolvedTrigger } from '../config/loader.js';
 import { bundledPluginDir, type SkillDefinition } from '../config/schema.js';
 import type { ReviewerTask } from '../cli/output/tasks.js';
 import { resolvePackageRootCandidates } from '../skills/loader.js';
+import { hashFileTree } from '../skills/resources.js';
 import { execFileNonInteractive } from '../utils/exec.js';
 import { isWardenOffline } from '../sdk/offline.js';
 
@@ -206,9 +207,12 @@ export function pluginReviewerTask(
 
 /**
  * Stand-in skill for a plugin trigger, for code that keys on a skill, such as
- * the incremental fingerprint. The plugin package and version are keyed
- * separately, so the prompt is empty.
+ * the incremental fingerprint. The package and version are keyed separately.
+ * Bundled plugins have no version of their own, so the prompt carries a hash
+ * of the plugin's `skills/` tree: editing a shipped skill starts a new
+ * baseline, the way editing a SKILL.md skill does.
  */
-export function pluginSkillIdentity(name: string): SkillDefinition {
-  return { name, description: `Warden plugin ${name}`, prompt: '' };
+export function pluginSkillIdentity(name: string, root?: string): SkillDefinition {
+  const prompt = root ? `skills:${hashFileTree(root, ['skills'])}` : '';
+  return { name, description: `Warden plugin ${name}`, prompt };
 }

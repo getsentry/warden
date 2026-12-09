@@ -1,21 +1,34 @@
 import { describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ResolvedTrigger } from '../config/loader.js';
 import type { SkillReport } from '../types/index.js';
+import { getVersion } from '../utils/version.js';
+import type * as VersionModule from '../utils/version.js';
 import {
   baselineExternalId,
-  buildReviewedHunkIndex,
+  buildReviewedFileIndex,
   incompleteReason,
   collectCarriedRanges,
-  createIncrementalBaselineSource,
   feedbackDelivered,
   gateCoveredEverything,
   gateScopeMarker,
   hasOpenCarriedComment,
-  hunkFingerprint,
+  fileFingerprint,
   incrementalExternalId,
   isOnCarriedHunk,
   planIncrementalReview,
+  readUncoveredMarker,
+  uncoveredFiles,
+  undeliveredFiles,
+  withUncoveredMarker,
 } from './incremental.js';
+
+vi.mock('../utils/version.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof VersionModule>()),
+  getVersion: vi.fn(() => '1.0.0'),
+}));
 
 const AUTH_PATCH = [
   '@@ -10,3 +10,4 @@ export function authorize(user) {',
@@ -48,6 +61,7 @@ function trigger(overrides: Partial<ResolvedTrigger> = {}): ResolvedTrigger {
 }
 
 const skill = { name: 'security-review', prompt: 'Find injection bugs.' };
+const pr = { number: 7, baseBranch: 'main' };
 
 function report(overrides: Partial<SkillReport> = {}): SkillReport {
   return {
@@ -59,55 +73,69 @@ function report(overrides: Partial<SkillReport> = {}): SkillReport {
   };
 }
 
-describe('hunkFingerprint', () => {
-  it('ignores hunk header line numbers', () => {
-    const [before] = buildReviewedHunkIndex([{ filename: 'src/auth.ts', patch: AUTH_PATCH }]).keys();
-    const [after] = buildReviewedHunkIndex([{ filename: 'src/auth.ts', patch: AUTH_PATCH_SHIFTED }]).keys();
-    expect(after).toBe(before);
+const BLOB = 'a'.repeat(40);
+
+describe('fileFingerprint', () => {
+  const file = { filename: 'src/auth.ts', patch: AUTH_PATCH, headBlob: BLOB };
+
+  it('is undefined when the head blob is unknown', () => {
+    expect(fileFingerprint({ ...file, headBlob: undefined })).toBeUndefined();
+    expect(fileFingerprint({ ...file, patch: undefined })).toBeUndefined();
   });
 
-  it('differs by file path', () => {
-    expect(hunkFingerprint('a.ts', ['+x'])).not.toBe(hunkFingerprint('b.ts', ['+x']));
+  it('differs by path, head blob, and patch, including hunk line numbers', () => {
+    const base = fileFingerprint(file);
+    expect(fileFingerprint({ ...file, filename: 'src/other.ts' })).not.toBe(base);
+    expect(fileFingerprint({ ...file, headBlob: 'b'.repeat(40) })).not.toBe(base);
+    expect(fileFingerprint({ ...file, patch: AUTH_PATCH_SHIFTED })).not.toBe(base);
+    expect(fileFingerprint({ ...file, headBlob: null })).not.toBe(base);
   });
 
-  it('ignores a trailing empty line from a patch that ends in a newline', () => {
-    expect(hunkFingerprint('a.ts', ['+x', ''])).toBe(hunkFingerprint('a.ts', ['+x']));
+  it('ignores the function name after a hunk header and trailing newlines', () => {
+    // git and GitHub do not always agree on the function name; the blob fixes the content.
+    const bare = AUTH_PATCH.replace(/^(@@ [^@]+ @@).*$/gm, '$1');
+    expect(fileFingerprint({ ...file, patch: `${bare}\n` })).toBe(fileFingerprint(file));
   });
 });
 
 describe('planIncrementalReview', () => {
-  it('skips hunks that moved but did not change', () => {
-    const reviewed = buildReviewedHunkIndex([{ filename: 'src/auth.ts', patch: AUTH_PATCH }]);
-    const plan = planIncrementalReview([{ filename: 'src/auth.ts', patch: AUTH_PATCH_SHIFTED }], reviewed);
+  const file = { filename: 'src/auth.ts', patch: AUTH_PATCH, headBlob: BLOB };
+
+  it('carries every hunk of a file whose whole change is unchanged', () => {
+    const plan = planIncrementalReview([file], buildReviewedFileIndex([file]));
 
     expect([...(plan.skipHunks.get('src/auth.ts') ?? [])]).toEqual([0, 1]);
     expect(plan.carriedRanges).toEqual([
-      { path: 'src/auth.ts', startLine: 25, endLine: 28 },
-      { path: 'src/auth.ts', startLine: 56, endLine: 58 },
+      { path: 'src/auth.ts', startLine: 10, endLine: 13 },
+      { path: 'src/auth.ts', startLine: 41, endLine: 43 },
     ]);
+    expect(plan.hunkCount).toBe(2);
   });
 
-  it('reviews a hunk whose content changed since the baseline', () => {
-    const reviewed = buildReviewedHunkIndex([{ filename: 'src/auth.ts', patch: AUTH_PATCH }]);
-    const edited = AUTH_PATCH.replace('audit("logout")', 'audit("logout", user)');
-    const plan = planIncrementalReview([{ filename: 'src/auth.ts', patch: edited }], reviewed);
+  it('reviews the whole file when any of it changed', () => {
+    const reviewed = buildReviewedFileIndex([file]);
+    const edited = { ...file, patch: AUTH_PATCH.replace('audit("logout")', 'audit("logout", user)'), headBlob: 'b'.repeat(40) };
+    // Only the head moved, as when the base branch changed lines outside every hunk.
+    const drifted = { ...file, headBlob: 'c'.repeat(40) };
 
-    expect([...(plan.skipHunks.get('src/auth.ts') ?? [])]).toEqual([0]);
+    expect(planIncrementalReview([edited], reviewed).skipHunks.size).toBe(0);
+    expect(planIncrementalReview([drifted], reviewed).skipHunks.size).toBe(0);
+    expect(planIncrementalReview([{ ...file, patch: AUTH_PATCH_SHIFTED }], reviewed).skipHunks.size).toBe(0);
   });
 
-  it('carries each reviewed hunk forward at most once', () => {
-    const hunk = '@@ -1,1 +1,2 @@\n context\n+added';
-    const reviewed = buildReviewedHunkIndex([{ filename: 'a.ts', patch: hunk }]);
-    const plan = planIncrementalReview(
-      [{ filename: 'a.ts', patch: `${hunk}\n${hunk.replace('-1,1 +1,2', '-9,1 +10,2')}` }],
-      reviewed
-    );
+  it('never carries a file whose head blob is unknown', () => {
+    const unknown = { filename: 'src/auth.ts', patch: AUTH_PATCH };
+    expect(buildReviewedFileIndex([unknown]).size).toBe(0);
+    expect(planIncrementalReview([unknown], buildReviewedFileIndex([file])).skipHunks.size).toBe(0);
+  });
 
-    expect([...(plan.skipHunks.get('a.ts') ?? [])]).toEqual([0]);
+  it('leaves out files the baseline did not cover', () => {
+    const reviewed = buildReviewedFileIndex([file], new Set(['src/auth.ts']));
+    expect(planIncrementalReview([file], reviewed).skipHunks.size).toBe(0);
   });
 
   it('reviews everything when the baseline is empty', () => {
-    const plan = planIncrementalReview([{ filename: 'src/auth.ts', patch: AUTH_PATCH }], new Map());
+    const plan = planIncrementalReview([file], new Map());
     expect(plan.skipHunks.size).toBe(0);
     expect(plan.carriedRanges).toEqual([]);
   });
@@ -117,40 +145,100 @@ describe('incrementalExternalId', () => {
   const policy = { failOn: 'high', reportOn: 'medium' };
 
   it('is stable for the same skill and config', () => {
-    expect(incrementalExternalId(trigger(), skill, policy, 'main')).toBe(
-      incrementalExternalId(trigger(), skill, policy, 'main')
+    expect(incrementalExternalId(trigger(), skill, policy, pr)).toBe(
+      incrementalExternalId(trigger(), skill, policy, pr)
     );
-    expect(incrementalExternalId(trigger(), skill, policy, 'main')).toMatch(/^warden-incremental:v1:[0-9a-f]{32}$/);
+    expect(incrementalExternalId(trigger(), skill, policy, pr)).toMatch(/^warden-incremental:v1:[0-9a-f]{32}$/);
   });
 
   it('changes when the prompt, model, paths, or policy change', () => {
-    const base = incrementalExternalId(trigger(), skill, policy, 'main');
-    expect(incrementalExternalId(trigger(), { ...skill, prompt: 'Find SSRF.' }, policy, 'main')).not.toBe(base);
-    expect(incrementalExternalId(trigger({ model: 'openai/gpt-5.6' }), skill, policy, 'main')).not.toBe(base);
-    expect(incrementalExternalId(trigger({ filters: { paths: ['src/**'] } }), skill, policy, 'main')).not.toBe(base);
-    expect(incrementalExternalId(trigger(), skill, { ...policy, reportOn: 'low' }, 'main')).not.toBe(base);
-    expect(incrementalExternalId(trigger({ auxiliaryModel: 'openai/gpt-5.6' }), skill, policy, 'main')).not.toBe(base);
+    const base = incrementalExternalId(trigger(), skill, policy, pr);
+    expect(incrementalExternalId(trigger(), { ...skill, prompt: 'Find SSRF.' }, policy, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger({ model: 'openai/gpt-5.6' }), skill, policy, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger({ filters: { paths: ['src/**'] } }), skill, policy, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger(), skill, { ...policy, reportOn: 'low' }, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger({ auxiliaryModel: 'openai/gpt-5.6' }), skill, policy, pr)).not.toBe(base);
+  });
+
+  it('changes when skill frontmatter or run limits change', () => {
+    // Regression: only the SKILL.md body was keyed, so editing the description
+    // or tools, or lowering a limit, reused baselines from the old setup.
+    const base = incrementalExternalId(trigger(), skill, policy, pr);
+    expect(incrementalExternalId(trigger(), { ...skill, description: 'Find SSRF.' }, policy, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger(), { ...skill, tools: { allowed: ['Read'] } }, policy, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger({ auxiliaryMaxRetries: 0 }), skill, policy, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger({ maxOutputTokens: 1000 }), skill, policy, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger({ turnTimeoutMs: 1000 }), skill, policy, pr)).not.toBe(base);
+  });
+
+  it('keys every file of a SKILL.md skill directory', () => {
+    const rootDir = mkdtempSync(join(tmpdir(), 'warden-skill-'));
+    try {
+      writeFileSync(join(rootDir, 'SKILL.md'), '---\nname: security-review\n---\nFind bugs.');
+      writeFileSync(join(rootDir, 'checklist.md'), 'Check auth.');
+      const withRoot = { ...skill, rootDir };
+      const base = incrementalExternalId(trigger(), withRoot, policy, pr);
+
+      writeFileSync(join(rootDir, 'checklist.md'), 'Check auth and SSRF.');
+      expect(incrementalExternalId(trigger(), withRoot, policy, pr)).not.toBe(base);
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
   });
 
   it('changes when the plugin package, version, or options change', () => {
     const plugin = { package: '@acme/warden-owners', version: '1.0.0', options: { team: 'core' } };
-    const base = incrementalExternalId(trigger({ plugin }), skill, policy, 'main');
-    expect(base).not.toBe(incrementalExternalId(trigger(), skill, policy, 'main'));
-    expect(incrementalExternalId(trigger({ plugin: { ...plugin, version: '1.0.1' } }), skill, policy, 'main')).not.toBe(base);
-    expect(incrementalExternalId(trigger({ plugin: { ...plugin, options: { team: 'web' } } }), skill, policy, 'main')).not.toBe(base);
+    const base = incrementalExternalId(trigger({ plugin }), skill, policy, pr);
+    expect(base).not.toBe(incrementalExternalId(trigger(), skill, policy, pr));
+    expect(incrementalExternalId(trigger({ plugin: { ...plugin, version: '1.0.1' } }), skill, policy, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger({ plugin: { ...plugin, options: { team: 'web' } } }), skill, policy, pr)).not.toBe(base);
   });
 
   it('changes when review posting policy changes', () => {
     // Skipped hunks add no findings, so a baseline from a looser policy would never apply the stricter one.
-    const base = incrementalExternalId(trigger(), skill, policy, 'main');
-    expect(incrementalExternalId(trigger(), skill, { ...policy, requestChanges: true }, 'main')).not.toBe(base);
-    expect(incrementalExternalId(trigger(), skill, { ...policy, maxFindings: 5 }, 'main')).not.toBe(base);
+    const base = incrementalExternalId(trigger(), skill, policy, pr);
+    expect(incrementalExternalId(trigger(), skill, { ...policy, requestChanges: true }, pr)).not.toBe(base);
+    expect(incrementalExternalId(trigger(), skill, { ...policy, maxFindings: 5 }, pr)).not.toBe(base);
+  });
+
+  it('differs per pull request', () => {
+    // Regression: a stacked PR merged in another PR's head and matched that PR's baseline, which reviewed another diff.
+    expect(incrementalExternalId(trigger(), skill, policy, { ...pr, number: 8 })).not.toBe(
+      incrementalExternalId(trigger(), skill, policy, pr)
+    );
+  });
+
+  it('stays the same across Warden releases', () => {
+    // Regression: the version was in the fingerprint, so every release reviewed every open PR again.
+    const before = incrementalExternalId(trigger(), skill, policy, pr);
+    vi.mocked(getVersion).mockReturnValue('1.1.0');
+    expect(incrementalExternalId(trigger(), skill, policy, pr)).toBe(before);
+  });
+
+  it('changes when a resource file of a flat skill changes, but not its neighbors', () => {
+    const rootDir = mkdtempSync(join(tmpdir(), 'warden-skill-'));
+    try {
+      mkdirSync(join(rootDir, 'references'));
+      writeFileSync(join(rootDir, 'references', 'python.md'), 'Check for SQL injection.');
+      writeFileSync(join(rootDir, 'SPEC.md'), 'Maintainer notes.');
+      const withRoot = { ...skill, rootDir };
+      const base = incrementalExternalId(trigger(), withRoot, policy, pr);
+      expect(base).not.toBe(incrementalExternalId(trigger(), skill, policy, pr));
+
+      writeFileSync(join(rootDir, 'SPEC.md'), 'Edited maintainer notes.');
+      expect(incrementalExternalId(trigger(), withRoot, policy, pr)).toBe(base);
+
+      writeFileSync(join(rootDir, 'references', 'python.md'), 'Check for SQL injection and SSRF.');
+      expect(incrementalExternalId(trigger(), withRoot, policy, pr)).not.toBe(base);
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
   });
 
   it('changes when the PR is retargeted to another base branch', () => {
     // Baselines are rebuilt against the current base, so an old check must not match.
-    expect(incrementalExternalId(trigger(), skill, policy, 'release/1.x')).not.toBe(
-      incrementalExternalId(trigger(), skill, policy, 'main')
+    expect(incrementalExternalId(trigger(), skill, policy, { ...pr, baseBranch: 'release/1.x' })).not.toBe(
+      incrementalExternalId(trigger(), skill, policy, pr)
     );
   });
 });
@@ -159,10 +247,10 @@ describe('gateScopeMarker', () => {
   const policy = { failOn: 'high', reportOn: 'medium' };
 
   it('shares the fingerprint with the incremental id so a baseline also counts as covered', () => {
-    const marker = gateScopeMarker(trigger(), skill, policy, 'main');
+    const marker = gateScopeMarker(trigger(), skill, policy, pr);
     expect(marker).toMatch(/^warden-scope:v1:[0-9a-f]{32}$/);
     expect(marker.slice('warden-scope:v1:'.length)).toBe(
-      incrementalExternalId(trigger(), skill, policy, 'main').slice('warden-incremental:v1:'.length)
+      incrementalExternalId(trigger(), skill, policy, pr).slice('warden-incremental:v1:'.length)
     );
   });
 });
@@ -184,12 +272,18 @@ describe('gateCoveredEverything', () => {
 describe('incompleteReason', () => {
   it('names why a run cannot be recorded for the next push', () => {
     expect(incompleteReason(report())).toBeUndefined();
-    expect(incompleteReason(report({ failedHunks: 2 }))).toBe('2 hunks failed to analyze');
+    expect(incompleteReason(report({ failedHunks: 2 }))).toEqual({
+      code: 'hunks_failed',
+      message: '2 hunks failed to analyze',
+    });
     expect(incompleteReason(report({ skippedFiles: [{ filename: 'big.ts', reason: 'limit:changed_lines' }] })))
-      .toBe('big.ts was skipped (limit:changed_lines)');
-    expect(incompleteReason(report({ hunkGate: { skippedHunks: 1, pushScoped: false } }))).toBe('the skill gate skipped 1 hunk');
+      .toEqual({ code: 'file_skipped', message: 'big.ts was skipped (limit:changed_lines)' });
+    expect(incompleteReason(report({ hunkGate: { skippedHunks: 1, pushScoped: false } }))).toEqual({
+      code: 'gate_skipped_hunks',
+      message: 'the skill gate skipped 1 hunk',
+    });
     expect(incompleteReason(report({ plugin: { name: 'security', droppedFindings: 0, uncoveredHunks: 3 } })))
-      .toBe('the reviewer left 3 hunks out of covered');
+      .toEqual({ code: 'uncovered_hunks', message: 'the reviewer left 3 hunks out of covered' });
   });
 });
 
@@ -317,6 +411,83 @@ describe('isOnCarriedHunk', () => {
   });
 });
 
+describe('uncoveredFiles', () => {
+  it('names the files a partial run did not review', () => {
+    // Regression: one file over the line limit kept every run on a PR from being a baseline.
+    expect(uncoveredFiles(report({ skippedFiles: [{ filename: 'src/big.ts', reason: 'limit:file_lines' }] })))
+      .toEqual(['src/big.ts']);
+    expect(uncoveredFiles(report({
+      failedHunks: 1,
+      failedExtractions: 1,
+      hunkFailures: [
+        { type: 'analysis', filename: 'src/b.ts', lineRange: '1-4', code: 'unknown', message: 'timeout' },
+        { type: 'extraction', filename: 'src/a.ts', lineRange: '9-12', code: 'unknown', message: 'bad json' },
+      ],
+      skippedFiles: [
+        { filename: 'src/schema.ts', reason: 'ignored:generated' },
+        { filename: 'pnpm-lock.yaml', reason: 'ignored:builtin' },
+      ],
+    }))).toEqual(['src/a.ts', 'src/b.ts', 'src/schema.ts']);
+    expect(uncoveredFiles(report())).toEqual([]);
+  });
+
+  it('gives up when the gap is not tied to files', () => {
+    expect(uncoveredFiles(report({ error: { code: 'unknown', message: 'boom' } } as Partial<SkillReport>))).toBeUndefined();
+    expect(uncoveredFiles(report({ hunkGate: { skippedHunks: 1, pushScoped: false } }))).toBeUndefined();
+    expect(uncoveredFiles(report({ plugin: { name: 'security', droppedFindings: 0, uncoveredHunks: 1 } }))).toBeUndefined();
+    // A failure count with no per-hunk detail cannot say which file to review again.
+    expect(uncoveredFiles(report({ failedHunks: 1 }))).toBeUndefined();
+  });
+});
+
+describe('undeliveredFiles', () => {
+  const finding = { id: 'f', severity: 'medium' as const, title: 't', description: 'd' };
+  const at = (path: string) => ({ ...finding, location: { path, startLine: 3 } });
+
+  it('names files whose findings did not reach the PR', () => {
+    expect(undeliveredFiles([
+      { outcome: 'posted', finding: at('src/ok.ts') },
+      { outcome: 'failed', finding: at('src/a.ts') },
+      { outcome: 'skipped', finding: at('src/b.ts'), skippedReason: 'max_findings' },
+    ])).toEqual(['src/a.ts', 'src/b.ts']);
+  });
+
+  it('gives up when an undelivered finding has no file', () => {
+    expect(undeliveredFiles([{ outcome: 'skipped', finding, skippedReason: 'review_not_posted' }])).toBeUndefined();
+  });
+
+  it('names the files of locations merged into an undelivered finding', () => {
+    const merged = { ...at('src/a.ts'), additionalLocations: [{ path: 'src/b.ts', startLine: 9 }] };
+    expect(undeliveredFiles([{ outcome: 'failed', finding: merged }])).toEqual(['src/a.ts', 'src/b.ts']);
+  });
+
+  it('gives up for a plugin with its own review loop, whose findings can point at any file', () => {
+    // Regression: a plugin finding on src/b.ts, produced while reviewing
+    // src/a.ts, left src/a.ts in the baseline although the finding never posted.
+    expect(undeliveredFiles([{ outcome: 'failed', finding: at('src/b.ts') }], { customReview: true })).toBeUndefined();
+    expect(undeliveredFiles([{ outcome: 'posted', finding: at('src/b.ts') }], { customReview: true })).toEqual([]);
+  });
+});
+
+describe('uncovered marker', () => {
+  it('round-trips through check output text and keeps existing text', () => {
+    const text = withUncoveredMarker('Details', ['src/big.ts', 'src/a b.ts']);
+    expect(text).toMatch(/^Details\n\n<!-- warden-incremental-uncovered:/);
+    expect(readUncoveredMarker(text)).toEqual(new Set(['src/big.ts', 'src/a b.ts']));
+    expect(readUncoveredMarker(withUncoveredMarker(text, ['src/c.ts']))).toEqual(new Set(['src/c.ts']));
+  });
+
+  it('reads no marker as nothing left out and a corrupt marker as unusable', () => {
+    expect(readUncoveredMarker(null)).toEqual(new Set());
+    expect(readUncoveredMarker('<!-- warden-incremental-uncovered:bm90IGpzb24= -->')).toBeUndefined();
+  });
+
+  it('refuses a marker that does not fit in a check', () => {
+    const files = Array.from({ length: 3000 }, (_, i) => `src/generated/module-${i}/index.ts`);
+    expect(withUncoveredMarker(null, files)).toBeUndefined();
+  });
+});
+
 describe('feedbackDelivered', () => {
   const finding = { id: 'f', severity: 'medium' as const, title: 't', description: 'd' };
 
@@ -356,166 +527,5 @@ describe('hasOpenCarriedComment', () => {
   it('treats unknown comments as open only when something was carried', () => {
     expect(hasOpenCarriedComment(undefined, ranges)).toBe(true);
     expect(hasOpenCarriedComment(undefined, [])).toBe(false);
-  });
-});
-
-describe('createIncrementalBaselineSource', () => {
-  const externalId = 'warden-incremental:v1:match';
-
-  function checkRun(overrides: Record<string, unknown> = {}) {
-    return {
-      name: 'warden: security-review',
-      status: 'completed',
-      conclusion: 'success',
-      external_id: externalId,
-      app: { slug: 'sentry-warden' },
-      ...overrides,
-    };
-  }
-
-  function mockOctokit(checksBySha: Record<string, unknown[]>, options: { compareFails?: boolean } = {}) {
-    const listForRef = vi.fn(async ({ ref }: { ref: string }) => ({
-      data: { check_runs: checksBySha[ref] ?? [] },
-    }));
-    const compareCommitsWithBasehead = vi.fn(async () => {
-      if (options.compareFails) throw new Error('Not Found');
-      return { data: { files: [{ filename: 'src/auth.ts', patch: AUTH_PATCH }] } };
-    });
-    const octokit = {
-      paginate: vi.fn(async () => [{ sha: 'c1' }, { sha: 'c2' }, { sha: 'c3' }, { sha: 'head' }]),
-      pulls: { listCommits: vi.fn() },
-      checks: { listForRef },
-      repos: { compareCommitsWithBasehead },
-    };
-    return { octokit, listForRef, compareCommitsWithBasehead };
-  }
-
-  const options = {
-    owner: 'getsentry',
-    repo: 'warden',
-    pullNumber: 7,
-    headSha: 'head',
-    baseSha: 'base',
-  };
-  const trustedApp = 'sentry-warden';
-
-  it('uses the newest earlier commit with a matching clean check', async () => {
-    const { octokit, compareCommitsWithBasehead } = mockOctokit({
-      c3: [checkRun({ conclusion: 'failure' })],
-      c2: [checkRun()],
-      c1: [checkRun()],
-    });
-    const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
-
-    const baseline = await source.baselineFor(externalId, trustedApp);
-
-    expect(baseline?.sha).toBe('c2');
-    expect(baseline?.reviewed.size).toBe(2);
-    expect(compareCommitsWithBasehead).toHaveBeenCalledWith(
-      expect.objectContaining({ basehead: 'base...c2' })
-    );
-  });
-
-  it('ignores checks that Warden did not create', async () => {
-    const { octokit } = mockOctokit({ c3: [checkRun({ name: 'lint' })] });
-    const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
-
-    expect(await source.baselineFor(externalId, trustedApp)).toBeUndefined();
-  });
-
-  it('ignores look-alike checks from another app', async () => {
-    const { octokit } = mockOctokit({
-      c3: [checkRun({ app: { slug: 'some-other-app' } })],
-      c2: [checkRun({ app: null })],
-    });
-    const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
-
-    expect(await source.baselineFor(externalId, trustedApp)).toBeUndefined();
-  });
-
-  it('matches each lookup against its own trusted app', async () => {
-    const { octokit } = mockOctokit({
-      c3: [checkRun({ app: { slug: 'some-other-app' } })],
-      c2: [checkRun()],
-    });
-    const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
-
-    expect((await source.baselineFor(externalId, trustedApp))?.sha).toBe('c2');
-    expect((await source.baselineFor(externalId, 'some-other-app'))?.sha).toBe('c3');
-  });
-
-  it('shares commit lookups across skills', async () => {
-    const { octokit, listForRef } = mockOctokit({ c3: [checkRun()] });
-    const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
-
-    await Promise.all([source.baselineFor(externalId, trustedApp), source.baselineFor('warden-incremental:v1:other', trustedApp)]);
-
-    expect(octokit.paginate).toHaveBeenCalledTimes(1);
-    expect(listForRef).toHaveBeenCalledTimes(3);
-  });
-
-  it('fails open when checks cannot be read', async () => {
-    const { octokit } = mockOctokit({});
-    octokit.paginate.mockRejectedValueOnce(new Error('Resource not accessible by integration'));
-    const warn = vi.fn();
-    const source = createIncrementalBaselineSource(octokit as never, { ...options, warn });
-
-    expect(await source.baselineFor(externalId, trustedApp)).toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('reviewing the full PR'));
-  });
-
-  describe('lastCoveredSha', () => {
-    const marker = 'warden-scope:v1:match';
-
-    it('uses the newest commit marked with the scope marker or the matching baseline id', async () => {
-      const { octokit } = mockOctokit({
-        c3: [checkRun({ external_id: 'warden-scope:v1:other' })],
-        c2: [checkRun({ external_id: 'warden-incremental:v1:match' })],
-        c1: [checkRun({ external_id: marker })],
-      });
-      const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
-
-      expect(await source.lastCoveredSha(marker, trustedApp)).toBe('c2');
-    });
-
-    it('ignores skipped checks and look-alike checks from another app', async () => {
-      const { octokit } = mockOctokit({
-        c3: [checkRun({ external_id: null, conclusion: 'neutral' })],
-        c2: [checkRun({ external_id: marker, app: { slug: 'some-other-app' } })],
-      });
-      const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
-
-      expect(await source.lastCoveredSha(marker, trustedApp)).toBeUndefined();
-    });
-
-    it('never treats a scope marker as an incremental baseline', async () => {
-      // A scope marker can come from a run whose gate skipped hunks the model never read.
-      const { octokit } = mockOctokit({ c3: [checkRun({ external_id: marker })] });
-      const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
-
-      expect(await source.baselineFor('warden-incremental:v1:match', trustedApp)).toBeUndefined();
-    });
-
-    it('compares the covered commit against the PR head', async () => {
-      const { octokit, compareCommitsWithBasehead } = mockOctokit({});
-      compareCommitsWithBasehead.mockResolvedValueOnce({
-        data: { status: 'ahead', files: [{ filename: 'src/auth.ts', status: 'modified', additions: 2, deletions: 0, patch: AUTH_PATCH }] },
-      } as never);
-      const source = createIncrementalBaselineSource(octokit as never, { ...options, warn: vi.fn() });
-
-      const changes = await source.changesSince('c1');
-
-      expect(compareCommitsWithBasehead).toHaveBeenCalledWith(expect.objectContaining({ basehead: 'c1...head' }));
-      expect(changes).toEqual(expect.objectContaining({ beforeSha: 'c1', files: [expect.objectContaining({ filename: 'src/auth.ts' })] }));
-    });
-  });
-
-  it('fails open when the baseline diff cannot be loaded', async () => {
-    const { octokit } = mockOctokit({ c3: [checkRun()] }, { compareFails: true });
-    const warn = vi.fn();
-    const source = createIncrementalBaselineSource(octokit as never, { ...options, warn });
-
-    expect(await source.baselineFor(externalId, trustedApp)).toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not load the diff'));
   });
 });

@@ -354,14 +354,22 @@ export async function markSkillCheckBaseline(
   octokit: Octokit,
   checkRunId: number,
   externalId: string,
-  options: Pick<CheckOptions, 'owner' | 'repo'>
+  options: Pick<CheckOptions, 'owner' | 'repo'> & { output?: CheckRunOutput }
 ): Promise<void> {
   await octokit.checks.update({
     owner: options.owner,
     repo: options.repo,
     check_run_id: checkRunId,
     external_id: externalId,
+    ...(options.output && { output: options.output }),
   });
+}
+
+/** Check run output as the GitHub API accepts it on update. */
+export interface CheckRunOutput {
+  title: string;
+  summary: string;
+  text?: string;
 }
 
 const MAX_CHECK_SUMMARY_BYTES = 65000;

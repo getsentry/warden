@@ -548,6 +548,40 @@ describe('reviewing one file', () => {
     consoleSpy.mockRestore();
   });
 
+  it('counts an abort the run did not ask for as a failed hunk, after retrying', async () => {
+    // Regression: any error named AbortError or TimeoutError, or whose message
+    // said "aborted", was treated as the run stopping. The hunk was dropped
+    // without a failure, so incremental review recorded it as reviewed.
+    const timeout = new Error('The operation was aborted due to timeout');
+    timeout.name = 'TimeoutError';
+    const runSkill = vi.fn(async () => {
+      throw timeout;
+    });
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'claude',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const controller = new AbortController();
+    const skill: SkillDefinition = {
+      name: 'security-review',
+      description: 'Security review.',
+      prompt: 'Return findings as JSON.',
+    };
+
+    const result = await reviewPreparedFile(skill, makePreparedFile(), '/tmp/repo', {
+      abortController: controller,
+      retry: { maxRetries: 1, initialDelayMs: 1, backoffMultiplier: 1, maxDelayMs: 1 },
+    });
+
+    expect(controller.signal.aborted).toBe(false);
+    expect(result.failedHunks).toBe(1);
+    expect(result.hunkFailures).toEqual([expect.objectContaining({ filename: 'src/example.ts', code: 'aborted' })]);
+    consoleSpy.mockRestore();
+  });
+
   it('retries a hunk when the runtime reports a provider error', async () => {
     const runSkill = vi.fn()
       .mockResolvedValueOnce({

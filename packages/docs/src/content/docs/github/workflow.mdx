@@ -173,7 +173,7 @@ own mode.
 ```toml title="warden.toml"
 [defaults]
 incremental = true
-incrementalApp = "github-actions"
+incrementalApp = "my-warden-app"
 
 [[skills]]
 name = "code-review"
@@ -184,12 +184,14 @@ name = "security-review"
 incremental = false
 ```
 
-Set `incrementalApp` to the slug of the GitHub App that writes Warden's
-checks: `github-actions` when the report or run step uses the default
-`GITHUB_TOKEN`, or your app's slug when it uses a GitHub App token. Warden only
-trusts baselines from that app, so look-alike checks from other apps cannot
-make it skip hunks. Without `incrementalApp`, Warden warns and reviews the full
-PR. With a base config, repo-defined skills inherit the base `incremental` and
+Set `incrementalApp` to the slug of the GitHub App whose token the report or
+run step uses to write Warden's checks (see
+[`warden setup-app`](/cli/setup-app/)). Warden only trusts baselines from that
+app, so look-alike checks from other apps cannot make it skip hunks. Use an app
+that only Warden uses. `github-actions` is not accepted: any workflow on the
+pull request, including one its author adds, can write checks as
+`github-actions`. Without a usable `incrementalApp`, Warden warns and reviews
+the full PR. With a base config, repo-defined skills inherit the base `incremental` and
 `incrementalApp` defaults. A repo can set `incremental = false` in its own
 `[defaults]`, skill, or trigger to opt its skills out, but it cannot change the
 mode of skills the base config defines.
@@ -203,37 +205,72 @@ permissions:
   checks: read
 ```
 
+Only the app should hold the private key. Warden trusts any `warden: <skill>`
+check that app wrote, so a job that can read the key can also write a check that
+makes later pushes skip review. Keep the key in an
+[environment](https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment)
+that only your default branch's workflow can use, or mint the token in a job
+that does not run pull request code.
+
 When a skill check completes without failing and its findings have been posted
-to the pull request, Warden tags it with a
-fingerprint of the skill prompt, Warden version, and the settings that affect
-analysis and reporting. On the next push, Warden looks for the newest earlier
-commit on the pull request with a matching check, rebuilds the pull request
-diff at that commit, and skips any current hunk with the same file and content.
-Line numbers are ignored, so merging the base branch or rebasing does not
-re-review code the pull request did not change. Skipped hunks do not count
-against scan limits.
+to the pull request, Warden tags it with a fingerprint of the pull request
+number, the base branch, the skill (prompt, frontmatter, and the files it reads:
+the whole skill directory for a `SKILL.md` skill, or `scripts/`, `references/`
+and `assets/` next to a flat skill file), the plugin package, version and
+options, the settings that affect analysis and reporting, a hash of Warden's
+own review source (prompts, analysis, verification, built-in ignore lists,
+runtime defaults, built-in skills and bundled plugins), and a review epoch. A
+release that changes none of that keeps earlier baselines, so upgrading Warden
+does not always re-review every open pull request. A check from another pull
+request, such as a stacked one whose head was merged in, never matches. On the
+next push, Warden first checks the head that push replaced, which is usually
+the last one reviewed. If that check is missing, it looks for the newest
+earlier commit on the pull request with a matching check, then for the newest
+head that a force push or rebase replaced. It rebuilds the pull request diff
+that run reviewed, with git in the checkout when it can and with the GitHub
+compare API otherwise. The check also records the base commit the run's diff
+was taken against, and the diff is rebuilt against that commit, not the current
+base. When the base branch moves or is force-pushed, for example under a
+stacked pull request, changes that came in through the base were never part of
+the earlier diff, so they are reviewed.
+
+Warden skips whole files, never single hunks. A file is skipped only when its
+content at the head and its whole pull request diff are the same as in the
+earlier run, apart from line numbers. Any change to the file, even far from a
+reviewed hunk, reviews every hunk in it again, since the model reads the code
+around each hunk. A file that merging the base branch or rebasing did not
+change is not reviewed again. Skipped hunks do not count against scan limits.
 
 Warden falls back to a full review when:
 
 - no earlier commit has a matching check, for example on the first push, after
-  a force push drops the old commits, after a config or skill change, or after
-  the pull request is retargeted to another base branch
-- the earlier run failed its check, had hunk failures, skipped files because
-  of scan limits or because they looked generated, or was cut short by a
-  provider failure
+  a config or skill change, or after the pull request is retargeted to another
+  base branch
+- the earlier run failed its check, was cut short by a provider failure, had
+  hunks its skill gate skipped, or had hunks a plugin reviewer left out
+- the skill's files cannot be hashed, for example because one is over 1 MiB
 - the earlier run requested changes, so a blocking finding is always checked
   again before Warden can dismiss its review
-- some of the earlier run's findings never reached the pull request, for
-  example because the review failed to post, the head moved first, or
-  findings were over `maxFindings`
+- some of the earlier run's findings never reached the pull request and have
+  no file, or came from a plugin with its own review loop, whose findings can
+  point at any file
 - the checks or the earlier diff cannot be read
+
+A run that missed only some files still counts. Files it skipped because of
+scan limits or because they looked generated, files with hunk failures or
+slices that were planned but never analyzed, and
+files with findings that never reached the pull request (for example because
+the review failed to post, the head moved first, or findings were over
+`maxFindings`) are left out of the baseline, and the next push reviews them
+again. Skills with a push-scoped gate, such as `integrity-review`, only count a
+run that covered everything.
 
 Comments on skipped hunks stay open. Warden does not run fix evaluation or the
 stale-comment pass on them until their hunk changes, and it does not dismiss an
 earlier blocking review while any of them are unresolved. GitHub cannot place an
 outdated comment on the current diff, so Warden treats it as being on a skipped
-hunk whenever its skill skipped any hunk in that file. A skipped hunk is not
-re-checked against changes elsewhere in the pull request.
+hunk whenever its skill skipped that file. A skipped file is not re-checked
+against changes in other files of the pull request.
 
 Baselines come from per-skill check runs, so incremental review has no effect
 with `post-checks: false`. The CLI ignores `incremental`.

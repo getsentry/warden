@@ -51,8 +51,13 @@ function notifyHunkFailed(
   console.error(`Hunk analysis failed for ${lineRange}.`);
 }
 
-function isAbortRequested(error: unknown, abortController?: AbortController): boolean {
-  return (abortController?.signal.aborted ?? false) || classifyError(error).code === 'aborted';
+/**
+ * Whether the run itself asked this hunk to stop. An error that only looks
+ * aborted, such as a provider `AbortError` or `TimeoutError`, is retried and
+ * then counted as a failed hunk, so the hunk is never treated as reviewed.
+ */
+function isAbortRequested(abortController?: AbortController): boolean {
+  return abortController?.signal.aborted ?? false;
 }
 
 function isCircuitBreakerCode(code: ErrorCode | undefined): code is CircuitBreakerReason['code'] {
@@ -675,7 +680,7 @@ export async function analyzeHunk(
         } catch (error) {
           lastError = error;
 
-          if (isAbortRequested(error, abortController)) {
+          if (isAbortRequested(abortController)) {
             callbacks?.onHunkFailed?.(callbacks.lineRange, 'Analysis aborted');
             return {
               findings: [],
