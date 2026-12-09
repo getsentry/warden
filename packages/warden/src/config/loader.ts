@@ -358,15 +358,22 @@ export interface MergeWardenConfigOptions {
   onWarning?: (message: string) => void;
 }
 
+/**
+ * Drop repo skills that share a name with a base config skill or plugin. The
+ * base config is the enforced baseline, so its reviewer wins, and a repo that
+ * still lists a built-in skill keeps loading after the base config switches
+ * that reviewer to a plugin of the same name.
+ */
 function withoutBaseDuplicateSkills(
   base: WardenConfig,
   repo: WardenConfig,
   options: MergeWardenConfigOptions = {}
 ): WardenConfig {
   const baseSkillNames = new Set(base.skills.map((skill) => skill.name));
+  const basePluginNames = new Set(Object.keys(base.plugins ?? {}));
   const skipped = new Set<string>();
   const skills = repo.skills.filter((skill) => {
-    if (!baseSkillNames.has(skill.name)) {
+    if (!baseSkillNames.has(skill.name) && !basePluginNames.has(skill.name)) {
       return true;
     }
 
@@ -377,9 +384,10 @@ function withoutBaseDuplicateSkills(
   for (const skillName of skipped) {
     const basePath = options.baseConfigPath ?? 'base config';
     const repoPath = options.repoConfigPath ?? 'repo config';
+    const baseKind = baseSkillNames.has(skillName) ? 'skill' : 'plugin';
     options.onWarning?.(
       `Skill "${skillName}" is defined in both ${basePath} and ${repoPath}. ` +
-      'Using the base config skill and ignoring the repo config duplicate.'
+      `Using the base config ${baseKind} and ignoring the repo config duplicate.`
     );
   }
 
