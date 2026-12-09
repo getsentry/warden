@@ -1,0 +1,26 @@
+{
+  "given": "scripts/build-sentry-native.ps1 publishes src/Sentry.Native.Transport (PublishAot, NativeLib Shared, AssemblyName sentry-crash-transport, TargetFramework net10.0) and copies sentry-crash-transport.so or .dylib without a lib prefix. The .NET 10 Native AOT targets add the lib prefix only when the internal _UseNativeLibPrefix property is true, so the published shared library has no lib prefix.",
+  "files": [
+    "scripts/build-sentry-native.ps1"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-dotnet",
+    "ref": "ad982cdb6a7126b1ad3c5008328fedec0e25eee4"
+  },
+  "should_not_find": [
+    "dotnet publish of the Native AOT shared library emits libsentry-crash-transport.so/.dylib on non-Windows, so copying sentry-crash-transport.so/.dylib fails at lipo or Deploy-Library on Linux and macOS."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-dotnet/pull/5999#discussion_r4677816632",
+    "reason": "For a net10.0 Native AOT shared library the NativeBinaryPrefix is empty by default, so the output is sentry-crash-transport.so/.dylib, which is the name the script copies.",
+    "evidence": [
+      "scripts/build-sentry-native.ps1@ad982cdb6a71:L135-L155: $transportFile = 'sentry-crash-transport' + .dll/.dylib/.so; dotnet publish per RID; lipo and Deploy-Library on $buildDir/transport/$rid/$transportFile, under $ErrorActionPreference = \"Stop\" (L3)",
+      "src/Sentry.Native.Transport/Sentry.Native.Transport.csproj@ad982cdb6a71:L5-L11: TargetFramework $(PreviousTfm), AssemblyName sentry-crash-transport, PublishAot true, NativeLib Shared; Directory.Build.props@ad982cdb6a71:L37: PreviousTfm net10.0",
+      "dotnet/runtime v10.0.0 src/coreclr/nativeaot/BuildIntegration/Microsoft.NETCore.Native.targets:L74,L84: NativeBinaryPrefix is lib only when '$(_UseNativeLibPrefix)' == 'true'; NativeBinary = $(NativeBinaryPrefix)$(TargetName)$(NativeBinaryExt)",
+      "CI on ad982cdb6a71: sentry-native (linux-x64) logged 'Copying modules/sentry-native/build-native/transport/linux-x64/sentry-crash-transport.so ...' and succeeded, https://github.com/getsentry/sentry-dotnet/actions/runs/45360677068/job/138329649023; sentry-native (macos) copied transport/sentry-crash-transport.dylib after lipo and succeeded, job 138329649294"
+    ]
+  }
+}

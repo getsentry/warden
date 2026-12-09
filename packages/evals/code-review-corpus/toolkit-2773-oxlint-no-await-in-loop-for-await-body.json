@@ -1,0 +1,26 @@
+{
+  "given": ".oxlintrc.json enables no-await-in-loop for packages/cli/src/**/*.ts and turns it off for a grandfather list. In lib/dsn/code-scanner.ts, lib/db/backup.ts, and lib/snapshots/images.ts the awaits sit directly in for await...of bodies, and oxlint's rule treats a for await statement as a boundary, so it reports nothing for them.",
+  "files": [
+    ".oxlintrc.json"
+  ],
+  "checkout": {
+    "repository": "getsentry/toolkit",
+    "ref": "58e080470009470c8bcc8f053abe56d5b8296206"
+  },
+  "should_not_find": [
+    "The no-await-in-loop grandfather list omits lib/dsn/code-scanner.ts, lib/db/backup.ts, and lib/snapshots/images.ts, which await inside for await loops, so enabling the rule for packages/cli/src fails lint."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/toolkit/pull/2773#discussion_r4767173968",
+    "reason": "oxlint's no-await-in-loop does not flag an await directly inside a for await...of body, so those files produce no diagnostics.",
+    "evidence": [
+      ".oxlintrc.json@58e080470009:L251-L257: no-await-in-loop error for packages/cli/src/**/*.ts; L599 turns it off for the listed files",
+      "packages/cli/src/lib/dsn/code-scanner.ts@58e080470009:L157-L170: await readFile directly inside for await (const entry of walkFiles(...)); backup.ts L92-L99 and images.ts L188-L217 have the same shape",
+      "oxc-project/oxc@oxlint_v1.93.0 (7d8e1f4953a6) crates/oxc_linter/src/rules/eslint/no_await_in_loop.rs:L86-L90 stops the parent walk at a boundary; L208-L214 is_boundary returns true for a ForOfStatement with r#await",
+      "Local repro: npx oxlint@1.93.0 -c {\"rules\":{\"no-await-in-loop\":\"error\"}} on copies of the three files reports 0 errors; a control with await in a plain for...of reports 1 error"
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "given": "In src/Sentry/buildTransitive/Sentry.targets, a PropertyGroup inside a target sets _SentryCLIConfigOrg and _SentryCLIConfigProject from %(_SentryCLIConfig.Org) and %(_SentryCLIConfig.Project), and later in the same group derives _SentryCLIOrg, _SentryCLIProject, and _SentryCLINotConfigured with no metadata references. MSBuild batches each property element in a target PropertyGroup on its own, so only the two %() properties run once per config item and the rest runs once with the last non-empty values.",
+  "files": [
+    "src/Sentry/buildTransitive/Sentry.targets"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-dotnet",
+    "ref": "0bae00711bc56a36b036d86d36145a86e9511253"
+  },
+  "should_not_find": [
+    "Because the %(_SentryCLIConfig.Org/Project) reads share a PropertyGroup with _SentryCLINotConfigured, MSBuild runs the whole group once per .sentryclirc item, so an earlier auth-only user config latches _SentryCLINotConfigured=true and skips uploads even when the project .sentryclirc sets org and project."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-dotnet/pull/6109#discussion_r4820169105",
+    "reason": "MSBuild creates batching buckets per property element, not per PropertyGroup, so _SentryCLINotConfigured is evaluated once after the config org and project are resolved.",
+    "evidence": [
+      "src/Sentry/buildTransitive/Sentry.targets@0bae00711bc5:L118-L129: _SentryCLIConfig items (user file first, then the nearest project file) with Org/Project metadata, read by two conditional properties using %(_SentryCLIConfig.Org) and %(_SentryCLIConfig.Project)",
+      "src/Sentry/buildTransitive/Sentry.targets@0bae00711bc5:L131-L139,L153: _SentryCLIOrg, _SentryCLIProject, and _SentryCLINotConfigured reference only properties, so they are evaluated in a single bucket",
+      "dotnet/msbuild@5533949cab5b src/Build/BackEnd/Components/RequestBuilder/IntrinsicTasks/PropertyGroupIntrinsicTask.cs:L48-L62: ExecuteTask loops over each property element and calls BatchingEngine.PrepareBatchingBuckets for that property alone",
+      "integration-test/cli.Tests.ps1@0bae00711bc5:L169-L186: case \"only the project's file has one\" builds with -org '' and a user config with no org listed before a project config with org = project-org; job https://github.com/getsentry/sentry-dotnet/actions/runs/47732402024/job/146344849462 (Integration test (linux-x64), head 0bae00711bc5) passes it ('[+] uses the organization from .sentryclirc when only the project's file has one', Tests Passed: 60, Failed: 0)"
+    ]
+  }
+}

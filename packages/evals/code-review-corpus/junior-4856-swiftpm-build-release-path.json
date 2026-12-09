@@ -1,0 +1,26 @@
+{
+  "given": "apps/ios/scripts/build-axe.py runs `swift build -c release --product <helper> --package-path <pkg>` and then copies <pkg>/.build/release/<helper>. SwiftPM creates .build/release as a backwards-compatibility symlink to the triple-specific products directory, so the copy finds the built helper.",
+  "files": [
+    "apps/ios/scripts/build-axe.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "335809f38416d78c4e2bc017ded1a1d1641b4a40"
+  },
+  "should_not_find": [
+    "build-axe.py copies Swift helpers from a non-existent .build/release path, because current SwiftPM writes release products only under .build/<triple>/release, so shutil.copy2 raises FileNotFoundError and the axe build never completes."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/4856#discussion_r4748075608",
+    "reason": "SwiftPM symlinks .build/release to .build/<triple>/release after a build, and the cold-cache CI run of this commit built and copied both helpers without error.",
+    "evidence": [
+      "apps/ios/scripts/build-axe.py@335809f38416:L60-L63: for each helper, swift build -c release --product helper, then shutil.copy2(package / \".build/release\" / helper, output.parent / helper)",
+      ".github/workflows/ios-snapshot-spike.yml@335809f38416:L142-L147: Build axe runs build-axe.py on an axe cache miss, and the following Save axe step (no always()) runs only if Build axe succeeded",
+      "swiftlang/swift-package-manager@2f432b5a14b3 Sources/Build/BuildOperation.swift:L552-L573: after a build, creates a backwards-compatibility symlink at dataPath.parentDirectory/<configuration> (.build/release) pointing at the build products path",
+      "GitHub Actions job https://github.com/getsentry/junior/actions/runs/46554806409/job/142340699737 (spike / axe / iphone, head 335809f38416, axe-tools cache miss): the build-axe.py step logs 'Build complete!' for both helpers, then Save axe runs; the job fails later in axe-report.py when sim.sh boot exits 149, not in build-axe.py"
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "given": ".oxlintrc.base.json turns on vitest/prefer-to-have-length as error for test globs that include **/suites/**. The cited browser-integration-tests suites import expect from @playwright/test, and oxlint 1.89.0 (pinned in pnpm-lock.yaml) does not report vitest rules on that expect, so their expect(x.length) assertions do not fail lint.",
+  "files": [
+    ".oxlintrc.base.json"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-javascript",
+    "ref": "d34e16524cf98aaaf458419ae6284f35babd7086"
+  },
+  "should_not_find": [
+    "Enabling vitest/prefer-to-have-length as error makes `oxlint .` fail on existing expect(x.length).toBe/toEqual(n) assertions in browser-integration-tests suites such as replay/privacyDefault/test.ts and sessions/page-lifecycle/test.ts."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-javascript/pull/27190#discussion_r4862860891",
+    "reason": "oxlint's vitest rules apply to vitest expect calls, and the cited suites use expect from @playwright/test, so the rule reports nothing there and lint passes.",
+    "evidence": [
+      ".oxlintrc.base.json@d34e16524cf9:L138-L175: test-glob override (including **/suites/**) sets vitest/prefer-to-have-length to error",
+      "dev-packages/browser-integration-tests/suites/replay/privacyDefault/test.ts@d34e16524cf9:L1,L20: import { expect } from '@playwright/test'; expect(snapshots.length).toEqual(1)",
+      "Local repro at d34e16524cf9 with oxlint@1.89.0 (pnpm-lock.yaml L14574, typeAware set to false locally): `oxlint dev-packages/browser-integration-tests` over 997 files reports 0 prefer-to-have-length diagnostics; a control file in the same suite directory importing expect from 'vitest' with expect(a.length).toBe(1) reports vitest(prefer-to-have-length)",
+      "GitHub Actions job https://github.com/getsentry/sentry-javascript/actions/runs/48393107905/job/148622334087 (Lint, head d34e16524cf9): the 'Lint source files' step succeeds"
+    ]
+  }
+}

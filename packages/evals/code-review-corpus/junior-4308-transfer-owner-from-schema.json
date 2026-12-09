@@ -1,0 +1,26 @@
+{
+  "given": "packages/junior-github/src/webhooks/repository-move.ts parses changes.owner.from as an object with optional organization and user, each with a login, and takes the previous owner from from.organization.login or from.user.login. GitHub's webhook schema for repository transferred defines changes.owner.from with exactly those organization and user properties, not a top-level login.",
+  "files": [
+    "packages/junior-github/src/webhooks/repository-move.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "95cd04a613eb3842cf36c6f11d550df1ffbf1de2"
+  },
+  "should_not_find": [
+    "GitHub sends the previous owner of a transferred repository as changes.owner.from.login, so the from.organization/from.user lookup never matches, the owner falls back to the new owner, and transferred repositories never move their annotations."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/4308#discussion_r4703665353",
+    "reason": "GitHub's published webhook schema nests the previous owner under changes.owner.from.organization or changes.owner.from.user, which is what the code reads.",
+    "evidence": [
+      "packages/junior-github/src/webhooks/repository-move.ts@95cd04a613eb:L10-L21: from is z.object({ organization: login.optional(), user: login.optional() })",
+      "packages/junior-github/src/webhooks/repository-move.ts@95cd04a613eb:L41-L44: owner = changes.owner?.from.organization?.login ?? changes.owner?.from.user?.login ?? repository.owner.login",
+      "github/rest-api-description@9fa2dcfc65b7 descriptions/api.github.com/api.github.com.json:L328107-L328195: component webhook-repository-transferred defines changes.owner.from as an object whose properties are organization (Organization with required login, L328126-L328181) and user (User, L328195)",
+      "octokit/webhooks@aa80c24a3f55 payload-schemas/api.github.com/repository/transferred.schema.json:L16-L20: from is an object with a user property and additionalProperties: false, with no top-level login"
+    ]
+  }
+}

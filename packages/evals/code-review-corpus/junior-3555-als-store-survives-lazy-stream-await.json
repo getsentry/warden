@@ -1,0 +1,27 @@
+{
+  "given": "withChatStreamTelemetry calls base inside chatRequestStorage.run (an AsyncLocalStorage). For a TTL-backed model, withKeptSystemPrompt returns pi-ai's lazyStream, which invokes its async setup synchronously; setup awaits readKept and then calls the provider stream. AsyncLocalStorage propagates the store across that await, so withChatSpanAttributes still reads the request telemetry and its endAttributes.",
+  "files": [
+    "packages/junior/src/chat/pi/chat-span.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "efaf43cde89345e35c51b52dc61c5b6b8c8c85bb"
+  },
+  "should_not_find": [
+    "For a withKeptSystemPrompt lazy stream, the deferred provider stream starts outside chatRequestStorage.run, so withChatSpanAttributes sees no store and the gen_ai.chat span misses app.compaction.next_input.* attributes."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/3555#discussion_r4855198370",
+    "reason": "lazyStream starts setup synchronously inside the ALS run, and the ALS store survives the await, so the deferred stream still sees the telemetry.",
+    "evidence": [
+      "packages/junior/src/chat/pi/chat-span.ts@efaf43cde893:L62-L68: withChatStreamTelemetry runs base(model, context, options) inside chatRequestStorage.run",
+      "packages/junior/src/chat/pi/chat-span.ts@efaf43cde893:L206-L223: withChatSpanAttributes reads chatRequestStorage.getStore() and attaches endAttributes on stream.result()",
+      "packages/junior/src/chat/pi/kept-system-prompt.ts@efaf43cde893:L89-L102: returns lazyStream(model, async () => { await readKept(...); return keepWhenAnswered(stream(...)) })",
+      "@earendil-works/pi-ai@1.5.2 (pnpm-lock.yaml) dist/api/lazy.js:L45-L67: lazyStream calls setup() synchronously at L55 before returning the outer stream",
+      "Local repro: node script calling pi-ai 1.5.2 lazyStream inside AsyncLocalStorage.run with setup awaiting a timer released outside the run prints 'store after await: {\"endAttributes\":\"present\"}'"
+    ]
+  }
+}

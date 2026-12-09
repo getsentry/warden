@@ -1,0 +1,25 @@
+{
+  "given": "apps/ios/project.yml defines scheme commandLineArguments entries such as \"-JuniorServer http://127.0.0.1:4317\", each holding a flag and its value in one entry. Xcode splits an \"Arguments Passed On Launch\" entry on whitespace (with shell-style quoting) before launch, so the app receives the flag and value as separate argv elements and the argument domain sets the UserDefaults key.",
+  "files": [
+    "apps/ios/project.yml"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "2777dc15f8f8178c8e75e0a4c2b2ffecb7f6a743"
+  },
+  "should_not_find": [
+    "Each scheme commandLineArguments entry like \"-JuniorServer http://127.0.0.1:4317\" is passed as a single argv token, so enabling it never sets the JuniorServer UserDefaults key and flag and value must be split into separate entries."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/5147#discussion_r4790285327",
+    "reason": "Xcode word-splits each launch-argument entry, so a one-line flag and value pair reaches the app as two argv elements.",
+    "evidence": [
+      "apps/ios/project.yml@2777dc15f8f8:L148-L158: scheme run commandLineArguments map with entries such as \"-JuniorServer http://127.0.0.1:4317\": false",
+      "Apple Developer Documentation, Core Data 'Accessing data when the store changes': 'add the following line under Arguments Passed on Launch: -com.apple.CoreData.SQLDebug 1' (flag and value as one entry to set a user default)",
+      "Apple Internationalization and Localization Guide, 'Testing Your Internationalized App': 'add -AppleLanguages \"(de)\" ... and -AppleLocale \"fr_FR\"' in the scheme editor, one entry per flag and quoted value"
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "given": "The longTask integration's processEvent attaches any long task overlapping the transaction as a child span with its raw endTimestamp, which can be later than event.timestamp. Relay's transaction span validation only checks span timestamps against the global ingest range (replacing out-of-range values) and rejects only a missing timestamp or end before start; it does not compare spans to the transaction bounds.",
+  "files": [
+    "packages/core/src/js/integrations/longTask.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-react-native",
+    "ref": "26b0213457f742e736db0cc49b906f8bc32da509"
+  },
+  "should_not_find": [
+    "A long-task child span whose end timestamp is after the transaction's end timestamp makes Relay reject the transaction as invalid_transaction, dropping the transaction and its attached profile."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-react-native/pull/7110#discussion_r4707183405",
+    "reason": "Relay validates transaction spans only against the global timestamp range and end >= start, not against the parent transaction's end.",
+    "evidence": [
+      "packages/core/src/js/integrations/longTask.ts@26b0213457f7:L164-L180: pushes a span for each task with startTimestamp < transactionEnd && endTimestamp > transactionStart, using the raw endTimestamp",
+      "getsentry/relay@fbcc23a70d4b relay-event-normalization/src/validation.rs:L312-L330: validate_transaction_span calls enforce_timestamp_in_range for start and end, then errors only when end < start",
+      "getsentry/relay@fbcc23a70d4b relay-event-normalization/src/validation.rs:L280-L306: enforce_timestamp_in_range errors only on a missing or unparseable timestamp and replaces an out-of-range one with the fallback",
+      "getsentry/relay@fbcc23a70d4b relay-config/src/aggregator.rs:L43-L50: the range is now - max_secs_in_past .. now + max_secs_in_future, not the transaction bounds"
+    ]
+  }
+}
