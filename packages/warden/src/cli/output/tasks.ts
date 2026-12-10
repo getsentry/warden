@@ -31,6 +31,17 @@ import { timestamp } from './tty.js';
 import { formatDuration, formatCost, formatLocation, formatSeverityPlain, formatFindingCountsPlain, countBySeverity, pluralize } from './formatters.js';
 import { AsyncWorkQueue, runPool } from '../../utils/index.js';
 
+/**
+ * Describe an internal extraction error string for people reading CLI output.
+ * The raw string still goes to structured output; only this rendering changes.
+ */
+function describeExtractionError(raw: string): string {
+  if (raw === 'no_api_key_for_fallback') {
+    return 'no API key for the fallback extractor, so findings in this chunk were dropped (set WARDEN_ANTHROPIC_API_KEY or ANTHROPIC_API_KEY to recover findings from malformed model output)';
+  }
+  return raw;
+}
+
 function allAnalysisFailuresHaveCode(
   hunkFailures: HunkFailure[],
   code: ErrorCode,
@@ -732,12 +743,12 @@ export function createDefaultCallbacks(
       ? (_skillName, filename, lineRange, error, preview) => {
           const location = `${filename}:${lineRange}`;
           if (mode.isTTY) {
-            console.error(`${chalk.yellow(figures.warning)}  Extraction failed: ${location} ${chalk.dim(`\u2014 ${error}`)}`);
+            console.error(`${chalk.yellow(figures.warning)}  Extraction failed: ${location} ${chalk.dim(`\u2014 ${describeExtractionError(error)}`)}`);
             if (verbosity >= Verbosity.Debug && preview) {
               debugLog(mode, `  Output preview: ${preview.slice(0, 200)}`);
             }
           } else {
-            logPlain(`WARN: Extraction failed: ${location} \u2014 ${error}`);
+            logPlain(`WARN: Extraction failed: ${location} \u2014 ${describeExtractionError(error)}`);
             if (verbosity >= Verbosity.Debug && preview) {
               logPlain(`DEBUG: Output preview: ${preview.slice(0, 200)}`);
             }

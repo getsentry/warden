@@ -611,6 +611,27 @@ describe('createDefaultCallbacks', () => {
       expect(msg).toContain('no_findings_json');
     });
 
+    it('explains a missing fallback API key instead of printing the internal code', () => {
+      const tasks = [makeTask('t', 's')];
+      const cb = createDefaultCallbacks(tasks, logMode(), Verbosity.Verbose);
+
+      cb.onExtractionFailure!('t', 'src/cli/main.ts', '120-155', 'no_api_key_for_fallback', '');
+
+      const msg = errorSpy.mock.calls[0]![0] as string;
+      expect(msg).toContain('WARDEN_ANTHROPIC_API_KEY');
+      expect(msg).toContain('ANTHROPIC_API_KEY');
+      expect(msg).not.toContain('no_api_key_for_fallback');
+    });
+
+    it('prints other extraction errors unchanged', () => {
+      const tasks = [makeTask('t', 's')];
+      const cb = createDefaultCallbacks(tasks, logMode(), Verbosity.Verbose);
+
+      cb.onExtractionFailure!('t', 'src/cli/main.ts', '120-155', 'llm_extraction_failed: rate limit', '');
+
+      expect(errorSpy.mock.calls[0]![0] as string).toContain('llm_extraction_failed: rate limit');
+    });
+
     it('shows output preview at Debug verbosity in log mode', () => {
       const tasks = [makeTask('t', 's')];
       const cb = createDefaultCallbacks(tasks, logMode(), Verbosity.Debug);
