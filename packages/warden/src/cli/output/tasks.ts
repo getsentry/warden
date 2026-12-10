@@ -35,7 +35,7 @@ import { AsyncWorkQueue, runPool } from '../../utils/index.js';
  * Describe an internal extraction error string for people reading CLI output.
  * The raw string still goes to structured output; only this rendering changes.
  */
-export function describeExtractionError(raw: string): string {
+function describeExtractionError(raw: string): string {
   if (raw === 'no_api_key_for_fallback') {
     return 'no API key for the fallback extractor, so findings in this chunk were dropped (set WARDEN_ANTHROPIC_API_KEY or ANTHROPIC_API_KEY to recover findings from malformed model output)';
   }

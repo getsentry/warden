@@ -9559,7 +9559,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony export */   O7: () => (/* binding */ createDefaultCallbacks),
 /* harmony export */   UG: () => (/* binding */ runSkillTask)
 /* harmony export */ });
-/* unused harmony exports describeExtractionError, composeTasksWithFailFast, runComposedSkillTasks, runSkillTasks */
+/* unused harmony exports composeTasksWithFailFast, runComposedSkillTasks, runSkillTasks */
 /* harmony import */ var _types_index_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(78481);
 /* harmony import */ var _sentry_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(30340);
 /* harmony import */ var _sdk_errors_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(98229);
