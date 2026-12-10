@@ -9559,7 +9559,7 @@ __webpack_require__.a(module, async (__webpack_handle_async_dependencies__, __we
 /* harmony export */   O7: () => (/* binding */ createDefaultCallbacks),
 /* harmony export */   UG: () => (/* binding */ runSkillTask)
 /* harmony export */ });
-/* unused harmony exports composeTasksWithFailFast, runComposedSkillTasks, runSkillTasks */
+/* unused harmony exports describeExtractionError, composeTasksWithFailFast, runComposedSkillTasks, runSkillTasks */
 /* harmony import */ var _types_index_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(78481);
 /* harmony import */ var _sentry_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(30340);
 /* harmony import */ var _sdk_errors_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(98229);
@@ -9596,6 +9596,16 @@ _sdk_runner_js__WEBPACK_IMPORTED_MODULE_3__ = (__webpack_async_dependencies__.th
 
 
 
+/**
+ * Describe an internal extraction error string for people reading CLI output.
+ * The raw string still goes to structured output; only this rendering changes.
+ */
+function describeExtractionError(raw) {
+    if (raw === 'no_api_key_for_fallback') {
+        return 'no API key for the fallback extractor, so findings in this chunk were dropped (set WARDEN_ANTHROPIC_API_KEY or ANTHROPIC_API_KEY to recover findings from malformed model output)';
+    }
+    return raw;
+}
 function allAnalysisFailuresHaveCode(hunkFailures, code) {
     const analysisFailures = hunkFailures.filter((failure) => failure.type === 'analysis');
     return (analysisFailures.length > 0
@@ -10138,13 +10148,13 @@ function createDefaultCallbacks(tasks, mode, verbosity) {
             ? (_skillName, filename, lineRange, error, preview) => {
                 const location = `${filename}:${lineRange}`;
                 if (mode.isTTY) {
-                    console.error(`${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_13__/* ["default"] */ .Ay.warning)}  Extraction failed: ${location} ${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.dim(`\u2014 ${error}`)}`);
+                    console.error(`${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.yellow(figures__WEBPACK_IMPORTED_MODULE_13__/* ["default"] */ .Ay.warning)}  Extraction failed: ${location} ${chalk__WEBPACK_IMPORTED_MODULE_10__/* ["default"] */ .Ay.dim(`\u2014 ${describeExtractionError(error)}`)}`);
                     if (verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Debug && preview) {
                         debugLog(mode, `  Output preview: ${preview.slice(0, 200)}`);
                     }
                 }
                 else {
-                    logPlain(`WARN: Extraction failed: ${location} \u2014 ${error}`);
+                    logPlain(`WARN: Extraction failed: ${location} \u2014 ${describeExtractionError(error)}`);
                     if (verbosity >= _verbosity_js__WEBPACK_IMPORTED_MODULE_6__/* .Verbosity */ .W.Debug && preview) {
                         logPlain(`DEBUG: Output preview: ${preview.slice(0, 200)}`);
                     }
