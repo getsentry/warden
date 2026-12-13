@@ -175,18 +175,45 @@ async function insertSkills(
   return ids;
 }
 
+// PostgreSQL caps bind parameters at 65535 per statement; keep batches well below it.
+const MAX_ROWS_PER_INSERT = 1000;
+
+function chunk<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let index = 0; index < items.length; index += size) chunks.push(items.slice(index, index + size));
+  return chunks;
+}
+
+/** Build `($1, $2), ($3, $4)` style placeholders, applying optional per-column casts. */
+function valuesPlaceholders(rowCount: number, casts: readonly (string | null)[]): string {
+  const width = casts.length;
+  return Array.from({ length: rowCount }, (_, row) => `(${casts
+    .map((cast, column) => `$${row * width + column + 1}${cast ? `::${cast}` : ''}`)
+    .join(', ')})`).join(', ');
+}
+
 async function insertFindingLocations(
   client: DatabaseClient,
   context: ServiceContext,
-  findingId: string,
-  finding: CodeFindingRecord,
+  findings: readonly { findingId: string; finding: CodeFindingRecord }[],
 ): Promise<void> {
-  const locations = [finding.location, ...(finding.additionalLocations ?? [])].filter((location) => location !== undefined);
-  for (const [ordinal, location] of locations.entries()) {
+  const rows = findings.flatMap(({ findingId, finding }) => (
+    [finding.location, ...(finding.additionalLocations ?? [])]
+      .filter((location) => location !== undefined)
+      .map((location, ordinal) => [
+        context.tenantId,
+        findingId,
+        location.path,
+        location.startLine,
+        location.endLine ?? null,
+        ordinal,
+      ])
+  ));
+  for (const batch of chunk(rows, MAX_ROWS_PER_INSERT)) {
     await client.query(`
       INSERT INTO finding_locations (tenant_id, finding_id, path, start_line, end_line, ordinal)
-      VALUES ($1, $2, $3, $4, $5, $6)
-    `, [context.tenantId, findingId, location.path, location.startLine, location.endLine ?? null, ordinal]);
+      VALUES ${valuesPlaceholders(batch.length, [null, null, null, null, null, null])}
+    `, batch.flat());
   }
 }
 
@@ -199,17 +226,11 @@ async function insertFindings(
 ): Promise<Map<string, string>> {
   const ids = new Map<string, string>();
   if (envelope.dataProfile === 'metrics') return ids;
-  for (const finding of envelope.findings) {
+  const rows = envelope.findings.map((finding) => {
     const skillExecutionId = skillIds.get(finding.skillExecutionId);
     if (!skillExecutionId) throw new RunIngestionError('invalid_reference');
     const codeFinding = finding as CodeFindingRecord;
-    const result = await client.query<{ id: string }>(`
-      INSERT INTO findings (
-        tenant_id, run_id, skill_execution_id, client_finding_id, reported_id, severity,
-        confidence, title, description, verification, provenance, source_evidence
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-      RETURNING id
-    `, [
+    return [
       context.tenantId,
       runId,
       skillExecutionId,
@@ -222,12 +243,26 @@ async function insertFindings(
       finding.verification ?? null,
       finding.provenance ? JSON.stringify(finding.provenance) : null,
       envelope.dataProfile === 'code' && codeFinding.sourceEvidence ? JSON.stringify(codeFinding.sourceEvidence) : null,
-    ]);
-    const id = result.rows[0]?.id;
-    if (!id) throw new RunIngestionError('invalid_reference');
-    ids.set(finding.id, id);
-    await insertFindingLocations(client, context, id, codeFinding);
+    ];
+  });
+  for (const batch of chunk(rows, MAX_ROWS_PER_INSERT)) {
+    const result = await client.query<{ id: string; client_finding_id: string }>(`
+      INSERT INTO findings (
+        tenant_id, run_id, skill_execution_id, client_finding_id, reported_id, severity,
+        confidence, title, description, verification, provenance, source_evidence
+      ) VALUES ${valuesPlaceholders(batch.length, [null, null, null, null, null, null, null, null, null, null, 'jsonb', 'jsonb'])}
+      RETURNING id, client_finding_id
+    `, batch.flat());
+    // client_finding_id is unique per run, so map by it rather than relying on RETURNING order.
+    for (const row of result.rows) ids.set(row.client_finding_id, row.id);
   }
+  const located: { findingId: string; finding: CodeFindingRecord }[] = [];
+  for (const finding of envelope.findings) {
+    const findingId = ids.get(finding.id);
+    if (!findingId) throw new RunIngestionError('invalid_reference');
+    located.push({ findingId, finding: finding as CodeFindingRecord });
+  }
+  await insertFindingLocations(client, context, located);
   return ids;
 }
 
