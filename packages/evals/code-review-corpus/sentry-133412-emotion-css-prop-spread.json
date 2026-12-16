@@ -1,0 +1,26 @@
+{
+  "given": "BottomSheetPanel in static/packages/scraps/src/bottomSheet/bottomSheet.tsx passes a css prop to Stack and then spreads ...props, and BottomSheet renders MotionSheet (motion.create of the panel) with its own css prop. The app compiles JSX with Emotion (jsxImportSource @emotion/react in tsconfig.json), so Emotion turns MotionSheet's css into a className before BottomSheetPanel receives its props. The spread passes that className, which Emotion merges with the panel's own styles, so the safe-area padding-bottom is kept.",
+  "files": [
+    "static/packages/scraps/src/bottomSheet/bottomSheet.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "b2a87f440f7b32304413f8f3eb1ab90188761cc4"
+  },
+  "should_not_find": [
+    "The css passed to MotionSheet replaces BottomSheetPanel's css through the ...props spread, dropping padding-bottom: env(safe-area-inset-bottom) or the other panel styles."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133412#discussion_r4799703388",
+    "reason": "Emotion's JSX runtime compiles a css prop to className at the element that receives it, so a child never sees the parent's css in props and cannot override its own css by spreading them.",
+    "evidence": [
+      "static/packages/scraps/src/bottomSheet/bottomSheet.tsx@b2a87f440f7b:L40-L51: BottomSheetPanel renders <Stack css={css`...padding-bottom: env(safe-area-inset-bottom, 0px);`} {...props}>.",
+      "static/packages/scraps/src/bottomSheet/bottomSheet.tsx@b2a87f440f7b:L81,L144-L156: MotionSheet = motion.create(BottomSheetPanel) is rendered as <MotionSheet ... css={css`...`}>, so the css prop is set on the MotionSheet element.",
+      "tsconfig.json@b2a87f440f7b: \"jsxImportSource\": \"@emotion/react\", so every JSX element goes through Emotion's jsx, which turns a css prop into a generated className on the element that receives it.",
+      "As a result, BottomSheetPanel receives className, not css, in props. The {...props} spread forwards that className, and Stack's Emotion styling merges it with the panel's own css, so the padding-bottom rule is kept."
+    ]
+  }
+}

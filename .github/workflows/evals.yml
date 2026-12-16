@@ -16,6 +16,7 @@ on:
     paths:
       - "packages/evals/**"
       - ".github/workflows/evals.yml"
+      - ".github/workflows/scripts/eval-check.js"
   pull_request:
     types: [opened, synchronize, reopened, labeled]
 
@@ -33,6 +34,7 @@ jobs:
             const evalPaths = [
               'packages/evals/',
               '.github/workflows/evals.yml',
+              '.github/workflows/scripts/eval-check.js',
             ];
 
             function setRun(run, reason) {
@@ -84,7 +86,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      ANTHROPIC_API_KEY: ${{ secrets.WARDEN_ANTHROPIC_API_KEY }}
+      # Pi provider/model selector for every eval and the judge. Override with the
+      # WARDEN_EVAL_MODEL repo variable; add the matching WARDEN_<PROVIDER>_API_KEY below.
+      WARDEN_EVAL_MODEL: ${{ vars.WARDEN_EVAL_MODEL || 'openrouter/anthropic/claude-sonnet-4.6' }}
+      WARDEN_EVAL_JUDGE_MODEL: ${{ vars.WARDEN_EVAL_JUDGE_MODEL }}
+      WARDEN_OPENROUTER_API_KEY: ${{ secrets.WARDEN_OPENROUTER_API_KEY }}
+      WARDEN_ANTHROPIC_API_KEY: ${{ secrets.WARDEN_ANTHROPIC_API_KEY }}
+      WARDEN_OPENAI_API_KEY: ${{ secrets.WARDEN_OPENAI_API_KEY }}
+      # Sits under recent scores (0.77-0.82). Below it, the check is neutral.
       EVAL_SCORE_BASELINE: "0.75"
     steps:
       - uses: actions/checkout@v4
@@ -97,16 +106,36 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Verify eval secret
+      - name: Verify eval credentials
+        id: verify
         run: |
-          if [ -z "$ANTHROPIC_API_KEY" ]; then
-            echo "WARDEN_ANTHROPIC_API_KEY is required to run evals in CI" >&2
-            exit 1
+          status=0
+          models=("$WARDEN_EVAL_MODEL")
+          if [ -n "$WARDEN_EVAL_JUDGE_MODEL" ] && [ "$WARDEN_EVAL_JUDGE_MODEL" != "$WARDEN_EVAL_MODEL" ]; then
+            models+=("$WARDEN_EVAL_JUDGE_MODEL")
           fi
+          for model in "${models[@]}"; do
+            if [[ "$model" != */* ]]; then
+              echo "::error::Eval model '$model' must be a provider/model selector"
+              status=1
+              continue
+            fi
+            provider="${model%%/*}"
+            key_var="WARDEN_$(echo "$provider" | tr '[:lower:]-' '[:upper:]_')_API_KEY"
+            if [ -z "${!key_var:-}" ]; then
+              echo "::error::$key_var is required to run evals with $model"
+              status=1
+            fi
+          done
+          exit "$status"
 
       - name: Run evals
         env:
           VITEST_EVALS_JSON: ../../eval-results.json
+          # Lets Roach record model calls it has no recording for. See roach.json.
+          ROACH_TOKEN: ${{ secrets.ROACH_TOKEN }}
+          # Sends each case's agent trace to Sentry, linked from Sentry Evals.
+          WARDEN_SENTRY_DSN: ${{ secrets.WARDEN_SENTRY_DSN }}
         run: |
           set +e
           pnpm evals
@@ -126,109 +155,15 @@ jobs:
 
       - name: Create eval status check
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
-        if: ${{ !cancelled() }}
+        # Without credentials no evals ran; the verify step already failed the job.
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
         with:
           script: |
-            const fs = require('fs');
-            const path = require('path');
-            const baseline = Number(process.env.EVAL_SCORE_BASELINE ?? '0.75');
+            const { createEvalCheck } = await import(`${process.env.GITHUB_WORKSPACE}/.github/workflows/scripts/eval-check.js`);
+            await createEvalCheck({ github, context, core });
 
-            if (!Number.isFinite(baseline) || baseline < 0 || baseline > 1) {
-              throw new Error(`Invalid EVAL_SCORE_BASELINE: ${process.env.EVAL_SCORE_BASELINE}`);
-            }
-
-            const resultsPath = path.resolve(process.cwd(), 'eval-results.json');
-            let vitestResults;
-            try {
-              vitestResults = JSON.parse(fs.readFileSync(resultsPath, 'utf-8'));
-            } catch (error) {
-              if (error.code === 'ENOENT') {
-                throw new Error(`Eval results file not found at ${resultsPath}`);
-              }
-              throw new Error(`Failed to read eval results: ${error.message}`);
-            }
-
-            const evalResults = [];
-            for (const testFile of vitestResults.testResults || []) {
-              for (const test of testFile.assertionResults || []) {
-                if (test.meta?.eval) {
-                  evalResults.push({
-                    name: test.fullName || test.title,
-                    avgScore: test.meta.eval.avgScore ?? null,
-                    scores: test.meta.eval.scores || [],
-                    passed: test.status === 'passed',
-                    duration: test.duration,
-                  });
-                }
-              }
-            }
-
-            if (evalResults.length === 0) {
-              throw new Error('No eval results were recorded.');
-            }
-
-            const scores = evalResults.map((result) => result.avgScore ?? 0);
-            const avgScore = scores.reduce((sum, score) => sum + score, 0) / scores.length;
-            const green = scores.filter((score) => score >= 0.75).length;
-            const yellow = scores.filter((score) => score >= 0.5 && score < 0.75).length;
-            const red = scores.filter((score) => score < 0.5).length;
-            const conclusion = avgScore >= baseline ? 'success' : 'failure';
-
-            function formatScore(score) {
-              if (score >= 0.75) return `green ${score.toFixed(2)}`;
-              if (score >= 0.5) return `yellow ${score.toFixed(2)}`;
-              return `red ${score.toFixed(2)}`;
-            }
-
-            const title = `Eval Score: ${avgScore.toFixed(2)} (${green} green, ${yellow} yellow, ${red} red)`;
-            const summary = [
-              '## Overall Statistics',
-              '',
-              `- **Total Evaluations**: ${evalResults.length}`,
-              `- **Average Score**: ${formatScore(avgScore)}`,
-              `- **Baseline Threshold**: ${baseline.toFixed(2)}`,
-              '',
-              '### Score Distribution',
-              `- Green (>=0.75): ${green} evals`,
-              `- Yellow (0.50-0.74): ${yellow} evals`,
-              `- Red (<0.50): ${red} evals`,
-            ].join('\n');
-
-            const details = [
-              '## Individual Eval Scores',
-              '',
-              ...evalResults
-                .sort((a, b) => (b.avgScore ?? 0) - (a.avgScore ?? 0))
-                .map((result) => {
-                  const score = result.avgScore ?? 0;
-                  const status = result.passed ? 'PASS' : 'FAIL';
-                  let line = `${status} **${result.name}**: ${formatScore(score)}`;
-                  const firstScore = result.scores[0];
-                  if (!result.passed || score < 0.75) {
-                    const rationale = firstScore?.metadata?.rationale;
-                    if (rationale) {
-                      line += `\n   - ${rationale}`;
-                    }
-                  }
-                  return line;
-                }),
-            ].join('\n');
-
-            const headSha = context.payload.pull_request?.head?.sha ?? context.sha;
-            await github.rest.checks.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              name: 'Evaluation Results',
-              head_sha: headSha,
-              status: 'completed',
-              conclusion,
-              output: {
-                title,
-                summary,
-                text: details,
-              },
-            });
-
-            if (conclusion === 'failure') {
-              core.setFailed(`Eval score ${avgScore.toFixed(2)} is below baseline ${baseline.toFixed(2)}.`);
-            }
+      - name: Report evals to Sentry Evals
+        if: ${{ !cancelled() && hashFiles('eval-results.json') != '' }}
+        env:
+          SENTRY_EVALS_API_KEY: ${{ secrets.SENTRY_EVALS_API_KEY }}
+        run: node packages/evals/src/sentry-evals.ts warden eval-results.json

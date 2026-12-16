@@ -1,6 +1,6 @@
 {
   "name": "@sentry/warden",
-  "version": "0.51.1",
+  "version": "0.58.0",
   "description": "Event-driven agent that reacts to GitHub events and executes code-review skills",
   "type": "module",
   "main": "dist/index.js",
@@ -39,7 +39,7 @@
     "security"
   ],
   "author": "Sentry",
-  "license": "FSL-1.1-ALv2",
+  "license": "Apache-2.0",
   "repository": "https://github.com/getsentry/warden",
   "bugs": {
     "url": "https://github.com/getsentry/warden/issues"
@@ -53,9 +53,12 @@
     "@inquirer/select": "^5.1.5",
     "@modelcontextprotocol/sdk": "^1.31.0",
     "@octokit/rest": "^22.0.1",
-    "@sentry/core": "^10.71.0",
+    "@sentry/core": "^11.18.0",
     "@sentry/dotagents-lib": "^1.17.0",
-    "@sentry/node": "^10.71.0",
+    "@sentry/node": "^11.18.0",
+    "@sentry/warden-plugin-api": "workspace:*",
+    "@sentry/warden-plugin-code-review": "workspace:*",
+    "@sentry/warden-plugin-security-review": "workspace:*",
     "@sentry/warden-service-api": "workspace:*",
     "brace-expansion": "^5.0.12",
     "chalk": "^5.6.2",
@@ -68,7 +71,7 @@
     "smol-toml": "^1.9.1",
     "tinyglobby": "^0.2.17",
     "yaml": "^2.9.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "engines": {
     "node": ">=20.0.0"

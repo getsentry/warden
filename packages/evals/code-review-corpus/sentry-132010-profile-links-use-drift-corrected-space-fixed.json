@@ -1,0 +1,29 @@
+{
+  "given": "This commit fixes a bug the code used to have: Continuous profile links for clock-drift-corrected spans build their time range from node.space, which shiftSubtree moved by clockDriftOffsetMs, instead of the span's recorded time, so the link queries a range shifted away from where the profile data was recorded.",
+  "files": [
+    "static/app/views/performance/traceDetails/traceModels/clockDriftCorrection.tsx",
+    "static/app/views/performance/traceDetails/traceDrawer/traceProfilingLink.ts",
+    "static/app/views/performance/traceDetails/traceDrawer/tabs/traceProfiles.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "a63743d6445ef728dc89937ec969f1dd77531272"
+  },
+  "should_not_find": [
+    "Continuous profile links for clock-drift-corrected spans build their time range from node.space, which shiftSubtree moved by clockDriftOffsetMs, instead of the span's recorded time, so the link queries a range shifted away from where the profile data was recorded."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/a63743d6445ef728dc89937ec969f1dd77531272",
+    "pair": "sentry-132010-profile-links-use-drift-corrected-space",
+    "fix": "Added getRecordedSpace (node.space minus clockDriftOffsetMs) and used it for the continuous profile link and the profiled events tab ranges.",
+    "tier_reason": "Needs a feature-flagged clock-drift correction larger than the 100ms context window on a span that has a continuous profile.",
+    "evidence": [
+      "Fix https://github.com/getsentry/sentry/commit/a63743d6445ef728dc89937ec969f1dd77531272: clockDriftCorrection.tsx L253 adds getRecordedSpace (space minus clockDriftOffsetMs), used at traceProfilingLink.ts L42 and in traceProfiles.tsx.",
+      "Pair buggy evidence: see sentry-132010-profile-links-use-drift-corrected-space."
+    ]
+  }
+}

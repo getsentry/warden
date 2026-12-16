@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: Unreal4Context::parse in context.rs (also reached through Unreal4Crash::context in container.rs) passes the crash report's CrashContext.runtime-xml to elementtree::Element::from_reader, which builds the tree recursively, one call per nesting level, with no depth limit. Relay parses this file for crash reports sent to the public unreal endpoint, so a deeply nested XML document overflows the stack and crashes the process.",
+  "files": [
+    "symbolic-unreal/src/context.rs",
+    "symbolic-unreal/src/container.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/symbolic",
+    "ref": "543d03d27c64d5f7f39a79d1f99515a043a6428c"
+  },
+  "should_not_find": [
+    "Unreal4Context::parse in context.rs (also reached through Unreal4Crash::context in container.rs) passes the crash report's CrashContext.runtime-xml to elementtree::Element::from_reader, which builds the tree recursively, one call per nesting level, with no depth limit. Relay parses this file for crash reports sent to the public unreal endpoint, so a deeply nested XML document overflows the stack and crashes the process."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/symbolic/commit/543d03d27c64d5f7f39a79d1f99515a043a6428c",
+    "pair": "symbolic-1003-unreal-context-xml-recursion"
+  }
+}

@@ -79,7 +79,7 @@ ignorePaths = ["**/*.test.ts", "**/*.spec.ts"]
 
 **Whole-file analysis for configs:**
 ```toml
-[[defaults.chunking.filePatterns]]
+[[defaults.slicing.filePatterns]]
 pattern = "*.config.*"
 mode = "whole-file"
 ```
@@ -141,5 +141,5 @@ preferred in CI so they do not collide with locally-set provider keys.
 **Token/cost issues:**
 - Reduce `maxTurns` (default: 50)
 - Lower `[defaults.agent].effort` when the runtime supports cheaper reasoning levels
-- Use chunking settings to control chunk size
+- Use slicing settings to control slice size
 - Filter to relevant files with `paths`

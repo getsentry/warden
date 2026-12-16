@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: setAllExpanded never visited the head-to-tail chain spans of a parent autogroup, so a manually collapsed chain span stayed collapsed after Expand All.",
+  "files": [
+    "static/app/views/performance/traceDetails/traceModels/traceTree.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "0b9f3a36dde681f89129894513f0bc82e4e0afba"
+  },
+  "should_not_find": [
+    "setAllExpanded never visited the head-to-tail chain spans of a parent autogroup, so a manually collapsed chain span stayed collapsed after Expand All."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/0b9f3a36dde681f89129894513f0bc82e4e0afba",
+    "pair": "sentry-133189-expand-all-skips-autogroup-chain",
+    "fix": "setAllExpanded now walks each parent autogroup's chain from head to tail and calls setExpanded(true) on every span in it.",
+    "tier_reason": "The user has to collapse a span inside an expanded parent autogroup by hand before pressing Expand All.",
+    "evidence": [
+      "Fix: static/app/views/performance/traceDetails/traceModels/traceTree.tsx@0b9f3a36dde6:L1486-L1489: walks `chainNode` from node.head to node.tail calling `chainNode.setExpanded(true)`",
+      "Buggy pair evidence: see sentry-133189-expand-all-skips-autogroup-chain.json"
+    ]
+  }
+}

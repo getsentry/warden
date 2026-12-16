@@ -1,0 +1,25 @@
+{
+  "given": "The Yarn patch for react-native-image-picker 8.2.1 changes android/build.gradle to compileSdkVersion safeExtGet('compileSdkVersion', 35). The patched file already defines def safeExtGet(prop, fallback) at script level and already calls it for minSdkVersion, and Groovy script methods can be called before their textual definition.",
+  "files": [
+    ".yarn/patches/react-native-image-picker-npm-8.2.1-78fb3eb248.patch"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-react-native",
+    "ref": "ee598f9f014169e6cdd1016cc3a8885e5701ab19"
+  },
+  "should_not_find": [
+    "The image-picker patch calls safeExtGet without defining it, so Gradle fails to evaluate the patched project and the sample Android build breaks."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-react-native/pull/7071#discussion_r4692841001",
+    "reason": "safeExtGet is defined in the same react-native-image-picker android/build.gradle that the patch edits, so the new call resolves.",
+    "evidence": [
+      ".yarn/patches/react-native-image-picker-npm-8.2.1-78fb3eb248.patch@ee598f9f0141:L2,L8-L10: patches android/build.gradle blob cecc20dc722556e93a840ac277886ff92111e4a3, replacing compileSdkVersion 35 with safeExtGet('compileSdkVersion', 35)",
+      "npm react-native-image-picker@8.2.1 package/android/build.gradle (git hash-object cecc20dc722556e93a840ac277886ff92111e4a3, same blob as the patch):L28 calls safeExtGet('minSdkVersion', 24) and L102-L104 define def safeExtGet(prop, fallback) { rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback }",
+      "CI on ee598f9f0141: Build android production succeeded, https://github.com/getsentry/sentry-react-native/actions/runs/45584797749/job/139103706736"
+    ]
+  }
+}

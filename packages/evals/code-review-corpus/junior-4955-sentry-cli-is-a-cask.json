@@ -1,0 +1,27 @@
+{
+  "given": "apps/ios/Brewfile.ci installs sentry-cli with cask \"sentry-cli\" and the iOS workflows run brew bundle on that file. Homebrew ships sentry-cli as a cask in homebrew/cask, and homebrew-core has no sentry-cli formula.",
+  "files": [
+    "apps/ios/Brewfile.ci",
+    "apps/ios/fastlane/Fastfile"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "f490a280e412d51c171ffbb19b3f094ac8619c25"
+  },
+  "should_not_find": [
+    "Brewfile.ci declares cask \"sentry-cli\", but sentry-cli is a Homebrew core formula with no cask, so brew bundle fails and iOS CI and the TestFlight beta lane break at tool install."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/4955#discussion_r4762353826",
+    "reason": "sentry-cli exists only as the homebrew/cask cask sentry-cli, so cask \"sentry-cli\" is the correct Brewfile entry and brew bundle installs it.",
+    "evidence": [
+      "apps/ios/Brewfile.ci@f490a280e412:L6: cask \"sentry-cli\"",
+      "Homebrew/homebrew-cask Casks/s/sentry-cli.rb@6c1da54c1228 (latest before the commit date): cask \"sentry-cli\" with binary target sentry-cli; formulae.brew.sh/api/cask/sentry-cli.json returns tap homebrew/cask",
+      "Homebrew/homebrew-core@00ad40792037: Formula/s/sentry-cli.rb returns 404, and formulae.brew.sh/api/formula/sentry-cli.json returns 404",
+      "CI on f490a280e412: ios / test / build ran brew bundle --file=apps/ios/Brewfile.ci (.github/workflows/ios.yml:L52), logged Installing sentry-cli, and succeeded, https://github.com/getsentry/junior/actions/runs/46766169994/job/143084413972"
+    ]
+  }
+}

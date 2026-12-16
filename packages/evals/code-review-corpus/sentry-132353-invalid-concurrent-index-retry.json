@@ -1,0 +1,30 @@
+{
+  "given": "Migration src/sentry/migrations/1270_environment_id_name_not_empty_index.py adds a partial index on sentry_environment (id) WHERE name <> '' with a SeparateDatabaseAndState whose only database operation is CREATE INDEX CONCURRENTLY IF NOT EXISTS. PostgreSQL leaves an INVALID index behind when a concurrent build is killed. On retry, IF NOT EXISTS treats the name as present and skips the build, so the migration is marked applied while the index stays invalid and is never used. Sibling migrations 1196 and 1234 drop an invalid leftover before building.",
+  "files": [
+    "src/sentry/migrations/1270_environment_id_name_not_empty_index.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "fa907df15e69db6f0afa0706d982ae20e4a620d1"
+  },
+  "should_find": [
+    {
+      "finding": "If CREATE INDEX CONCURRENTLY is interrupted, the retry's IF NOT EXISTS keeps the leftover INVALID index and the migration is recorded as applied without a usable partial index."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132353#discussion_r4681494846",
+    "fix": "https://github.com/getsentry/sentry/commit/36c727f451d4a2d6d9f8aa4781045785112a1dd3",
+    "evidence": [
+      "src/sentry/migrations/1270_environment_id_name_not_empty_index.py@fa907df15e69:L35-L43: the only database op is `CREATE INDEX CONCURRENTLY IF NOT EXISTS \"{INDEX_NAME}\" ON \"sentry_environment\" (\"id\") WHERE NOT (\"name\" = '')`; nothing drops an invalid leftover",
+      "src/sentry/new_migrations/migrations.py@fa907df15e69:L10-L19: CheckedMigration sets `atomic = False`, so a killed build leaves the INVALID index and the migration unrecorded; migration L26 `is_post_deployment = True` means it is run and retried by hand",
+      "src/sentry/migrations/1234_grouprelease_new_release_id_indexes.py@f572eef099d6:L15 documents that IF NOT EXISTS keeps an INVALID index from a killed CONCURRENTLY build",
+      "Fix 36c727f451d4 migration:L16-L26 drop_invalid_index (indisvalid check) and L52-L56 RunPython before the build"
+    ],
+    "tier_reason": "It needs a concurrent index build that was interrupted and then retried, a defensive-hardening edge case in a manually run post-deployment migration."
+  }
+}

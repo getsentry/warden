@@ -23,8 +23,10 @@ Observability via Sentry: tracing, error context, and business metrics. All tele
 |---------|-------|
 | `release` | `warden@{version}` |
 | `environment` | `github-action` or `cli` |
-| `tracesSampleRate` | `1.0` (every transaction traced) |
-| `enableLogs` | `true` (structured Sentry logs) |
+| `tracesSampleRate` | `1.0` (every trace sampled) |
+| `traceLifecycle` | SDK v11 default `stream`: spans are sent in batches as they end, not as one transaction |
+
+Sentry logs are on because Warden calls `Sentry.logger` and installs `consoleLoggingIntegration`.
 
 ### Global Attributes
 
@@ -127,7 +129,7 @@ The `gen_ai.invoke_agent` span on `executeQuery()` carries attributes for Sentry
 | `gen_ai.request.model` | Model ID from options | [OTel conditionally required](https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-agent-spans/) |
 | `warden.request.max_turns` | `maxTurns` value | Warden extension (not in spec) |
 | `gen_ai.system_instructions` | Stringified text instruction parts | OTel GenAI |
-| `gen_ai.input.messages` | Stringified normalized message array | OTel GenAI |
+| `warden.gen_ai.input.message_hashes` | Stringified array of per-message SHA-256 prefixes (16 hex chars) | Warden extension. Replaces `gen_ai.input.messages` so input content does not push spans past Relay's size limit |
 
 ### Response attributes (set after SDK result)
 
@@ -152,6 +154,8 @@ The `gen_ai.invoke_agent` span on `executeQuery()` carries attributes for Sentry
 | `warden.sdk.duration_ms` | `resultMessage.duration_ms` |
 | `warden.sdk.duration_api_ms` | `resultMessage.duration_api_ms` |
 | `warden.sdk.num_turns` | `resultMessage.num_turns` |
+| `warden.sdk.wrap_up` | Pi only, on every agent run with a turn limit, including plugin `runAgent` and auxiliary tool loops. `warned` when the agent got the near-limit `Budget remaining` status and wrap-up warning and finished on its own; `final_turn` when it reached a limit and answered in one extra turn without tools. Unset when the agent never got near a limit, which also means it was never shown its budget. |
+| `warden.sdk.wrap_up.limit` | Pi only. The limit that triggered the wrap-up. Only `turns` today. |
 
 ### Per-turn `gen_ai.chat` attributes
 
@@ -167,6 +171,8 @@ Created from `SDKAssistantMessage` events streamed by `query()`. Each span repre
 | `gen_ai.usage.output_tokens` | `message.message.usage.output_tokens` | Output tokens for this turn |
 | `gen_ai.usage.cache_read.input_tokens` | `message.message.usage.cache_read_input_tokens` | Cache read subset |
 | `gen_ai.usage.cache_creation.input_tokens` | `message.message.usage.cache_creation_input_tokens` | Cache write subset |
+| `warden.gen_ai.input.message_hashes` | Conversation so far, one hash per message | Content is omitted; compare hashes to see where inputs diverge |
+| `gen_ai.output.messages` | This turn's assistant message | Full content |
 
 ### Per-tool `gen_ai.execute_tool` attributes
 
@@ -192,7 +198,7 @@ auto-instrumentation is unavailable.
 | `gen_ai.operation.name` | `'chat'` | OTel operation name |
 | `gen_ai.provider.name` | Runtime/model provider (`anthropic`, `openai`, `pi`, etc.) | OTel provider |
 | `gen_ai.agent.name` | Request `agentName` when available | Links the call to the originating skill or builder agent |
-| `warden.ai.task` | Request `task` | Warden task name (`extraction`, `deduplication`, `fix_quality`, `fix_evaluation`, `consolidation`, or `skill_build`) |
+| `warden.ai.task` | Request `task` | Warden task name (`extraction`, `deduplication`, `fix_quality`, `fix_evaluation`, `reviewer_ask`, `reviewer_decide`, `consolidation`, or `skill_build`) |
 | `gen_ai.request.model` | Requested model | Model sent to the runtime provider |
 
 Structured tool-loop calls also create `gen_ai.execute_tool` child spans with
@@ -233,6 +239,27 @@ The GitHub Action root span receives the `vcs.*`, `github.event.name`, and
 | `warden.trigger.name` | string | Creation for trigger-backed runs |
 | `warden.file.count` | number | Creation |
 | `warden.finding.count` | number | After result |
+| `warden.plugin.name` | string | Creation for plugin reviewers, and for skills a reviewer runs through `warden.runSkill` |
+| `warden.plugin.version` | string | Creation for plugin reviewers with a known package version |
+| `warden.plugin.dropped_findings` | number | After result, for plugin reviewers: findings that pointed outside the reviewed files |
+| `warden.plugin.uncovered_hunks` | number | After result, for plugin reviewers: hunks left out of `covered` |
+
+A plugin reviewer gets one `skill.run` span named after the plugin. Each
+`warden.runSkill` call adds a nested `skill.run` span for the skill, and each
+`warden.runAgent` call adds a `reviewer.run_agent` span. Skill metrics are
+emitted once, for the reviewer, so its cost is not counted twice.
+
+### `reviewer.decide`
+
+One span per `warden.decide` call, named `decide <kind>`. Its model call
+has `warden.ai.task` set to `reviewer_decide`.
+
+| Attribute | Type | When set |
+|-----------|------|----------|
+| `warden.plugin.name` | string | Creation |
+| `warden.decide.kind` | string | Creation. The plugin's `kind`, or `decide` |
+| `warden.decide.questions` | number | Creation. How many questions the call asked |
+| `warden.decide.fallback` | boolean | When the call failed or the answer did not parse, and `decide` returned the plugin's `fallback` |
 
 ### `skill.analyze_file`
 
@@ -258,6 +285,7 @@ span context propagation.
 | `warden.hunk.line_range` | string | Creation |
 | `warden.hunk.failed` | boolean | After result |
 | `warden.finding.count` | number | After result |
+| `warden.hunk.wrap_up` | string | After result. `warned` or `final_turn` as on the agent span, or `exhausted` when the hunk failed at the turn limit. Unset when no limit came into play. |
 
 Retries add a breadcrumb (`category: 'retry'`) with attempt number, error message, and delay.
 
@@ -429,6 +457,41 @@ Called from `evaluateFixesAndResolveStale` when stale comments are resolved. Emi
 
 ---
 
+## Incremental Review Logs
+
+Each step of incremental review emits one Sentry info log with the message
+`Incremental review`, so outcomes can be counted per skill without reading
+GitHub Action logs. Analyze mode logs the lookup; report mode (or `run` mode)
+logs whether the run was saved as the next push's baseline. The Action log
+gets the same line in plain text.
+
+| Attribute | Type | When set |
+|-----------|------|----------|
+| `warden.trigger.name` | string | Always |
+| `gen_ai.agent.name` | string | Always |
+| `warden.incremental.outcome` | string | Always: `disabled`, `no_baseline`, `matched`, `saved`, `not_saved` |
+| `warden.incremental.reason` | string | `disabled`, `no_baseline`, `not_saved` |
+| `warden.incremental.baseline_sha` | string | `matched` |
+| `warden.incremental.hunk_count` | number | `matched`: hunks in the current PR diff |
+| `warden.incremental.carried_hunk_count` | number | `matched`: hunks skipped as already reviewed |
+| `warden.incremental.lookup_path` | string | `no_baseline`, `matched`: how the baseline was looked up, `fast` (the head the push replaced), `slow` (walk earlier PR commits and force-pushed heads), or `none` (newly opened PR) |
+| `warden.incremental.github_calls` | number | `no_baseline`, `matched`: GitHub API calls the run's check history made so far; the largest value in a trace is the run's total |
+| `warden.incremental.diff_source` | string | `matched`: how the baseline's PR diff was rebuilt, `git` or `api` |
+| `warden.incremental.fallbacks` | string | `no_baseline`, `matched`: comma-separated reasons a cheaper step was passed over, such as `before_unreadable`, `git_base_moved`, `git_shallow_history`, `git_failed`, or `merge_base_moved` |
+| `warden.incremental.uncovered_file_count` | number | `saved`: files left out of the baseline for the next push to review again |
+
+Reasons: `no_incremental_app`, `skill_unresolved` (disabled);
+`no_matching_check`, `checks_unreadable`, `diff_unreadable` (no baseline);
+`run_failed`, `run_stopped`, `hunks_failed`, `extractions_failed`,
+`file_skipped`, `gate_skipped_hunks`, `uncovered_hunks`, `no_check_run`,
+`check_failed`, `requested_changes`, `findings_not_delivered`,
+`too_many_uncovered_files`, `write_failed` (not saved). A run that skipped
+files or failed hunks with a known file is `saved` with an uncovered file
+count, so `file_skipped`, `hunks_failed`, and `extractions_failed` mostly come
+from skills with a push-scoped gate.
+
+---
+
 ## Design Principles
 
 1. **No-op when disabled.** Every function checks `initialized` first. No env var = no overhead.
@@ -447,7 +510,7 @@ Called from `evaluateFixesAndResolveStale` when stale comments are resolved. Emi
 | File | Role |
 |------|------|
 | `packages/warden/src/sentry.ts` | Init, integrations, global attributes, metric emission functions |
-| `packages/warden/src/sdk/analyze.ts` | `executeQuery` (gen AI span), `analyzeFile` / `analyzeHunk` (workflow spans), extraction + retry + dedup metrics |
+| `packages/warden/src/sdk/analyze.ts` | `executeQuery` (gen AI span), `analyzeHunk` (workflow spans), extraction + retry + dedup metrics |
 | `packages/warden/src/action/fix-evaluation/index.ts` | `evaluateFixAttempts` / per-comment spans, fix eval metrics |
 | `packages/warden/src/action/workflow/base.ts` | `ActionFailedError` sentinel, `setFailed()` |
 | `packages/warden/src/action/runner.ts` | Action root span, startup outcome metric, unexpected error capture |

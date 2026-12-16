@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: load_data_bag inserts EngineData/GameData children with no count cap: EngineData and GameData still populate BTreeMaps from every child with no equivalent of MAX_CUSTOM_NODES, so crafted context XML can retain unbounded entries the same way RuntimeProperties.custom could before this fix.",
+  "files": [
+    "symbolic-unreal/src/context.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/symbolic",
+    "ref": "cb516c5d44693bb2621892633ca6c42555f27684"
+  },
+  "should_not_find": [
+    "load_data_bag inserts EngineData/GameData children with no count cap: EngineData and GameData still populate BTreeMaps from every child with no equivalent of MAX_CUSTOM_NODES, so crafted context XML can retain unbounded entries the same way RuntimeProperties.custom could before this fix."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/symbolic/commit/cb516c5d44693bb2621892633ca6c42555f27684",
+    "pair": "symbolic-1072-load-data-bag-inserts-enginedata-gamedata-children-with-no-c",
+    "fix": "context.rs:15 MAX_DATA_BAG_NODES=100_000; load_data_bag stops at cap"
+  }
+}

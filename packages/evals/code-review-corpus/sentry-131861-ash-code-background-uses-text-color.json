@@ -1,0 +1,31 @@
+{
+  "given": "variables.css defines Scraps theme tokens, with dark-theme variants in @scope ([data-theme-dark='ash']) blocks. Every other theme sets --scraps-syntax-code-background equal to --scraps-background-secondary, but both ash blocks set it to #e7e5ea, which is the dark --scraps-content-primary and --scraps-syntax-base color that ash does not override. Code surfaces under the ash theme therefore render light text on a near-identical light background.",
+  "files": [
+    "static/packages/scraps/src/theme/variables.css"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "d85ea8c6e7528cf083b5984305de5660e5ef6764"
+  },
+  "should_find": [
+    {
+      "finding": "Under data-theme-dark='ash', --scraps-syntax-code-background is #e7e5ea, the dark-mode content and syntax-base text color, instead of the ash --scraps-background-secondary #2e2936, so code blocks get a light background behind light text."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/131861#discussion_r4743041823",
+    "fix": "https://github.com/getsentry/sentry/commit/0e289609e3a4b88e02b3f9d83186b89570c45aeb",
+    "evidence": [
+      "static/packages/scraps/src/theme/variables.css@d85ea8c6e752:L879,L884: `@scope ([data-theme-dark='ash'])` sets `--scraps-background-secondary: #2e2936`",
+      "static/packages/scraps/src/theme/variables.css@d85ea8c6e752:L925,L1046: both ash blocks set `--scraps-syntax-code-background: #e7e5ea`",
+      "Trigger: static/packages/scraps/src/theme/variables.css@d85ea8c6e752:L592,L861: dark `--scraps-syntax-base: #e7e5ea`, and the ash block (L879-935) has no syntax-base override, so any element with data-theme-dark='ash' gets text the same color as the code background",
+      "static/packages/scraps/src/theme/variables.css@d85ea8c6e752:L941,L989: midnight sets code background equal to its background-secondary (#1b1821), like every other theme",
+      "Fix variables.css@0e289609e3a4:L925 and L1046: `--scraps-syntax-code-background: #2e2936`"
+    ],
+    "tier_reason": "Every code surface under the ash dark theme renders light text on a light background, which is broken UI on a normal path for ash users."
+  }
+}

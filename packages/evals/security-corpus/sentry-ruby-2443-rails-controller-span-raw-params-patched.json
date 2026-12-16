@@ -1,0 +1,21 @@
+{
+  "given": "This commit fixes a bug the code used to have: ControllerTransaction#sentry_around_action always sets the controller span's params data to request.params. Every traced request sends raw form and query params, including login passwords and tokens, to Sentry, ignoring both send_default_pii=false and Rails filter_parameters.",
+  "files": [
+    "sentry-rails/lib/sentry/rails/controller_transaction.rb"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-ruby",
+    "ref": "9bba2ef0a8ef14fa6df8a8a1e5f61e5589375b16"
+  },
+  "should_not_find": [
+    "ControllerTransaction#sentry_around_action always sets the controller span's params data to request.params. Every traced request sends raw form and query params, including login passwords and tokens, to Sentry, ignoring both send_default_pii=false and Rails filter_parameters."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-ruby/commit/9bba2ef0a8ef14fa6df8a8a1e5f61e5589375b16",
+    "pair": "sentry-ruby-2443-rails-controller-span-raw-params"
+  }
+}

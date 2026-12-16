@@ -7,7 +7,7 @@
  * artifact that matches the current PR context.
  */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { Octokit } from '@octokit/rest';
 import type { Effort } from '../../config/schema.js';
@@ -48,7 +48,22 @@ import {
 } from '../service.js';
 import type { ActionMemoryRecall } from '../service.js';
 import type { ResolvedServiceOptions } from '../../service/index.js';
+import { createGitRunner, createIncrementalBaselineSource, readEventBeforeSha } from '../check-history.js';
 import { executeTrigger } from '../triggers/executor.js';
+import { loadConfiguredPlugins } from '../../plugins/loader.js';
+import {
+  baselineExternalId,
+  collectCarriedRanges,
+  logIncremental,
+  feedbackDelivered,
+  hasOpenCarriedComment,
+  isOnCarriedHunk,
+  recordedCheckId,
+  undeliveredFiles,
+  withUncoveredMarker,
+  type PullRequestCheckHistory,
+  type SkillCarriedRange,
+} from '../incremental.js';
 import type { TriggerCheckReporter, TriggerResult } from '../triggers/executor.js';
 import { postTriggerReview } from '../review/poster.js';
 import { shouldResolveStaleComments } from '../review/coordination.js';
@@ -64,6 +79,8 @@ import {
   createCompletedCoreCheck,
   createCompletedSkillCheck,
   createSkillCheck,
+  isBaselineConclusion,
+  markSkillCheckBaseline,
   createFailedSkillCheck,
   failSkillCheck,
   updateCoreCheck,
@@ -72,6 +89,7 @@ import {
   determineCoreConclusion,
   determineConclusion,
   type CheckOptions,
+  type CheckRunOutput,
   type CoreCheckSummaryData,
 } from '../checks/manager.js';
 import {
@@ -131,6 +149,8 @@ interface GitHubSetupResult {
 interface ReviewPhaseResult {
   reports: SkillReport[];
   fetchedComments: ExistingComment[];
+  /** False when the comment fetch failed or was skipped, so `fetchedComments` is not the PR's real state. */
+  commentsFetched: boolean;
   existingComments: ExistingComment[];
   activeWardenCommentIds: Set<number>;
   findingObservations: FindingObservation[];
@@ -202,8 +222,9 @@ function checkOptionsForPullRequest(context: EventContext, postChecks: boolean):
 }
 
 /**
- * The only caller, `toSkippedTriggers`, is always fed a list pre-filtered by
- * `reportsPullRequestCheck` to `pull_request`/`'*'`-type triggers, so this
+ * Callers (`toSkippedTriggers`, `cleanupOrphanedComments`) always pass
+ * `skippedTriggers`, pre-filtered by `reportsPullRequestCheck` to
+ * `pull_request`/`'*'`-type triggers, so this
  * only ever needs to explain why a PR-scoped trigger didn't fire this run —
  * not schedule/local triggers, which never reach this function.
  */
@@ -456,6 +477,10 @@ async function initializeWorkflow(
       layered.config.defaults?.postChecks ??
       inputs.postChecks;
     const resolvedTriggers = resolveLayeredSkillConfigs(layered, undefined, skillRootsByName);
+    // Install and check every plugin now, so a bad plugin or option fails the run before any review.
+    if (inputs.mode !== 'report') {
+      await loadConfiguredPlugins(resolvedTriggers, { repoPath });
+    }
     const matchedTriggers = resolvedTriggers.filter((t) => matchTrigger(t, context, 'github'));
     const skippedTriggers = resolvedTriggers.filter(
       (t) => reportsPullRequestCheck(t, context) && !matchedTriggers.includes(t)
@@ -619,6 +644,35 @@ function createTriggerCheckReporter(
   };
 }
 
+/**
+ * Build the PR check history when any matched trigger can use it: triggers
+ * with `incremental` on, or with an `incrementalApp` to trust for gate
+ * scoping. Lookups are lazy, so skills that use neither make no API calls.
+ */
+function checkHistoryFor(
+  octokit: Octokit,
+  context: EventContext,
+  matchedTriggers: readonly ResolvedTrigger[]
+): PullRequestCheckHistory | undefined {
+  if (context.eventType !== 'pull_request' || !context.pullRequest) return undefined;
+  if (!matchedTriggers.some((trigger) => trigger.incremental || trigger.incrementalApp)) return undefined;
+  return createIncrementalBaselineSource(octokit, {
+    owner: context.repository.owner,
+    repo: context.repository.name,
+    pullNumber: context.pullRequest.number,
+    headSha: context.pullRequest.headSha,
+    baseSha: context.pullRequest.baseSha,
+    baseBranch: context.pullRequest.baseBranch,
+    action: context.action,
+    beforeSha: context.action === 'synchronize'
+      ? context.pullRequest.push?.beforeSha ?? readEventBeforeSha(process.env['GITHUB_EVENT_PATH'])
+      : undefined,
+    // Only the checkout itself, never a parent repository git would find above it.
+    git: existsSync(join(context.repoPath, '.git')) ? createGitRunner(context.repoPath) : undefined,
+    warn: warnAction,
+  });
+}
+
 async function executeAllTriggers(
   matchedTriggers: ResolvedTrigger[],
   context: EventContext,
@@ -627,6 +681,7 @@ async function executeAllTriggers(
   options: {
     checks?: TriggerCheckReporter;
     memoryRecall?: ActionMemoryRecall;
+    checkHistory?: PullRequestCheckHistory;
     /** Fired after each trigger settles, with every result settled so far (completion order, not input order). */
     onTriggerComplete?: (completedSoFar: TriggerResult[]) => void;
   } = {}
@@ -658,6 +713,8 @@ async function executeAllTriggers(
         circuitBreaker,
         checks: options.checks,
         historicalEvidence: options.memoryRecall?.historicalEvidence,
+        incremental: options.checkHistory,
+        gateScope: options.checkHistory,
       });
       completedSoFar.push(result);
       options.onTriggerComplete?.([...completedSoFar]);
@@ -690,6 +747,104 @@ async function executeAllTriggers(
 }
 
 /**
+ * Whether a trigger's findings meet its `failOn` with `requestChanges` on,
+ * so the run asks for changes on the PR.
+ */
+function requestsChanges(result: TriggerResult): boolean {
+  if (!result.failOn || result.failOn === 'off' || !(result.requestChanges ?? false) || !result.report) return false;
+  const filtered = { ...result.report, findings: filterFindings(result.report.findings, undefined, result.minConfidence) };
+  return shouldFail(filtered, result.failOn);
+}
+
+/**
+ * Mark a trigger's skill check as an incremental baseline or gate scope once
+ * its findings reached the PR. A run that requested changes is never marked:
+ * skipping its hunks later would let the blocking review be dismissed without
+ * the finding being checked again. A write failure leaves no baseline, so the
+ * next run is full. Every outcome of a run with incremental on is logged.
+ */
+async function recordIncrementalBaseline(
+  octokit: Octokit,
+  context: EventContext,
+  result: TriggerResult,
+  observations: readonly FindingObservation[]
+): Promise<void> {
+  const report = result.report;
+  if (!report || (!report.incremental && !report.gateScope)) return;
+  const incremental = report.incremental;
+  const fields = { trigger: result.triggerName, skill: result.skillName };
+  const notSaved = (message: string, reason: string): void => {
+    if (incremental) {
+      logIncremental(`not saved for the next push: ${message}`, { ...fields, outcome: 'not_saved', reason });
+    } else {
+      logAction(`${result.triggerName}: not recording a gate scope; ${message}`);
+    }
+  };
+  const incompleteCode = incremental?.incompleteReason ?? 'incomplete';
+
+  const externalId = baselineExternalId(report);
+  if (!externalId) {
+    notSaved('the run did not review every hunk', incompleteCode);
+    return;
+  }
+  const baseSha = context.pullRequest?.baseSha;
+  if (result.checkRunId === undefined || !baseSha) {
+    notSaved('no skill check was created', 'no_check_run');
+    return;
+  }
+  if (!isBaselineConclusion(report, result)) {
+    notSaved('the check did not pass', 'check_failed');
+    return;
+  }
+  if (requestsChanges(result)) {
+    notSaved('findings requested changes', 'requested_changes');
+    return;
+  }
+  // A baseline that leaves files out only works for the incremental marker.
+  // A gate scope marker means the whole PR was covered.
+  const partial = externalId === incremental?.externalId && !report.gateScope;
+  const missed = partial
+    ? undeliveredFiles(observations, { customReview: report.plugin?.customReview })
+    : feedbackDelivered(observations) ? [] : undefined;
+  if (!missed) {
+    notSaved('some findings did not reach the PR', 'findings_not_delivered');
+    return;
+  }
+  const uncovered = [...new Set([...(incremental?.uncoveredFiles ?? []), ...missed])].sort();
+  const repo = { owner: context.repository.owner, repo: context.repository.name };
+  try {
+    let output: CheckRunOutput | undefined;
+    if (partial && uncovered.length > 0) {
+      const { data } = await octokit.checks.get({ ...repo, check_run_id: result.checkRunId });
+      const text = withUncoveredMarker(data.output.text, uncovered);
+      if (!text) {
+        notSaved(`${uncovered.length} files were not reviewed, too many to record`, 'too_many_uncovered_files');
+        return;
+      }
+      output = { title: data.output.title ?? result.skillName, summary: data.output.summary ?? '', text };
+    }
+    await markSkillCheckBaseline(octokit, result.checkRunId, recordedCheckId(externalId, baseSha), { ...repo, output });
+  } catch (error) {
+    Sentry.captureException(error, { tags: { operation: 'mark_incremental_baseline' } });
+    warnAction(`Failed to record incremental baseline for ${result.triggerName}: ${error}`);
+    notSaved('the check could not be updated', 'write_failed');
+    return;
+  }
+  if (!incremental) return;
+  if (externalId === incremental.externalId) {
+    const except = uncovered.length > 0 ? `, except ${uncovered.length} file(s) the next push reviews again` : '';
+    logIncremental(`saved for the next push${except}`, {
+      ...fields,
+      outcome: 'saved',
+      uncoveredFileCount: uncovered.length,
+    });
+  } else {
+    // Only the gate scope was recorded, not the incremental baseline.
+    notSaved('the run did not review every hunk', incompleteCode);
+  }
+}
+
+/**
  * Fetch existing comments, post reviews with cross-trigger dedup, accumulate failure state.
  */
 async function postReviewsAndTrackFailures(
@@ -706,6 +861,7 @@ async function postReviewsAndTrackFailures(
   // to resolve comments once the API recovers.
   // Keep original list separate for stale detection (modified list includes newly posted comments)
   let fetchedComments: ExistingComment[] = [];
+  let commentsFetched = false;
   let existingComments: ExistingComment[] = [];
   let writability = await gate.check();
   if (writability !== 'blocked' && context.pullRequest) {
@@ -716,6 +872,7 @@ async function postReviewsAndTrackFailures(
         context.repository.name,
         context.pullRequest.number
       );
+      commentsFetched = true;
       existingComments = [...fetchedComments];
       if (fetchedComments.length > 0) {
         const wardenCount = fetchedComments.filter((c) => c.isWarden).length;
@@ -740,6 +897,7 @@ async function postReviewsAndTrackFailures(
   for (const result of results) {
     if (result.report) {
       reports.push(result.report);
+      const observationStart = findingObservations.length;
 
       // Post review. The gate memoizes briefly, so this stays cheap between
       // writes but re-verifies after slow phases (LLM dedup, consolidation).
@@ -785,6 +943,8 @@ async function postReviewsAndTrackFailures(
           skippedReason,
         })));
       }
+      await recordIncrementalBaseline(octokit, context, result, findingObservations.slice(observationStart));
+
       // A stale head skips silently (the newer run owns feedback), but an
       // unverifiable head must not silently swallow a blocking review.
       // Evaluated after the post attempt so a head that becomes unverifiable
@@ -811,6 +971,7 @@ async function postReviewsAndTrackFailures(
   return {
     reports,
     fetchedComments,
+    commentsFetched,
     existingComments,
     activeWardenCommentIds,
     findingObservations,
@@ -836,6 +997,11 @@ function wouldPostBlockingReview(result: TriggerResult): boolean {
   return filteredFindings.length > 0 || (result.reportOnSuccess ?? false);
 }
 
+/** Skills whose reports covered only the triggering push, not the whole PR diff. */
+function pushScopedSkills(reports: SkillReport[]): Set<string> {
+  return new Set(reports.filter((r) => r.hunkGate?.pushScoped).map((r) => r.skill));
+}
+
 /**
  * Evaluate fix attempts on unresolved comments and resolve stale comments.
  *
@@ -852,7 +1018,12 @@ async function evaluateFixesAndResolveStale(
   anthropicApiKey: string,
   auxiliaryOptions: AuxiliaryWorkflowOptions,
   gate: ReviewFeedbackGate,
-  options: { failOnWriteError?: boolean } = {}
+  options: {
+    failOnWriteError?: boolean;
+    partialScopeSkills?: ReadonlySet<string>;
+    /** Hunks incremental review skipped; their comments stay open as-is. */
+    carriedRanges?: SkillCarriedRange[];
+  } = {}
 ): Promise<{
   allResolved: boolean;
   autoResolvedByFixEvaluation: number;
@@ -870,8 +1041,18 @@ async function evaluateFixesAndResolveStale(
     autoResolvedByStaleCheck: commentsResolvedByStale.size,
     findingObservations,
   });
+  // Comments on hunks that incremental review skipped were not re-checked,
+  // so treat them like re-detected comments: no fix evaluation, no stale pass.
+  const carriedCommentIds = new Set(
+    wardenComments
+      .filter((c) => isOnCarriedHunk(c, options.carriedRanges ?? []))
+      .map((c) => c.id)
+  );
+  if (carriedCommentIds.size > 0) {
+    logAction(`Incremental review: keeping ${carriedCommentIds.size} comment(s) on unchanged hunks open`);
+  }
   const commentsForFixEvaluation = wardenComments.filter(
-    (c) => !activeWardenCommentIds.has(c.id)
+    (c) => !activeWardenCommentIds.has(c.id) && !carriedCommentIds.has(c.id)
   );
   const fixEvaluationRuntime = auxiliaryOptions.runtime ?? 'pi';
   const canUseFixEvaluationRuntime = canUseRuntimeAuth({
@@ -1035,10 +1216,11 @@ async function evaluateFixesAndResolveStale(
   // Exclude comments already handled by fix evaluation (resolved or flagged as needing attention)
   if (context.pullRequest && wardenComments.length > 0 && canMutateFeedback) {
     try {
-      const scope = buildAnalyzedScope(context.pullRequest.files);
+      const scope = buildAnalyzedScope(context.pullRequest.files, options.partialScopeSkills);
       const commentsForStaleCheck = wardenComments.filter(
         (c) =>
           !activeWardenCommentIds.has(c.id) &&
+          !carriedCommentIds.has(c.id) &&
           !commentsResolvedByFixEval.has(c.id) &&
           !commentsEvaluatedByFixEval.has(c.id)
       );
@@ -1120,16 +1302,16 @@ async function dismissPreviousReviewIfResolved(
   results: TriggerResult[],
   canResolveStale: boolean,
   gate: ReviewFeedbackGate,
-  options: { failOnWriteError?: boolean } = {}
+  options: {
+    failOnWriteError?: boolean;
+    /** An open comment sits on a hunk incremental review skipped, so its finding was not re-checked. */
+    carriedFindingsOpen?: boolean;
+  } = {}
 ): Promise<void> {
   // Dismiss previous CHANGES_REQUESTED if all blocking issues are resolved.
   // Requires: all triggers succeeded, current run would not request changes,
   // and at least one trigger has an active failOn (prevents accidental dismiss when config changes).
-  const wouldRequestChanges = results.some((r) => {
-    if (!r.failOn || r.failOn === 'off' || !(r.requestChanges ?? false) || !r.report) return false;
-    const filtered = { ...r.report, findings: filterFindings(r.report.findings, undefined, r.minConfidence) };
-    return shouldFail(filtered, r.failOn);
-  });
+  const wouldRequestChanges = results.some(requestsChanges);
   const hasActiveFailOn = results.some((r) => r.failOn && r.failOn !== 'off');
   if (
     context.pullRequest &&
@@ -1138,6 +1320,10 @@ async function dismissPreviousReviewIfResolved(
     !wouldRequestChanges &&
     hasActiveFailOn
   ) {
+    if (options.carriedFindingsOpen) {
+      logAction('Keeping previous CHANGES_REQUESTED review: comments on unchanged hunks are still open');
+      return;
+    }
     if (!await gate.canWrite()) {
       return;
     }
@@ -1183,7 +1369,8 @@ async function finalizeWorkflow(
   memoryRecall: ActionMemoryRecall | undefined,
   postChecks: boolean,
   matchedTriggers: ResolvedTrigger[],
-  resolvedTriggers: ResolvedTrigger[]
+  resolvedTriggers: ResolvedTrigger[],
+  carriedFindingsOpen = false
 ): Promise<void> {
   await dismissPreviousReviewIfResolved(
     octokit,
@@ -1191,7 +1378,8 @@ async function finalizeWorkflow(
     previousReviewInfo,
     results,
     canResolveStale,
-    gate
+    gate,
+    { carriedFindingsOpen }
   );
 
   // Set outputs
@@ -1833,6 +2021,7 @@ async function finalizeReportWorkflow(
     postChecks: boolean;
     matchedTriggers: ResolvedTrigger[];
     resolvedTriggers: ResolvedTrigger[];
+    carriedFindingsOpen?: boolean;
   }
 ): Promise<void> {
   await dismissPreviousReviewIfResolved(
@@ -1842,7 +2031,7 @@ async function finalizeReportWorkflow(
     results,
     canResolveStale,
     gate,
-    { failOnWriteError: options.failOnWriteError }
+    { failOnWriteError: options.failOnWriteError, carriedFindingsOpen: options.carriedFindingsOpen }
   );
 
   const outputs = computeWorkflowOutputs(reports);
@@ -1898,15 +2087,24 @@ async function finalizeReportWorkflow(
  * comments from earlier pushes get resolved even when the current push
  * only touches files outside all skills' paths filters.
  * Skips cleanup when this run is no longer analyzing the current PR head.
+ * Skips cleanup unless a trigger was skipped only by its path filters: an
+ * event no trigger reviews (for example `labeled` or `stacked`) proves
+ * nothing about existing comments.
  */
 async function cleanupOrphanedComments(
   octokit: Octokit,
   context: EventContext,
   inputs: ActionInputs,
   auxiliaryOptions: AuxiliaryWorkflowOptions,
+  skippedTriggers: ResolvedTrigger[],
   options: { failOnWriteError?: boolean } = {}
 ): Promise<FindingObservation[]> {
   if (!context.pullRequest) {
+    return [];
+  }
+
+  if (!skippedTriggers.some((t) => deriveSkippedReason(t, context) === 'path_filter')) {
+    logAction('No trigger reviews this event. Leaving existing Warden comments as-is.');
     return [];
   }
 
@@ -1984,6 +2182,7 @@ async function cleanupOrphanedComments(
  * It executes matched triggers and writes the replay artifact for report mode.
  */
 async function runAnalyzeMode(
+  octokit: Octokit,
   inputs: ActionInputs,
   initResult: InitResult,
   span: { setAttribute: (name: string, value: number) => void }
@@ -2024,6 +2223,7 @@ async function runAnalyzeMode(
     },
     () => executeAllTriggers(matchedTriggers, context, runnerConcurrency, inputs, {
       memoryRecall,
+      checkHistory: checkHistoryFor(octokit, context, matchedTriggers),
       onTriggerComplete: (completedSoFar) => {
         const reportsSoFar = completedSoFar.flatMap((r) => (r.report ? [r.report] : []));
         writeFindingsOutputLive(reportsSoFar, context, [], {
@@ -2142,6 +2342,7 @@ async function runReportMode(
         context,
         inputs,
         auxiliaryOptions,
+        skippedTriggers,
         { failOnWriteError: true }
       );
       const outputs = { findingsCount: 0, highCount: 0, summary: 'No triggers matched' };
@@ -2198,6 +2399,7 @@ async function runReportMode(
     triggerErrors = collectTriggerErrors(results);
     canResolveStale = shouldResolveStaleComments(results);
     const allFindings = reviewPhase.reports.flatMap((r) => r.findings);
+    const carriedRanges = collectCarriedRanges(reviewPhase.reports);
     span.setAttribute('warden.finding.count', allFindings.length);
 
     await Sentry.startSpan(
@@ -2208,7 +2410,11 @@ async function runReportMode(
           allFindings, reviewPhase.activeWardenCommentIds,
           canResolveStale, inputs.anthropicApiKey,
           auxiliaryOptions, gate,
-          { failOnWriteError: true },
+          {
+            failOnWriteError: true,
+            partialScopeSkills: pushScopedSkills(reviewPhase.reports),
+            carriedRanges,
+          },
         );
         resolveSpan.setAttribute(
           'warden.feedback.auto_resolve.fix_eval_count',
@@ -2239,6 +2445,10 @@ async function runReportMode(
         postChecks,
         matchedTriggers,
         resolvedTriggers,
+        carriedFindingsOpen: hasOpenCarriedComment(
+          reviewPhase.commentsFetched ? reviewPhase.fetchedComments : undefined,
+          carriedRanges
+        ),
       },
     );
   } catch (error) {
@@ -2320,7 +2530,7 @@ export async function runPRWorkflow(
       });
 
       if (inputs.mode === 'analyze') {
-        return runAnalyzeMode(inputs, initResult, span);
+        return runAnalyzeMode(octokit, inputs, initResult, span);
       }
 
       if (inputs.mode === 'report') {
@@ -2358,7 +2568,8 @@ export async function runPRWorkflow(
             octokit,
             context,
             inputs,
-            auxiliaryOptions
+            auxiliaryOptions,
+            skippedTriggers
           );
           setOutput('findings-count', 0);
           setOutput('high-count', 0);
@@ -2395,6 +2606,7 @@ export async function runPRWorkflow(
           () => executeAllTriggers(matchedTriggers, context, runnerConcurrency, inputs, {
             checks: createTriggerCheckReporter(octokit, context, postChecks),
             memoryRecall,
+            checkHistory: checkHistoryFor(octokit, context, matchedTriggers),
             onTriggerComplete: (completedSoFar) => {
               const reportsSoFar = completedSoFar.flatMap((r) => (r.report ? [r.report] : []));
               writeFindingsOutputLive(reportsSoFar, context, [], {
@@ -2457,6 +2669,7 @@ export async function runPRWorkflow(
       const triggerErrors = collectTriggerErrors(results);
       const canResolveStale = shouldResolveStaleComments(results);
       const allFindings = reviewPhase.reports.flatMap((r) => r.findings);
+      const carriedRanges = collectCarriedRanges(reviewPhase.reports);
       span.setAttribute('warden.finding.count', allFindings.length);
 
       await runOrFailCore(
@@ -2472,6 +2685,7 @@ export async function runPRWorkflow(
               allFindings, reviewPhase.activeWardenCommentIds,
               canResolveStale, inputs.anthropicApiKey,
               auxiliaryOptions, gate,
+              { partialScopeSkills: pushScopedSkills(reviewPhase.reports), carriedRanges },
             );
             resolveSpan.setAttribute(
               'warden.feedback.auto_resolve.fix_eval_count',
@@ -2501,6 +2715,10 @@ export async function runPRWorkflow(
         postChecks,
         matchedTriggers,
         resolvedTriggers,
+        hasOpenCarriedComment(
+          reviewPhase.commentsFetched ? reviewPhase.fetchedComments : undefined,
+          carriedRanges
+        ),
       );
 
       handleTriggerErrors(triggerErrors, matchedTriggers.length);

@@ -1,0 +1,28 @@
+{
+  "given": "This commit fixes a bug the code used to have: _merge_samples_on_destination requires sample_event_ids_by_source to have a key for every source group (and one distinct sample per source), but record_merge_samples only stores groups that returned a Snuba row, so a merge that includes a source group with no retained events never passes the check and stays RUNNING in WAIT_FOR_SNUBA forever.",
+  "files": [
+    "src/sentry/issues/merge_completion.py",
+    "src/sentry/issues/merge_tracking.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "4a3b2d01c71d7b10ee752b66a25b614365b8400d"
+  },
+  "should_not_find": [
+    "_merge_samples_on_destination requires sample_event_ids_by_source to have a key for every source group (and one distinct sample per source), but record_merge_samples only stores groups that returned a Snuba row, so a merge that includes a source group with no retained events never passes the check and stays RUNNING in WAIT_FOR_SNUBA forever."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/4a3b2d01c71d7b10ee752b66a25b614365b8400d",
+    "pair": "sentry-132617-merge-completion-empty-source-stuck",
+    "fix": "record_merge_samples now writes None for sources with no event, and _merge_is_visible ignores None samples (completing when no samples remain).",
+    "tier_reason": "Only merges that include a source group with no retained events get stuck, and completion is tracking-only during this rollout, so users don't see it yet.",
+    "evidence": [
+      "Fix https://github.com/getsentry/sentry/commit/4a3b2d01c71d7b10ee752b66a25b614365b8400d: merge_tracking.py L136-L142 writes None for sources Snuba found no event for, and merge_completion.py L55-L63 drops None samples and returns True when none remain.",
+      "Pair buggy evidence: see sentry-132617-merge-completion-empty-source-stuck."
+    ]
+  }
+}

@@ -15,6 +15,7 @@ const SCHEDULE_FIXTURES = join(__dirname, '__fixtures__/schedule');
 const SCHEDULE_BASE_ONLY_FIXTURES = join(__dirname, '__fixtures__/schedule-base-only');
 const SCHEDULE_MULTI_FIXTURES = join(__dirname, '__fixtures__/schedule-multi');
 const SCHEDULE_TITLE_FIXTURES = join(__dirname, '__fixtures__/schedule-title');
+const SCHEDULE_PLUGIN_FIXTURES = join(__dirname, '__fixtures__/schedule-plugin');
 const NO_CONFIG_FIXTURES = join(__dirname, '__fixtures__/no-config');
 const RUNTIME_CLAUDE_FIXTURES = join(__dirname, '__fixtures__/runtime-claude');
 // Reuse the base fixtures dir (has only pull_request triggers, no schedule)
@@ -75,6 +76,11 @@ vi.mock('../../sdk/runner.js', () => ({
   runSkill: vi.fn(),
 }));
 
+// Mock the plugin reviewer run: LLM calls
+vi.mock('../../sdk/reviewer/run.js', () => ({
+  runReviewer: vi.fn(),
+}));
+
 // Mock schedule context builder — filesystem glob expansion
 vi.mock('../../event/schedule-context.js', () => ({
   buildScheduleEventContext: vi.fn(),
@@ -102,6 +108,7 @@ vi.mock('../../skills/loader.js', async () => {
 
 // Import after mocks
 import { runSkill } from '../../sdk/runner.js';
+import { runReviewer } from '../../sdk/reviewer/run.js';
 import { buildScheduleEventContext } from '../../event/schedule-context.js';
 import { createOrUpdateIssue } from '../../output/github-issues.js';
 import { resolveSkillAsync } from '../../skills/loader.js';
@@ -116,6 +123,7 @@ import { clearSkillsCache } from '../../skills/loader.js';
 
 // Type the mocks
 const mockRunSkill = vi.mocked(runSkill);
+const mockRunReviewer = vi.mocked(runReviewer);
 const mockBuildContext = vi.mocked(buildScheduleEventContext);
 const mockCreateOrUpdateIssue = vi.mocked(createOrUpdateIssue);
 const mockResolveSkillAsync = vi.mocked(resolveSkillAsync);
@@ -501,6 +509,27 @@ describe('runScheduleWorkflow', () => {
           title: 'Warden: test-skill',
           commitSha: 'abc123',
         })
+      );
+    });
+
+    it('runs a plugin with a schedule trigger through its reviewer', async () => {
+      const report = createSkillReport({ skill: 'security-review', findings: [createFinding({ severity: 'high' })] });
+      mockRunReviewer.mockResolvedValue(report);
+
+      await runScheduleWorkflow(mockOctokit, createDefaultInputs(), SCHEDULE_PLUGIN_FIXTURES);
+
+      expect(mockRunSkill).not.toHaveBeenCalled();
+      expect(mockRunReviewer).toHaveBeenCalledTimes(1);
+      const [plugin, context, options] = mockRunReviewer.mock.calls[0]!;
+      expect(plugin.name).toBe('security-review');
+      expect(context.eventType).toBe('schedule');
+      expect(options).toMatchObject({ settings: { failOn: 'high', paths: ['src/**/*.ts'] } });
+      expect(mockCreateOrUpdateIssue).toHaveBeenCalledWith(
+        mockOctokit,
+        'test-owner',
+        'test-repo',
+        [report],
+        expect.objectContaining({ title: 'Warden: security-review' })
       );
     });
 

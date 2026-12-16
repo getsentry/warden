@@ -1,0 +1,27 @@
+{
+  "given": "The stale incident nudge task formats status_since with strftime(\"%a %b %-d\"), and the backend image is python:3.12.16-alpine3.23, which uses musl. musl 1.2.5 strftime accepts the - padding flag and prints the day without padding, so the call returns a string and does not raise.",
+  "files": [
+    "src/firetower/incidents/tasks/stale_incidents.py",
+    "src/firetower/incidents/tests/test_stale_incidents.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/firetower",
+    "ref": "8b18cc232ab967dc063818fa38dadb79141d9ab0"
+  },
+  "should_not_find": [
+    "musl does not support the %-d directive, so on the Alpine backend strftime raises ValueError and aborts the stale incident nudge run."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/firetower/pull/525#discussion_r4616928183",
+    "reason": "musl's strftime parses -, _ and 0 as padding flags, so %-d formats an unpadded day on Alpine.",
+    "evidence": [
+      "src/firetower/incidents/tasks/stale_incidents.py@8b18cc232ab9:L155: status_since=status_since.strftime(\"%a %b %-d\")",
+      "docker/backend.Dockerfile@8b18cc232ab9:L1,L20: FROM python:3.12.16-alpine3.23",
+      "musl v1.2.5 src/time/strftime.c:L235: if (*f == '-' || *f == '_' || *f == '0') pad = *f++; L196-L197: pad '-' prints the value without padding",
+      "Local repro: docker run python:3.12.16-alpine3.23 (musl 1.2.5) python -c \"datetime.datetime(2026,11,1,9,0).strftime('%a %b %-d')\" returns 'Sun Nov 1'"
+    ]
+  }
+}

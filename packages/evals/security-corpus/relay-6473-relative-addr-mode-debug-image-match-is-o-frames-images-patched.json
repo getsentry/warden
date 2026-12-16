@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: Relative addr_mode debug-image match is O(frames \u00d7 images): For each frame with a UUID-style `rel:` addr_mode, validation linearly scans all debug images; both counts are attacker-controlled within the 10 MiB cap, so one small request can burn tens of seconds of CPU on a processing worker.",
+  "files": [
+    "relay-profiling/src/flamegraph.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/relay",
+    "ref": "b7b268fae81cabc8ed97edaa059fcf64f91727f0"
+  },
+  "should_not_find": [
+    "Relative addr_mode debug-image match is O(frames \u00d7 images): For each frame with a UUID-style `rel:` addr_mode, validation linearly scans all debug images; both counts are attacker-controlled within the 10 MiB cap, so one small request can burn tens of seconds of CPU on a processing worker."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/relay/commit/b7b268fae81cabc8ed97edaa059fcf64f91727f0",
+    "pair": "relay-6473-relative-addr-mode-debug-image-match-is-o-frames-images",
+    "fix": "flamegraph.rs:121 builds HashSet image_debug_ids once; :156 uses contains() instead of images.iter().any()."
+  }
+}

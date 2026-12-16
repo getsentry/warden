@@ -1,0 +1,27 @@
+{
+  "given": "create_monitor posts a monitor_check_in_failure detector and parses dataSources[0].queryObj as the Monitor; formatSchedule returns a string schedule unchanged and joins a 2-element array as \"a b\". Sentry stores a crontab schedule as a normalized string and an interval as [n, unit], and MonitorSerializer returns config as stored, so the test's schedule: \"0 3 * * *\" matches the real response.",
+  "files": [
+    "packages/mcp-core/src/tools/catalog/create-monitor.test.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/toolkit",
+    "ref": "c660d8ae5fc77a4a02b28c638e4cb0b79ca19701"
+  },
+  "should_not_find": [
+    "Real Monitor API responses return crontab schedules as [\"crontab\", \"0 3 * * *\"], so create_monitor's formatSchedule turns them into \"crontab 0 3 * * *\" and the test mocks the wrong response shape."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/toolkit/pull/1861#discussion_r4458022242",
+    "reason": "Sentry's monitor serializer returns the stored config, where a crontab schedule is a plain string, so formatSchedule passes it through unchanged.",
+    "evidence": [
+      "packages/mcp-core/src/tools/catalog/create-monitor.ts@c660d8ae5fc7:L52-L60: formatSchedule returns strings as-is and joins 2-element arrays",
+      "packages/mcp-core/src/api-client/client.ts@c660d8ae5fc7:L2630-L2686: createMonitor POSTs /detectors/ and parses detector.dataSources[0].queryObj with MonitorSchema",
+      "getsentry/sentry@e39c07b688d2 src/sentry/monitors/validators.py:L230-L301: ConfigValidator.validate stores crontab schedule as a str and interval schedule as [count, unit]",
+      "getsentry/sentry@e39c07b688d2 src/sentry/monitors/serializers.py:L276-L288: MonitorSerializer.serialize returns config = obj.config.copy()",
+      "getsentry/sentry@e39c07b688d2 src/sentry/workflow_engine/endpoints/serializers/data_source_serializer.py:L22-L46: queryObj is serialize(query_obj), i.e. the registered MonitorSerializer for Monitor"
+    ]
+  }
+}

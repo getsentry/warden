@@ -1,0 +1,26 @@
+{
+  "given": "GlobalSessionManager.ResumeSession holds _sessionLock and, after a long pause, calls EndSession and StartSession, which lock _sessionLock again on the same thread. _sessionLock is System.Threading.Lock on .NET 9+ and object (Monitor) on older targets, and both allow the owning thread to re-enter.",
+  "files": [
+    "src/Sentry/Integrations/AutoSessionTrackingIntegration.cs"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-dotnet",
+    "ref": "f6e275645050b99a9f5e5797b9cce47c418d705f"
+  },
+  "should_not_find": [
+    "On .NET 9+, ResumeSession's nested call to EndSession throws because System.Threading.Lock is non-reentrant, so the overdue session is neither ended nor replaced."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-dotnet/pull/5863#discussion_r4474283408",
+    "reason": "System.Threading.Lock is reentrant and tracks a recursion count for the owning thread, so the nested lock in EndSession and StartSession succeeds.",
+    "evidence": [
+      "src/Sentry/GlobalSessionManager.cs@f6e275645050:L19,L330-L376: private readonly Lock _sessionLock; ResumeSession locks it, then on timeout calls EndSession(...) and StartSession()",
+      "src/Sentry/GlobalSessionManager.cs@f6e275645050:L232,L288: StartSession and EndSession each take lock (_sessionLock)",
+      "GlobalUsings.cs@f6e275645050:L6-L8: below NET9_0_OR_GREATER, global using Lock = object (Monitor, reentrant)",
+      "dotnet/runtime@v9.0.0 (9d5a6a9aa463) src/libraries/System.Private.CoreLib/src/System/Threading/Lock.cs:L14-L17,L325-L333: a thread holding the lock may enter it again; when _owningThreadId matches, _recursionCount is incremented and Enter returns"
+    ]
+  }
+}

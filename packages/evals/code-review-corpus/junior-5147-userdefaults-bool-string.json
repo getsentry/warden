@@ -1,0 +1,27 @@
+{
+  "given": "In apps/ios/Modules/JuniorSettings/DebugMenu.swift, the sign-in toggle saves through LaunchArgument.boolValue (UserDefaults.set(Bool, forKey:)) and the Launch arguments list shows argument.stringValue ?? \"none\", where stringValue is UserDefaults.string(forKey:). Foundation's string(forKey:) coerces stored numeric and Bool values to a string, so a saved true is listed as \"1\", not \"none\".",
+  "files": [
+    "apps/ios/Modules/JuniorSettings/DebugMenu.swift"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "09e85b3d0ebf4bb219bb98a2507eb2302ed111df"
+  },
+  "should_not_find": [
+    "After the signInWithoutSheet toggle is turned on, the Launch arguments list still shows \"none\", because UserDefaults.string(forKey:) returns nil when the stored value is a Bool."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/5147#discussion_r4793555492",
+    "reason": "UserDefaults.string(forKey:) converts a stored Bool or number to its string form and returns nil only when the key is missing or cannot be converted, so the saved toggle is displayed.",
+    "evidence": [
+      "apps/ios/Modules/JuniorSettings/DebugMenu.swift@09e85b3d0ebf:L27-L30: the toggle's onChange writes LaunchArgument.signInWithoutSheet.boolValue = on",
+      "apps/ios/Modules/JuniorSettings/DebugMenu.swift@09e85b3d0ebf:L44-L47: the list renders LabeledContent(argument.flag, value: argument.stringValue ?? \"none\")",
+      "apps/ios/Modules/JuniorState/LaunchArgument.swift@09e85b3d0ebf:L32-L41: stringValue reads UserDefaults.standard.string(forKey: rawValue); boolValue writes UserDefaults.standard.set(newValue, forKey: rawValue)",
+      "Apple Foundation docs, UserDefaults.string(forKey:) (https://developer.apple.com/documentation/foundation/userdefaults/string(forkey:)), Discussion: 'This method automatically coerces certain types to equivalent strings. For example, it converts the integer 123 to the string \"123\".'",
+      "swiftlang/swift-corelibs-foundation@df7c7a4e9140 Sources/Foundation/UserDefaults.swift:L155-L166: string(forKey:) returns NSNumber(value: bVal).stringValue when the stored value is a Bool or Int"
+    ]
+  }
+}

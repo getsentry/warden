@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: OrganizationSCIMPermission authorizes any caller with member:/team: scopes once scim_enabled is set, instead of restricting SCIM endpoints to the SCIM provider's sentry-app proxy user, so managers or owners can mutate IdP-provisioned members and teams",
+  "files": [
+    "src/sentry/core/endpoints/scim/utils.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "b26d3eac7bf547f063be5d4353395ce301ef246f"
+  },
+  "should_not_find": [
+    "OrganizationSCIMPermission authorizes any caller with member:/team: scopes once scim_enabled is set, instead of restricting SCIM endpoints to the SCIM provider's sentry-app proxy user, so managers or owners can mutate IdP-provisioned members and teams"
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/b26d3eac7bf547f063be5d4353395ce301ef246f",
+    "pair": "sentry-scim-restriction-revert",
+    "fix": "scim/utils.py:139-144 requires SCIM proxy sentry-app user (getsentry/sentry#130148 re-land)"
+  }
+}

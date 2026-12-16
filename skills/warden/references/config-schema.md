@@ -48,6 +48,8 @@ maxFileLines = 3000                   # Max lines for files whose contents may b
 model = "openai/gpt-5.5"              # Default repo-aware analysis model
 maxTurns = 50                         # Max agentic turns per hunk
 effort = "medium"                     # off | low | medium | high | xhigh
+maxOutputTokens = 32000               # Output token cap per model turn (Pi runtime)
+turnTimeoutMs = 300000                # Deadline per model turn, in ms (Pi runtime)
 
 [defaults.auxiliary]
 model = "anthropic/claude-haiku-4-5"  # Helper model for extraction and fix gates
@@ -57,20 +59,22 @@ maxRetries = 5                        # Retries for auxiliary structured calls
 [defaults.synthesis]
 model = "anthropic/claude-opus-4-5"   # Consolidation and generated-skill build model
 
-[defaults.chunking]
-enabled = true                 # Enable hunk-based chunking
+[defaults.slicing]
+enabled = true                 # Enable hunk-based slicing
 
-[defaults.chunking.coalesce]
+[defaults.slicing.coalesce]
 enabled = true                 # Merge nearby hunks
 maxGapLines = 30               # Lines between hunks to merge
-maxChunkSize = 8000            # Max chars per chunk
+maxSliceSize = 8000            # Max chars per slice
 
-[[defaults.chunking.filePatterns]]
+[[defaults.slicing.filePatterns]]
 pattern = "*.config.*"         # Glob pattern
 mode = "whole-file"            # per-hunk | whole-file | skip
 ```
 
 `[defaults.agent].effort` controls repo-aware skill reasoning across runtimes. When omitted, Warden sends explicit `high` adaptive thinking to the Claude runtime; Pi uses its own default thinking level.
+
+`[defaults.agent].maxOutputTokens` and `[defaults.agent].turnTimeoutMs` bound each model turn of a Pi skill run. A turn that uses the whole cap counts as truncated, even when the provider reports a normal stop, and its hunk is resampled once. A turn past the deadline is stopped and retried as a provider error. Defaults: 32000 tokens and 300000 ms. `[plugins.<name>.agent]` can override both.
 
 `[defaults.auxiliary].effort` optionally controls reasoning effort for Pi-backed auxiliary structured calls (extraction repair, verification, merge, dedupe, and fix evaluation). When omitted, the Pi runtime default is used. Claude structured helper calls currently ignore this field.
 

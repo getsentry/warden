@@ -1,0 +1,21 @@
+{
+  "given": "This commit fixes a bug the code used to have: The Expo config plugin withSentryPlugin accepts an authToken prop and writes it into the generated sentry.properties, but leaves it on the plugin props. Expo embeds the plugin config in the built app's manifest, so the Sentry auth token ships in the published application bundle where anyone who downloads the app can extract it.",
+  "files": [
+    "plugin/src/withSentry.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-react-native",
+    "ref": "ce2325624f390474440c2348e593a884533b0228"
+  },
+  "should_not_find": [
+    "The Expo config plugin withSentryPlugin accepts an authToken prop and writes it into the generated sentry.properties, but leaves it on the plugin props. Expo embeds the plugin config in the built app's manifest, so the Sentry auth token ships in the published application bundle where anyone who downloads the app can extract it."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-react-native/commit/ce2325624f390474440c2348e593a884533b0228",
+    "pair": "sentry-react-native-3630-expo-plugin-auth-token-in-app-bundle"
+  }
+}

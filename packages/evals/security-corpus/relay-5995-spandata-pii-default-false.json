@@ -1,0 +1,23 @@
+{
+  "given": "SpanData in protocol/span.rs is declared #[metastructure(trim = false)] with no pii default, so every field without an explicit pii attribute, including url.full, url.query and http.query, is treated as pii=false. Project and org data-scrubbing rules never reach them, so query strings with secrets or PII are stored even when the customer configured scrubbing.",
+  "files": [
+    "relay-event-schema/src/protocol/span.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/relay",
+    "ref": "937f5023de0ea381f8b96d985efde74f15fbe123"
+  },
+  "should_find": [
+    {
+      "finding": "SpanData in protocol/span.rs is declared #[metastructure(trim = false)] with no pii default, so every field without an explicit pii attribute, including url.full, url.query and http.query, is treated as pii=false. Project and org data-scrubbing rules never reach them, so query strings with secrets or PII are stored even when the customer configured scrubbing."
+    }
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/relay/pull/5995",
+    "tier_reason": "Privacy-scrubbing gap on the customer's own data (GHSA-2r23-8xgw-5g2g, low)."
+  }
+}

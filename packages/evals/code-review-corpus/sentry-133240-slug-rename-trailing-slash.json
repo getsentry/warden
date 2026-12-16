@@ -1,0 +1,25 @@
+{
+  "given": "ProjectGeneralSettingsContainer.handleChangeSlug in static/app/views/settings/projectGeneralSettings/index.tsx builds the path with generatePath('/settings/:orgId/projects/:projectId/') (or the customer-domain form) and navigates to `${pathname}/`. The installed react-router 8.5.3 generatePath splits the pattern on slashes, filters out empty segments, and joins the rest, so it drops the pattern's trailing slash and returns '/settings/<org>/projects/<slug>'. Appending '/' therefore yields exactly one trailing slash.",
+  "files": [
+    "static/app/views/settings/projectGeneralSettings/index.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "aa90d870369e1f3e44f46d0ecee5dd5a079ff5ce"
+  },
+  "should_not_find": [
+    "handleChangeSlug navigates to a URL ending in a double slash ('.../projects/<slug>//') because generatePath keeps the pattern's trailing slash and the code appends another '/'."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133240#discussion_r4774815087",
+    "reason": "react-router 8.5.3 generatePath does path.split(/\\/+/)...filter(segment => !!segment).join('/'), so it returns the path without a trailing slash and the appended '/' gives a single trailing slash.",
+    "evidence": [
+      "static/app/views/settings/projectGeneralSettings/index.tsx@aa90d870369e:L1070-L1077: pattern '/settings/:orgId/projects/:projectId/' -> generatePath(pattern, ...) -> navigate({pathname: `${pathname}/`, ...})",
+      "pnpm-lock.yaml@aa90d870369e:L8191: react-router@8.5.3 is the installed version",
+      "react-router@8.5.3 dist/development/lib/router/utils.js:L456-L468: `prefix + path.split(/\\/+/).map(...).filter((segment) => !!segment).join(\"/\")`; the empty trailing segment is filtered out, so the result has no trailing slash"
+    ]
+  }
+}

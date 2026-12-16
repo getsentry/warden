@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: AbstractDataConditionValidator accepts a client-supplied condition_group_id, and BaseDataConditionGroupValidator.create/update only set it when absent before DataCondition.objects.create(**validated_data). A user creating or updating a workflow/detector in their own org can inject conditions into another org's DataConditionGroup by ID.",
+  "files": [
+    "src/sentry/workflow_engine/endpoints/validators/base/data_condition_group.py",
+    "src/sentry/workflow_engine/endpoints/validators/base/data_condition.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "893c7a939f532795ffa5f54853d69cf8935b5081"
+  },
+  "should_not_find": [
+    "AbstractDataConditionValidator accepts a client-supplied condition_group_id, and BaseDataConditionGroupValidator.create/update only set it when absent before DataCondition.objects.create(**validated_data). A user creating or updating a workflow/detector in their own org can inject conditions into another org's DataConditionGroup by ID."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/893c7a939f532795ffa5f54853d69cf8935b5081",
+    "pair": "sentry-108156-condition-group-id-mass-assignment"
+  }
+}

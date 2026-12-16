@@ -1,0 +1,26 @@
+{
+  "given": "The changelog-linux job runs swift build --package-path apps/ios/Packages/JuniorKit --product junior-changelog. JuniorKit's Package.swift declares junior-changelog as an executableTarget in the root package, and SwiftPM synthesizes an executable product with the same name for every executable target of a root package that no declared product covers.",
+  "files": [
+    ".github/workflows/ios.yml"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "753c57afe20a70bd033707895d5184a601c2fe51"
+  },
+  "should_not_find": [
+    "swift build --product junior-changelog fails because Package.swift declares only the JuniorKit library product, so junior-changelog is not a product."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/5265#discussion_r4832049775",
+    "reason": "SwiftPM creates an implicit executable product for each executable target in the root package, so --product junior-changelog resolves and the job built successfully on this commit.",
+    "evidence": [
+      ".github/workflows/ios.yml@753c57afe20a:L276-L286: changelog-linux runs swift build --package-path apps/ios/Packages/JuniorKit --product junior-changelog",
+      "apps/ios/Packages/JuniorKit/Package.swift@753c57afe20a:L1,L10,L16: swift-tools-version 6.0; products has only .library JuniorKit; .executableTarget(name: \"junior-changelog\")",
+      "swiftlang/swift-package-manager@swift-6.0-RELEASE (5bd155f053b2) Sources/PackageLoading/PackageBuilder.swift:L1431-L1480: for executable modules not used by a declared executable product, a root package gets an implicit Product(name: module.name, type: .executable)",
+      "getsentry/junior actions job 146969109409 ('ios / changelog tool on Linux') on 753c57afe20a: step 'Build junior-changelog' concluded success"
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "given": "In .craft.yml the first registry target sets includeNames only inside apps.\"app:sentry\" and has no target-level includeNames. Craft's registry target lists release files with BaseTarget.getArtifactsForRevision, whose filter comes only from the target-level includeNames/excludeNames, so the app-level pattern is ignored and every collected artifact, including the new .zst files, is listed.",
+  "files": [
+    ".craft.yml"
+  ],
+  "checkout": {
+    "repository": "getsentry/toolkit",
+    "ref": "7a046db2ab7b9b1662d37ffcce470f5c63ac51e6"
+  },
+  "should_not_find": [
+    "The registry app:sentry entry never lists .zst assets because its includeNames '/^sentry-.*\\.gz$/' cannot match *.zst, so the installer never gets a zstd URL or checksum and always falls back to gzip."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/toolkit/pull/2923#discussion_r4805857299",
+    "reason": "Craft's registry target filters files only by target-level includeNames, which this target does not set, so the app-level .gz pattern has no effect and the .zst artifacts are listed.",
+    "evidence": [
+      ".craft.yml@7a046db2ab7b:L89-L99: registry target with apps.\"app:sentry\".includeNames '/^sentry-.*\\.gz$/' and no target-level includeNames",
+      ".craft.yml@7a046db2ab7b:L37-L43: artifactProvider collects '/^sentry-.*$/' and '/^zst-.*$/' Build artifacts",
+      "getsentry/craft@3.15.0 (e5409592f80c) src/targets/base.ts:L45-L55,L81-L98: filterOptions are built only from this.config.includeNames/excludeNames (target level) and getArtifactsForRevision filters with them",
+      "getsentry/craft@3.15.0 src/targets/registry.ts:L144-L162,L362: per-app configs are copied from apps entries with only onlyIfPresent parsed, and file data is built from this.getArtifactsForRevision(revision) with no per-app includeNames filter"
+    ]
+  }
+}

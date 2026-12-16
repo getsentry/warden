@@ -1,0 +1,26 @@
+{
+  "given": "RNSentryStart.getReplayOptions adds PreparedLayoutTextView to the mask classes, then calls addUnmaskViewClass for it when maskAllText is false. In the pinned sentry-android 8.63.0, SentryMaskingOptions.addUnmaskViewClass adds the class to unmaskViewClasses and removes it from maskViewClasses.",
+  "files": [
+    "packages/core/android/src/test/java/io/sentry/react/RNSentryReplayOptionsTest.java"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-react-native",
+    "ref": "624cc7d6b5cdd48c816f50d6e2509d806a179a18"
+  },
+  "should_not_find": [
+    "With maskAllText false, getReplayOptions leaves PreparedLayoutTextView in maskViewClasses, so assertFalse(getMaskViewClasses().contains(PREPARED_LAYOUT_TEXT_VIEW)) in doesNotMaskPreparedTextLayoutViewsWhenTextMaskingIsDisabled fails."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-react-native/pull/7011#discussion_r4527161354",
+    "reason": "sentry-java 8.63.0 addUnmaskViewClass removes the class from maskViewClasses, so after the maskAllText false branch the mask set no longer contains PreparedLayoutTextView and the assertion holds.",
+    "evidence": [
+      "packages/core/android/src/main/java/io/sentry/react/RNSentryStart.java@624cc7d6b5cd:L476,L486-L492: addMaskViewClass(PREPARED_LAYOUT_TEXT_VIEW_CLASS), then if !maskAllText addUnmaskViewClass(PREPARED_LAYOUT_TEXT_VIEW_CLASS)",
+      "packages/core/android/src/test/java/io/sentry/react/RNSentryReplayOptionsTest.java@624cc7d6b5cd:L91-L99: sets maskAllText false and asserts getMaskViewClasses() does not contain PREPARED_LAYOUT_TEXT_VIEW",
+      "packages/core/android/build.gradle@624cc7d6b5cd:L188,L193: sentryAndroidVersion = '8.63.0'; api io.sentry:sentry-android",
+      "getsentry/sentry-java@8.63.0 (19813ee6c4ef) sentry/src/main/java/io/sentry/SentryMaskingOptions.java:L109-L116: addUnmaskViewClass adds to unmaskViewClasses and calls maskViewClasses.remove(className)"
+    ]
+  }
+}

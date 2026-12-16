@@ -200,6 +200,7 @@ export function resolveEvalMetas(evalFile: EvalFile, yamlPath: string): EvalMeta
   const skillName = resolveEvalSkillName(skillPath);
 
   return evalFile.evals.map((scenario) => {
+    assertHasAssertions(scenario, `${category}/${scenario.name}`);
     const filePaths = scenario.files.map((file) => {
       const filePath = join(evalsDir, file);
       if (!existsSync(filePath)) {
@@ -227,8 +228,15 @@ export function resolveEvalMetas(evalFile: EvalFile, yamlPath: string): EvalMeta
       runtime: scenario.runtime ?? evalFile.runtime,
       should_find: scenario.should_find,
       should_not_find: scenario.should_not_find,
+      metadata: scenario.metadata,
     };
   });
+}
+
+function assertHasAssertions(scenario: { should_find: unknown[]; should_not_find: unknown[] }, label: string): void {
+  if (scenario.should_find.length === 0 && scenario.should_not_find.length === 0) {
+    throw new Error(`Eval ${label} needs should_find, or should_not_find for a negative control`);
+  }
 }
 
 /**
@@ -242,12 +250,14 @@ export function resolveEvalScenarioMeta(
   const evalsDir = options.baseDir ?? getEvalsDir();
   const name = scenario.name ?? basename(scenarioPath).replace(/\.json$/, '');
   const skillPath = join(evalsDir, options.skill);
+  assertHasAssertions(scenario, `${options.category}/${name}`);
 
   if (!existsSync(skillPath)) {
     throw new Error(`Eval skill not found for ${options.category}/${name}: ${options.skill}`);
   }
 
-  const filePaths = scenario.files.map((file) => {
+  // Checkout files live in the pinned commit, not in this package.
+  const filePaths = scenario.checkout ? scenario.files : scenario.files.map((file) => {
     const filePath = join(evalsDir, file);
     if (!existsSync(filePath)) {
       throw new Error(`Eval fixture not found for ${options.category}/${name}: ${file}`);
@@ -270,10 +280,12 @@ export function resolveEvalScenarioMeta(
     skillPath,
     filePaths,
     supportingFilePaths,
+    checkout: scenario.checkout,
     model: scenario.model ?? options.model ?? DEFAULT_EVAL_MODEL,
     runtime: scenario.runtime ?? options.runtime ?? DEFAULT_EVAL_RUNTIME,
     should_find: scenario.should_find,
     should_not_find: scenario.should_not_find,
+    metadata: scenario.metadata,
   };
 }
 

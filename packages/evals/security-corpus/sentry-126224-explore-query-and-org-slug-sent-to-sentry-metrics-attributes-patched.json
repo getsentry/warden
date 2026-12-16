@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: Explore query and org slug sent to Sentry metrics attributes: Drop free-form `search.formatString()` and customer `organization_slug` from Sentry metrics attributes; Explore queries often filter on emails, user IDs, or IPs and will persist unredacted in telemetry.",
+  "files": [
+    "static/app/views/explore/metrics/hooks/useMetricTimeseries.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "e86cbe060d9e4e296dbf8bd93d1f85d6d80f966c"
+  },
+  "should_not_find": [
+    "Explore query and org slug sent to Sentry metrics attributes: Drop free-form `search.formatString()` and customer `organization_slug` from Sentry metrics attributes; Explore queries often filter on emails, user IDs, or IPs and will persist unredacted in telemetry."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/e86cbe060d9e4e296dbf8bd93d1f85d6d80f966c",
+    "pair": "sentry-126224-explore-query-and-org-slug-sent-to-sentry-metrics-attributes",
+    "fix": "useMetricTimeseries.tsx drops organization_slug; sends hasFilter boolean instead of query"
+  }
+}

@@ -32,7 +32,7 @@ import type { Span } from '@sentry/node';
 import { z } from 'zod';
 import type { Effort, ToolConfig, ToolName } from '../../config/schema.js';
 import { Sentry } from '../../sentry.js';
-import { recordTracedSpan, startInactiveTracedSpan, startTracedSpan, type TraceRecorder } from '../../sentry-trace.js';
+import { recordTracedSpan, runConversationId, startInactiveTracedSpan, startTracedSpan, type TraceRecorder } from '../../sentry-trace.js';
 import type { UsageStats } from '../../types/index.js';
 import { bridgeWardenProviderApiKeyEnv } from '../../utils/index.js';
 import { extractJson } from '../haiku.js';
@@ -43,7 +43,7 @@ import {
   genAiToolCallAttributes,
   genAiProviderName,
   genAiUsageAttributes,
-  setGenAiInputMessagesAttr,
+  setGenAiInputMessageHashesAttr,
   setGenAiOutputMessagesAttr,
   setGenAiOutputMessagesAttrFromMessages,
   setGenAiSystemInstructionsAttr,
@@ -65,6 +65,8 @@ import type {
   SkillRunStatus,
   SynthesisRunRequest,
   SynthesisTask,
+  WrapUp,
+  WrapUpLimit,
 } from './types.js';
 
 const READ_ONLY_TOOLS: ToolName[] = ['Read', 'Grep', 'Glob'];
@@ -72,7 +74,20 @@ const MUTATING_TOOLS: ToolName[] = ['Write', 'Edit', 'Bash'];
 const UNSUPPORTED_TOOLS: ToolName[] = ['WebFetch', 'WebSearch'];
 const DEFAULT_PI_PROVIDER_MAX_RETRIES = 2;
 const PI_SKILL_PROVIDER_MAX_RETRIES = 0;
+/**
+ * Default output cap for each skill model turn. Healthy turns stay far below
+ * it. Without a cap, Pi requests the model's whole output limit, so a
+ * reasoning runaway can spend hundreds of thousands of tokens on one hunk.
+ */
+const DEFAULT_PI_SKILL_MAX_OUTPUT_TOKENS = 32_000;
+/**
+ * Default deadline for one skill model turn. Some providers keep reasoning
+ * past the requested cap, so this bounds a runaway without trusting the provider.
+ */
+const DEFAULT_PI_SKILL_TURN_TIMEOUT_MS = 5 * 60_000;
 const PI_MODEL_REFRESH_TIMEOUT_MS = 15_000;
+/** Most turns of warning a skill run gets before its budget runs out. */
+const MAX_WRAP_UP_WARNING_TURNS = 5;
 /**
  * Share one network catalog refresh per provider across concurrent Pi prompts.
  * Waiters can stop waiting via their own abort signal without cancelling shared
@@ -107,6 +122,9 @@ interface PiPromptResult {
   durationMs: number;
   numTurns: number;
   hitMaxTurns: boolean;
+  /** A model turn ran past `turnTimeout` and was aborted. */
+  turnTimedOut: boolean;
+  wrapUp?: WrapUp;
   warnings: string[];
 }
 
@@ -120,11 +138,18 @@ interface PiPromptOptions {
   legacyAnthropicApiKey?: string;
   toolNames: string[];
   customTools?: ToolDefinition[];
+  /**
+   * Turn limit. Every run wraps up near it: the agent is warned as it nears the
+   * limit and, at the limit, gets one extra turn without tools to answer.
+   */
   maxTurns?: number;
   maxTokens?: number;
   effort?: Effort;
   maxRetries?: number;
+  /** Deadline for the whole prompt, across every turn. */
   timeout?: number;
+  /** Deadline for each model turn, from turn start to the assistant message end. */
+  turnTimeout?: number;
   abortController?: AbortController;
   toolDescriptions?: Record<string, string>;
   /** Parent `invoke_agent` span for model-call and tool-execution child spans. */
@@ -492,10 +517,20 @@ function normalizePiResult(run: PiPromptResult, maxTokens?: number): SkillRunRes
   }
 
   const errors = message.errorMessage ? [message.errorMessage] : [];
-  const status = statusFromPiMessage(message, run.hitMaxTurns);
+  let status = statusFromPiMessage(message, run.hitMaxTurns);
+  // Some providers report `stop` for a response that used the whole cap. Its
+  // text is whatever came before the cut, not an answer.
+  if (status === 'success' && maxTokens !== undefined && message.usage.output >= maxTokens) {
+    status = 'output_limit';
+  }
+  if (run.turnTimedOut) {
+    // Retried like other provider failures; the abort would otherwise look like a caller cancel.
+    status = 'provider_error';
+    errors.unshift('Pi model turn ran past its deadline and was stopped.');
+  }
   if (status === 'output_limit') {
     const details = [
-      'finish_reason=length',
+      `finish_reason=${message.stopReason}`,
       `model=${message.responseModel ?? message.model}`,
       ...(maxTokens !== undefined ? [`max_tokens=${maxTokens}`] : []),
       `output_tokens=${message.usage.output}`,
@@ -513,7 +548,64 @@ function normalizePiResult(run: PiPromptResult, maxTokens?: number): SkillRunRes
     sessionId: run.sessionId,
     durationMs: run.durationMs,
     numTurns: run.numTurns,
+    ...(run.wrapUp ? { wrapUp: run.wrapUp } : {}),
   };
+}
+
+/** The limit closest to running out after a tool turn, and how many tool turns it leaves. */
+interface LimitHeadroom {
+  limit: WrapUpLimit;
+  turnsLeft: number;
+  /** Warn the agent once turnsLeft reaches this many. */
+  warnAt: number;
+  describe: string;
+  /**
+   * What is left of each limit that is set, rounded down and never below zero,
+   * one phrase per limit. Turns only today; cost or token phrases join here.
+   */
+  remaining: string[];
+}
+
+/**
+ * Find the limit with the least headroom. Only turns exist today; a cost or
+ * token limit would project its turnsLeft from per-turn usage here.
+ */
+function limitHeadroom(numTurns: number, maxTurns: number): LimitHeadroom {
+  return {
+    limit: 'turns',
+    turnsLeft: maxTurns - numTurns,
+    // A fifth of the budget, between 1 and MAX_WRAP_UP_WARNING_TURNS, so
+    // short budgets still leave room to explore.
+    warnAt: Math.max(1, Math.min(MAX_WRAP_UP_WARNING_TURNS, Math.floor(maxTurns / 5))),
+    describe: `${maxTurns}-turn budget`,
+    remaining: [turnsRemaining(maxTurns - numTurns)],
+  };
+}
+
+function turnsRemaining(turnsLeft: number): string {
+  if (turnsLeft <= 0) return 'no tool turns';
+  return `${turnsLeft} ${turnsLeft === 1 ? 'turn' : 'turns'} including this one`;
+}
+
+/**
+ * Status appended after a tool turn's results once a limit is near, before
+ * the next model request, in the format of Pydantic AI's ReportRemainingBudget.
+ * It is not shown earlier: announcing the budget up front made agents explore
+ * more. Each status is a new message and earlier ones are never rewritten, so
+ * the cached prefix stays intact. A wrap-up notice rides in the same message
+ * because Pi delivers one steering message per turn.
+ */
+function budgetMessage(headroom: LimitHeadroom, notice?: string): string {
+  const status = `Budget remaining:\n- this run: ${headroom.remaining.join(', ')}`;
+  return notice ? `${status}\n\n${notice}` : status;
+}
+
+function wrapUpWarningMessage(headroom: LimitHeadroom): string {
+  return `You are close to your ${headroom.describe}. Stop exploring: run only the checks a finding you already have depends on, then return your final answer in the required format.`;
+}
+
+function finalTurnMessage(headroom: LimitHeadroom): string {
+  return `You have reached your ${headroom.describe}. Do not call any more tools. Return your final answer in the required format now, using only the evidence you already gathered. Leave out anything you could not confirm.`;
 }
 
 function buildSettingsManager(timeout: number | undefined, maxRetries: number | undefined): SettingsManager {
@@ -605,6 +697,10 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
   let lastAssistant: AssistantMessage | undefined;
   let numTurns = 0;
   let hitMaxTurns = false;
+  let turnTimedOut = false;
+  let turnTimer: NodeJS.Timeout | undefined;
+  let wrapUp: WrapUp | undefined;
+  const maxTurns = options.maxTurns;
   const startedAt = Date.now();
   const activeToolSpans = new Map<string, PiToolSpan>();
   const conversationMessages: GenAiMessage[] = [{ role: 'user', content: options.userPrompt }];
@@ -699,6 +795,10 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
     activeToolSpans.clear();
   }
 
+  // Unix seconds, the unit Sentry span start and end times take.
+  let turnStartedAt: number | undefined;
+  let assistantEndedAt: number | undefined;
+
   function recordTurnSpan(
     message: AssistantMessage,
     toolResults: ToolResultMessage[] | undefined,
@@ -713,26 +813,26 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
 
     try {
       const usageAttrs = genAiUsageAttributes(piUsageToStats(message.usage));
-      startTracedSpan(
-        {
-          op: 'gen_ai.chat',
-          name: genAiSpanName('chat', requestModel),
-          ...(options.parentSpan ? { parentSpan: options.parentSpan } : {}),
-          attributes: {
-            'gen_ai.operation.name': 'chat',
-            'gen_ai.provider.name': message.provider ?? genAiProviderName('pi', options.model),
-            ...(options.agentName ? { 'gen_ai.agent.name': options.agentName } : {}),
-            ...(requestModel ? { 'gen_ai.request.model': requestModel } : {}),
-            'gen_ai.response.model': message.responseModel ?? message.model,
-            ...usageAttrs,
-          },
+      // turn_end fires after the turn's tools run, so time the span from
+      // turn_start to the assistant message_end instead of from now.
+      const span = startInactiveTracedSpan({
+        op: 'gen_ai.chat',
+        name: genAiSpanName('chat', requestModel),
+        ...(options.parentSpan ? { parentSpan: options.parentSpan } : {}),
+        ...(turnStartedAt !== undefined ? { startTime: turnStartedAt } : {}),
+        attributes: {
+          'gen_ai.operation.name': 'chat',
+          'gen_ai.provider.name': message.provider ?? genAiProviderName('pi', options.model),
+          ...(options.agentName ? { 'gen_ai.agent.name': options.agentName } : {}),
+          ...(requestModel ? { 'gen_ai.request.model': requestModel } : {}),
+          'gen_ai.response.model': message.responseModel ?? message.model,
+          ...usageAttrs,
         },
-        (span) => {
-          setGenAiInputMessagesAttr(span, conversationMessages);
-          setGenAiOutputMessagesAttrFromMessages(span, [outputMessage]);
-        },
-        options.traceRecorder,
-      );
+      });
+      setGenAiInputMessageHashesAttr(span, conversationMessages);
+      setGenAiOutputMessagesAttrFromMessages(span, [outputMessage]);
+      span.end(assistantEndedAt);
+      recordTracedSpan(span, options.traceRecorder);
     } catch {
       // Telemetry should never break the workflow.
     }
@@ -768,8 +868,29 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
       warnings.push(result.modelFallbackMessage);
     }
 
+    const agent = session.agent;
+    // Pi delivers steering before the next model call, appended after the
+    // cached prefix. Queue it on the agent directly: session.steer() is async,
+    // and this listener must finish first.
+    const steer = (text: string): void => {
+      agent.steer({ role: 'user', content: [{ type: 'text', text }], timestamp: Date.now() });
+    };
+
+    const turnTimeout = options.turnTimeout;
     const unsubscribe = session.subscribe((event: AgentSessionEvent) => {
-      if (event.type === 'message_end' && isAssistantMessage(event.message)) {
+      if (event.type === 'turn_start') {
+        turnStartedAt = Date.now() / 1000;
+        assistantEndedAt = undefined;
+        if (turnTimeout !== undefined) {
+          clearTimeout(turnTimer);
+          turnTimer = setTimeout(() => {
+            turnTimedOut = true;
+            void session?.abort();
+          }, turnTimeout);
+        }
+      } else if (event.type === 'message_end' && isAssistantMessage(event.message)) {
+        clearTimeout(turnTimer);
+        assistantEndedAt = Date.now() / 1000;
         if (
           hitMaxTurns
           && lastAssistant?.stopReason === 'toolUse'
@@ -791,14 +912,31 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
         }
         numTurns++;
         if (
-          options.maxTurns !== undefined
-          && numTurns >= options.maxTurns
-          && isAssistantMessage(event.message)
-          && event.message.stopReason === 'toolUse'
+          maxTurns === undefined
+          || !isAssistantMessage(event.message)
+          || event.message.stopReason !== 'toolUse'
         ) {
+          return;
+        }
+        // The final turn already ran and still called tools: hard stop.
+        if (wrapUp?.stage === 'final_turn') {
           hitMaxTurns = true;
           lastAssistant = event.message;
           void session?.abort();
+          return;
+        }
+        const headroom = limitHeadroom(numTurns, maxTurns);
+        if (headroom.turnsLeft <= 0) {
+          // Tools stay defined and tool_choice stays unchanged: changing either
+          // invalidates the provider's cached message prefix.
+          wrapUp = { stage: 'final_turn', limit: headroom.limit };
+          steer(budgetMessage(headroom, finalTurnMessage(headroom)));
+        } else if (headroom.turnsLeft <= headroom.warnAt) {
+          // Say nothing about the budget until the limit is near, then count
+          // down each turn. The first status carries the wrap-up warning.
+          const notice = wrapUp ? undefined : wrapUpWarningMessage(headroom);
+          wrapUp = { stage: 'warned', limit: headroom.limit };
+          steer(budgetMessage(headroom, notice));
         }
       }
     });
@@ -816,12 +954,23 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
         await promptWithTimeout(session, options.userPrompt, options.timeout);
       }
     } finally {
+      clearTimeout(turnTimer);
       abortSignal?.removeEventListener('abort', onAbort);
       unsubscribe();
     }
   } finally {
     finishOpenToolSpans('aborted');
     session?.dispose();
+  }
+
+  // A final turn that answers with nothing leaves no findings to keep, so it
+  // fails like a run that never got the final turn.
+  if (
+    wrapUp?.stage === 'final_turn'
+    && lastAssistant?.stopReason === 'stop'
+    && textFromAssistant(lastAssistant).trim() === ''
+  ) {
+    hitMaxTurns = true;
   }
 
   if (!lastAssistant && agentEndMessages) {
@@ -841,6 +990,8 @@ async function runPiPrompt(options: PiPromptOptions): Promise<PiPromptResult> {
     durationMs: Date.now() - startedAt,
     numTurns,
     hitMaxTurns,
+    turnTimedOut,
+    ...(wrapUp ? { wrapUp } : {}),
     warnings,
   };
 }
@@ -896,6 +1047,14 @@ function toolDescriptionsByName(tools: AuxiliaryTool[] | undefined): Record<stri
   return Object.keys(descriptions).length > 0 ? descriptions : undefined;
 }
 
+/** Record which limit, if any, made a run wrap up. */
+function setWrapUpAttrs(span: Span, wrapUp: WrapUp | undefined): void {
+  if (wrapUp) {
+    span.setAttribute('warden.sdk.wrap_up', wrapUp.stage);
+    span.setAttribute('warden.sdk.wrap_up.limit', wrapUp.limit);
+  }
+}
+
 async function runStructured<T>(
   request: {
     kind: 'auxiliary' | 'synthesis';
@@ -935,7 +1094,7 @@ async function runStructured<T>(
     },
     async (span) => {
       setGenAiSystemInstructionsAttr(span, systemPrompt);
-      setGenAiInputMessagesAttr(span, [{ role: 'user', content: request.prompt }]);
+      setGenAiInputMessageHashesAttr(span, [{ role: 'user', content: request.prompt }]);
 
       try {
         const run = await runPiPrompt({
@@ -973,6 +1132,7 @@ async function runStructured<T>(
         }
         span.setAttribute('gen_ai.response.finish_reasons', [run.lastAssistant?.stopReason ?? result.status]);
         setGenAiOutputMessagesAttr(span, result.text, run.lastAssistant?.stopReason ?? result.status);
+        setWrapUpAttrs(span, result.wrapUp);
 
         if (result.status !== 'success') {
           span.setAttribute('error.type', result.status);
@@ -1019,7 +1179,14 @@ export const piRuntime: Runtime = {
       tools,
       allowMutatingTools,
     } = request;
-    const { maxTurns = 50, model, effort, abortController } = options;
+    const {
+      maxTurns = 50,
+      maxOutputTokens = DEFAULT_PI_SKILL_MAX_OUTPUT_TOKENS,
+      turnTimeoutMs = DEFAULT_PI_SKILL_TURN_TIMEOUT_MS,
+      model,
+      effort,
+      abortController,
+    } = options;
     const skillTools = resolvePiSkillTools(tools, allowMutatingTools);
 
     return startTracedSpan(
@@ -1032,12 +1199,13 @@ export const piRuntime: Runtime = {
           'gen_ai.provider.name': genAiProviderName('pi', model),
           'gen_ai.agent.name': skillName,
           ...(model ? { 'gen_ai.request.model': model } : {}),
+          'gen_ai.request.max_tokens': maxOutputTokens,
           'warden.request.max_turns': maxTurns,
         },
       },
       async (span) => {
         setGenAiSystemInstructionsAttr(span, systemPrompt);
-        setGenAiInputMessagesAttr(span, [{ role: 'user', content: userPrompt }]);
+        setGenAiInputMessageHashesAttr(span, [{ role: 'user', content: userPrompt }]);
 
         try {
           const run = await runPiPrompt({
@@ -1050,6 +1218,8 @@ export const piRuntime: Runtime = {
             legacyAnthropicApiKey: apiKey,
             toolNames: skillTools.toolNames,
             maxTurns,
+            maxTokens: maxOutputTokens,
+            turnTimeout: turnTimeoutMs,
             effort,
             maxRetries: PI_SKILL_PROVIDER_MAX_RETRIES,
             abortController,
@@ -1057,7 +1227,7 @@ export const piRuntime: Runtime = {
             traceRecorder: request.traceRecorder,
           });
           run.warnings.unshift(...skillTools.warnings);
-          const result = normalizePiResult(run);
+          const result = normalizePiResult(run, maxOutputTokens);
 
           if (result) {
             if (run.lastAssistant?.provider) {
@@ -1077,8 +1247,9 @@ export const piRuntime: Runtime = {
             if (result.status !== 'success') {
               span.setAttribute('error.type', result.status);
             }
-            if (result.sessionId) {
-              span.setAttribute('gen_ai.conversation.id', result.sessionId);
+            const conversationId = runConversationId(result.sessionId);
+            if (conversationId) {
+              span.setAttribute('gen_ai.conversation.id', conversationId);
             }
             if (result.durationMs !== undefined) {
               span.setAttribute('warden.sdk.duration_ms', result.durationMs);
@@ -1086,6 +1257,7 @@ export const piRuntime: Runtime = {
             if (result.numTurns !== undefined) {
               span.setAttribute('warden.sdk.num_turns', result.numTurns);
             }
+            setWrapUpAttrs(span, result.wrapUp);
           }
 
           return {

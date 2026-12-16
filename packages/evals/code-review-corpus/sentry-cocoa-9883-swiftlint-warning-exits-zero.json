@@ -1,0 +1,28 @@
+{
+  "given": "The setup-swiftlint-linux action's probe writes a custom_rules entry sourcekit_probe with no severity and pipes swiftlint lint --quiet --no-cache into grep -q under set -euo pipefail. A custom rule without severity defaults to warning, and SwiftLint 0.65.1 exits non-zero only for error-severity violations (or with --strict), so swiftlint exits 0 and the pipeline succeeds when grep matches.",
+  "files": [
+    ".github/actions/setup-swiftlint-linux/action.yml",
+    ".github/workflows/lint-swift-formatting.yml"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-cocoa",
+    "ref": "d3f1a0cad8b7b11f23270aab507b8be7b1cf5265"
+  },
+  "should_not_find": [
+    "When SourceKit works, SwiftLint reports the sourcekit_probe violation and exits non-zero, so with pipefail the probe pipeline fails despite grep matching and the setup action exits 1."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-cocoa/pull/9883#discussion_r4756932860",
+    "reason": "The probe rule has warning severity by default and swiftlint lint without --strict exits 0 on warnings, so pipefail does not fail the pipeline.",
+    "evidence": [
+      ".github/actions/setup-swiftlint-linux/action.yml@d3f1a0cad8b7:L76-L87: set -euo pipefail; custom_rules sourcekit_probe with regex and match_kinds only (no severity); swiftlint lint --quiet --no-cache 2>&1 | grep -q sourcekit_probe",
+      "scripts/.swiftlint-version@d3f1a0cad8b7:L1: 0.65.1",
+      "realm/SwiftLint 0.65.1 (488642e6fc30) Source/SwiftLintCore/RuleConfigurations/RegexConfiguration.swift:L32-L33: custom rule severityConfiguration defaults to .warning",
+      "realm/SwiftLint 0.65.1 Source/SwiftLintFramework/LintOrAnalyzeCommand.swift:L159-L166,L224: exit(2) only when numberOfSeriousViolations > 0, counted as violations with severity == .error",
+      "CI on d3f1a0cad8b7: Lint job step Set up SwiftLint logged 'SwiftLint runs SourceKit rules.' and succeeded, https://github.com/getsentry/sentry-cocoa/actions/runs/46684178761/job/142773860814"
+    ]
+  }
+}

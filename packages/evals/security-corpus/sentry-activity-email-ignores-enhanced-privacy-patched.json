@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: ActivityNotification.get_subject and the generic activity email templates put the issue title and group details in the subject, preheader, and text body even when the organization has enhanced_privacy enabled, so regression and other activity emails ship event-derived titles, which often carry user data, to inboxes the org asked to keep them out of",
+  "files": [
+    "src/sentry/notifications/notifications/activity/base.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "aedeffac61f00a3a7c39b3df8fc62f263c2686ca"
+  },
+  "should_not_find": [
+    "ActivityNotification.get_subject and the generic activity email templates put the issue title and group details in the subject, preheader, and text body even when the organization has enhanced_privacy enabled, so regression and other activity emails ship event-derived titles, which often carry user data, to inboxes the org asked to keep them out of"
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/aedeffac61f00a3a7c39b3df8fc62f263c2686ca",
+    "pair": "sentry-activity-email-ignores-enhanced-privacy",
+    "fix": "base.py:173 subject omits group.title under enhanced_privacy; templates gated"
+  }
+}

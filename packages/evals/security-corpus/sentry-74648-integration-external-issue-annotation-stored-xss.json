@@ -1,0 +1,25 @@
+{
+  "given": "PlatformExternalIssue.get_annotations_for_group_list builds raw HTML f'<a href=\"{ei.web_url}\">{ei.display_name}</a>' and IssueBasicMixin.map_external_issues_to_annotations does the same with the issue URL and key. EventOrGroupExtraDetails renders string annotations with dangerouslySetInnerHTML. A Sentry App installed on the org can link an external issue (through the installation external-issues API or its issue-link response) with a webUrl that passes URL validation but contains a quote and markup, such as https://x/\"><img src=x onerror=...>. That stores XSS that runs in the session of any org member who views the issue stream, beyond the app's granted scopes.",
+  "files": [
+    "src/sentry/models/platformexternalissue.py",
+    "src/sentry/integrations/mixins/issues.py",
+    "static/app/components/eventOrGroupExtraDetails.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "f4e7e243bc574d60492a7bf7b7a1f0eebf90df5f"
+  },
+  "should_find": [
+    {
+      "finding": "PlatformExternalIssue.get_annotations_for_group_list builds raw HTML f'<a href=\"{ei.web_url}\">{ei.display_name}</a>' and IssueBasicMixin.map_external_issues_to_annotations does the same with the issue URL and key. EventOrGroupExtraDetails renders string annotations with dangerouslySetInnerHTML. A Sentry App installed on the org can link an external issue (through the installation external-issues API or its issue-link response) with a webUrl that passes URL validation but contains a quote and markup, such as https://x/\"><img src=x onerror=...>. That stores XSS that runs in the session of any org member who views the issue stream, beyond the app's granted scopes."
+    }
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/74648",
+    "tier_reason": "Needs a Sentry App the org installed; it gains script in members' sessions beyond its scopes."
+  }
+}

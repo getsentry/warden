@@ -1,0 +1,26 @@
+{
+  "given": "The evals-guardian workflow runs three Guardian design samples per case with ROACH_MODE=record. In @sentry/roach 0.4.0, the proxy reads a stored recording only when the mode is not 'record'; in record mode every matching request is sent live and recorded again, so each sample gets an independent live answer.",
+  "files": [
+    ".github/workflows/evals-guardian.yml"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "a72a6932458aabdafbe8784dc9c31e647c80078b"
+  },
+  "should_not_find": [
+    "With ROACH_MODE=record, Roach can replay one recorded answer across the three GUARDIAN_DESIGN_SAMPLES, so the per-case pass rate is a replay result rather than independent live draws."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/5299#discussion_r4814364713",
+    "reason": "Roach's record mode skips the recording lookup and sends every request live; only auto and replay serve recordings.",
+    "evidence": [
+      ".github/workflows/evals-guardian.yml@a72a6932458a:L139-L142: GUARDIAN_DESIGN_SAMPLES \"3\" and ROACH_MODE \"record\"",
+      "packages/junior-evals/package.json@a72a6932458a:L32: @sentry/roach 0.4.0",
+      "getsentry/roach@v0.4.0 (aeb605c21d05) packages/service/src/recorder.ts:L505-L527: store.read and replay happen only inside if (config.mode !== \"record\"); L529-L546 then sends the request live",
+      "@sentry/roach@0.4.0 README.md:L200-L203: '`record` sends every request live and records it again'"
+    ]
+  }
+}

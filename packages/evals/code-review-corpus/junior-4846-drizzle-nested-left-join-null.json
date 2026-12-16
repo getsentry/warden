@@ -1,0 +1,26 @@
+{
+  "given": "requireConversationQuestions selects answeredBy as a nested object {displayName, email, userId} from a left join on juniorUsers. The installed drizzle-orm 1.0.0-rc.6 sets a nested left-joined object to null only when every one of its columns is null, and userId (juniorUsers.id) is non-null whenever the join matches.",
+  "files": [
+    "packages/junior/src/api/conversations/questions.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "874982faa3026a228a36a2b79363d73aa1d33ba7"
+  },
+  "should_not_find": [
+    "Drizzle nulls the whole left-joined answeredBy object when its first column displayName is null, so the API omits who answered for answerers without a display name."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/4846#discussion_r4747724627",
+    "reason": "In drizzle-orm 1.0.0-rc.6 a nested left-joined object becomes null only when all of its columns are null, and the non-null userId keeps answeredBy populated.",
+    "evidence": [
+      "packages/junior/src/api/conversations/questions.ts@874982faa302:L35-L47: select answeredBy: {displayName: juniorUsers.displayName, email: juniorUsers.primaryEmail, userId: juniorUsers.id} with leftJoin(juniorUsers, eq(juniorUsers.id, juniorQuestions.answeredByUserId))",
+      "pnpm-workspace.yaml@874982faa302:L21: catalog drizzle-orm 1.0.0-rc.6",
+      "drizzle-orm@1.0.0-rc.6 npm tarball utils.js:L186-L195 (and the JIT mapper at L105-L106): for each nullable joined object key, result[key] = null only if every leaf column in the row is null",
+      "Local repro with drizzle-orm@1.0.0-rc.6 + @electric-sql/pglite@0.4.6: user row with display_name NULL, left-joined select of {displayName, email, userId} returns answeredBy {displayName: null, email: 'a@x.io', userId: 'u1'}; unmatched row returns answeredBy null"
+    ]
+  }
+}

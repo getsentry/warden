@@ -1,0 +1,32 @@
+{
+  "given": "In static/app/views/projectInstall/createProject.tsx, CreateProject reuses the project created earlier when the user returns from getting-started with nothing changed. returnedProject is looked up with projects.find() over useProjects(), which is empty while ProjectsStore is still loading. handleProjectCreation only reuses when returnedProject is set, and the Create button is enabled regardless of project loading, so submitting a refreshed autofill page before projects load falls through to configurePlatform and creates a duplicate project.",
+  "files": [
+    "static/app/views/projectInstall/createProject.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "226995ec1b59bc80c3f821326af740631a8596bd"
+  },
+  "should_find": [
+    {
+      "finding": "If the autofill return page is loaded while the projects store is still loading, useProjects() returns an empty list, so returnedProject is undefined and handleProjectCreation skips the reuse branch and creates a duplicate project; the Create button's disabled condition does not wait for the returned project to load."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132558#discussion_r4698515355",
+    "fix": "https://github.com/getsentry/sentry/commit/388a7785915403159350bb8e0ab4bffc9b677590",
+    "tier_reason": "Needs a race: the user has to submit a refreshed autofill page before ProjectsStore finishes loading.",
+    "evidence": [
+      "static/app/views/projectInstall/createProject.tsx@226995ec1b59:L188-L191: `const {projects} = useProjects(); const returnedProject = autoFill ? projects.find(p => p.id === createdProject?.id) : undefined;`",
+      "static/app/utils/useProjects.tsx@226995ec1b59:L171: `initiallyLoaded: !store.loading`. The store's project list is empty until it loads, so find() returns undefined.",
+      "static/app/views/projectInstall/createProject.tsx@226995ec1b59:L444-L461: the project is reused only `if (returnedProject && createdProject && isUnchangedFromCreatedProject(...))`. Otherwise it falls through to configurePlatform (L470), which creates a project.",
+      "static/app/views/projectInstall/createProject.tsx@226995ec1b59:L706-L712: the Create button's disabled condition checks only permission, form errors, and channel validation, not project loading.",
+      "static/app/views/projectInstall/createProject.spec.tsx@226995ec1b59:L622-L641: the test 'still creates a project when the projects list has not loaded' resets ProjectsStore, clicks Create, and expects the POST.",
+      "Fix https://github.com/getsentry/sentry/commit/388a7785915403159350bb8e0ab4bffc9b677590: createProject.tsx L190-L194 uses useDetailedProject, and L204-L206 plus L715/L721 disable and busy Create while isReturnCheckPending."
+    ]
+  }
+}

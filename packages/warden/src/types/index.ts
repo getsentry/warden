@@ -189,7 +189,7 @@ export type AuxiliaryUsageMap = z.infer<typeof AuxiliaryUsageMapSchema>;
 export const AuxiliaryUsageAttributionMapSchema = z.record(z.string(), UsageAttributionSchema);
 export type AuxiliaryUsageAttributionMap = z.infer<typeof AuxiliaryUsageAttributionMapSchema>;
 
-// Skipped file info for scan policy, ignore policy, and chunking.
+// Skipped file info for scan policy, ignore policy, and slicing.
 export const SkippedFileSchema = z.object({
   filename: z.string(),
   reason: z.enum([
@@ -344,6 +344,72 @@ export const HunkTraceSchema = z.object({
 export type HunkTrace = z.infer<typeof HunkTraceSchema>;
 
 // Skill report output
+/** Hunks a skill's deterministic gate kept from the model. */
+export const HunkGateSchema = z.object({
+  /** Hunks dropped because no gate signal matched. */
+  skippedHunks: z.number().int().nonnegative(),
+  /**
+   * True when only hunks changed since an earlier commit were eligible: the
+   * triggering push, or every push since the last run that covered the PR.
+   */
+  pushScoped: z.boolean(),
+});
+
+/** A plugin reviewer's run, as Warden recorded it. */
+export const PluginRunSchema = z.object({
+  /** Plugin name, which is also the reviewer name. */
+  name: z.string(),
+  /** Package version, for third-party plugins. */
+  version: z.string().optional(),
+  /** Findings dropped because they point outside the files the reviewer was given. */
+  droppedFindings: z.number().int().nonnegative(),
+  /** Hunks the reviewer left out of `covered`. Any of them keeps the run from being recorded for the next push. */
+  uncoveredHunks: z.number().int().nonnegative(),
+  /**
+   * Set when the plugin has its own `review` or `reviewSlice`, so a finding
+   * can point at any changed file, not the one whose hunk produced it.
+   */
+  customReview: z.boolean().optional(),
+});
+
+/** New-side line range of a hunk that incremental review carried forward unchanged. */
+export const CarriedHunkRangeSchema = z.object({
+  path: z.string(),
+  startLine: z.number().int(),
+  endLine: z.number().int(),
+});
+export type CarriedHunkRange = z.infer<typeof CarriedHunkRangeSchema>;
+
+/** Incremental review state for one skill run on a pull request. */
+export const IncrementalReviewSchema = z.object({
+  /** Check run external_id that marks this run as a reusable baseline. */
+  externalId: z.string(),
+  /** Head SHA of the earlier run whose reviewed hunks were reused, if any. */
+  baselineSha: z.string().optional(),
+  /** Hunks skipped because the baseline already reviewed identical content. */
+  carriedRanges: z.array(CarriedHunkRangeSchema),
+  /** Whether every hunk given to the skill was reviewed, so this run can serve as a baseline. */
+  complete: z.boolean(),
+  /** Stable code for why an incomplete run is no baseline, such as `file_skipped`. */
+  incompleteReason: z.string().optional(),
+  /** Files a complete run did not review, left out of the baseline so the next push reviews them. */
+  uncoveredFiles: z.array(z.string()).optional(),
+});
+export type IncrementalReview = z.infer<typeof IncrementalReviewSchema>;
+
+/**
+ * Gate coverage for one run of a skill whose hunk gate is scoped to recent
+ * pushes. A complete run marks its check so the next push can scope the gate
+ * from this commit instead of from the push's `before`.
+ */
+export const GateScopeSchema = z.object({
+  /** Check run external_id that marks this run as covering the PR up to its head. */
+  marker: z.string(),
+  /** Whether the gate saw every hunk changed since the last covered run, or the whole PR. */
+  complete: z.boolean(),
+});
+export type GateScope = z.infer<typeof GateScopeSchema>;
+
 export const SkillReportSchema = z.object({
   skill: z.string(),
   summary: z.string(),
@@ -351,8 +417,12 @@ export const SkillReportSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
   durationMs: z.number().nonnegative().optional(),
   usage: UsageStatsSchema.optional(),
-  /** Files that were skipped due to chunking patterns */
+  /** Files that were skipped due to slicing patterns */
   skippedFiles: z.array(SkippedFileSchema).optional(),
+  /** Hunks a skill's deterministic gate kept from the model. */
+  hunkGate: HunkGateSchema.optional(),
+  /** Set when a plugin reviewer produced this report. */
+  plugin: PluginRunSchema.optional(),
   /** Number of hunks that failed to analyze (SDK errors, API errors, etc.) */
   failedHunks: z.number().int().nonnegative().optional(),
   /** Number of hunks where findings extraction failed (JSON parse errors) */
@@ -375,6 +445,10 @@ export const SkillReportSchema = z.object({
   model: z.string().optional(),
   /** Runtime backend used for this skill's analysis. */
   runtime: z.string().optional(),
+  /** Present when the action ran with incremental review enabled. */
+  incremental: IncrementalReviewSchema.optional(),
+  /** Present when the skill's gate can scope to pushes since the last covered run. */
+  gateScope: GateScopeSchema.optional(),
 });
 export type SkillReport = Omit<z.infer<typeof SkillReportSchema>, 'findings'> & { findings: Finding[] };
 
@@ -393,6 +467,7 @@ export type GitHubEventType = z.infer<typeof GitHubEventTypeSchema>;
 export const PullRequestActionSchema = z.enum([
   'opened',
   'synchronize',
+  'ready_for_review',
   'reopened',
   'closed',
   'labeled',
@@ -407,6 +482,11 @@ export const FileChangeSchema = z.object({
   deletions: z.number().int().nonnegative(),
   patch: z.string().optional(),
   chunks: z.number().int().nonnegative().optional(),
+  /**
+   * Git blob of the file at the PR head, or null when the PR deletes it.
+   * Incremental review matches files on it; unknown files are never carried.
+   */
+  headBlob: z.string().nullable().optional(),
 });
 export type FileChange = z.infer<typeof FileChangeSchema>;
 
@@ -441,6 +521,11 @@ export const PullRequestContextSchema = z.object({
   headSha: z.string(),
   baseSha: z.string(),
   files: z.array(FileChangeSchema),
+  /** Changes in the push behind a `synchronize` event, when GitHub could compare it. */
+  push: z.object({
+    beforeSha: z.string(),
+    files: z.array(FileChangeSchema),
+  }).optional(),
 });
 export type PullRequestContext = z.infer<typeof PullRequestContextSchema>;
 

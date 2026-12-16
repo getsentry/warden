@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: Unfiltered event contexts sent to LLM prompts bypass user-identifier privacy boundary: `contexts_section` renders every key-value pair from `model.contexts` to the LLM-bound formatter without redacting device names, unique identifiers, or custom context values.",
+  "files": [
+    "src/sentry/issues/formatting/sections.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "d0b4f9f20c2e451a03a956240a4a36d04d6e9361"
+  },
+  "should_not_find": [
+    "Unfiltered event contexts sent to LLM prompts bypass user-identifier privacy boundary: `contexts_section` renders every key-value pair from `model.contexts` to the LLM-bound formatter without redacting device names, unique identifiers, or custom context values."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/d0b4f9f20c2e451a03a956240a4a36d04d6e9361",
+    "pair": "sentry-119862-unfiltered-event-contexts-sent-to-llm-prompts-bypass-user-id",
+    "fix": "sections.py:342-351 _USER_IDENTIFYING_SECTIONS includes contexts_section; default EVENT_SECTIONS excludes it."
+  }
+}

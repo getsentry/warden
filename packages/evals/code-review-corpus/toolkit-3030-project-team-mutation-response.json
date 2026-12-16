@@ -1,0 +1,26 @@
+{
+  "given": "packages/cli/src/lib/api/teams.ts unwraps the POST and DELETE /projects/{org}/{project}/teams/{team}/ responses as { teams: SentryTeam[] } and returns .teams. In getsentry/sentry, ProjectTeamDetailsEndpoint answers POST with 201 and DELETE with 200, both serialized with ProjectWithTeamSerializer, which includes a teams list. The single-team POST and 204 DELETE shapes come only from the msw handlers in packages/mcp-server-mocks.",
+  "files": [
+    "packages/cli/src/lib/api/teams.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/toolkit",
+    "ref": "68e1e7410acb346c9e9ea9d253199715a1a170ad"
+  },
+  "should_not_find": [
+    "addTeamToProject and removeTeamFromProject read .teams from mutation responses that have no teams field, because Sentry's POST returns a single team and its DELETE returns 204 with no body, so the CLI fails while building output after the access change."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/toolkit/pull/3030#discussion_r4845934260",
+    "reason": "Sentry's project team endpoint returns the serialized project with its teams list for both POST (201) and DELETE (200), so .teams is present.",
+    "evidence": [
+      "packages/cli/src/lib/api/teams.ts@68e1e7410acb:L173-L191,L200-L218: addTeamToProject and removeTeamFromProject return unwrapResult<{ teams: SentryTeam[] }>(result, ...).teams",
+      "getsentry/sentry src/sentry/core/endpoints/project_team_details.py@f78bc23a5a34:L91-L110: post adds the team and returns Response(serialize(project, request.user, ProjectWithTeamSerializer(...)), status=201)",
+      "getsentry/sentry src/sentry/core/endpoints/project_team_details.py@f78bc23a5a34:L127-L152: delete removes the team and returns Response(serialize(project, request.user, ProjectWithTeamSerializer()), status=200)",
+      "getsentry/sentry src/sentry/api/serializers/models/project.py@f78bc23a5a34:L813-L814,L841,L857: ProjectWithTeamResponseDict declares teams, get_attrs fills attrs[item][\"teams\"], and serialize returns {**base, **extra, \"teams\": attrs[\"teams\"]}"
+    ]
+  }
+}

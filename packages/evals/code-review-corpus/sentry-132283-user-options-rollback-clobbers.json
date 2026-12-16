@@ -1,0 +1,31 @@
+{
+  "given": "useUserOptionsMutationOptions in useMutateUserOptions.tsx optimistically merges the new options into the rendered user in onMutate and returns that whole user as the rollback context. onError replaces the ConfigStore user with that full snapshot, and onSuccess only invalidates the /users/me/ query. If two option saves overlap and the first fails, the rollback erases the second save's optimistic change even though the server saved it.",
+  "files": [
+    "static/app/utils/useMutateUserOptions.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "a374557836c346afbfc1aee166df1eed64e47e51"
+  },
+  "should_find": [
+    {
+      "finding": "onError restores the whole user snapshot taken in onMutate with ConfigStore.set('user', context.user), so when one user option save fails while another save is in flight or has succeeded, the rollback also reverts the other save's option on the client."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132283#discussion_r4746423739",
+    "fix": "https://github.com/getsentry/sentry/commit/fa33ad74d62636f9d67aa990e31bc4ea3f76aa5e",
+    "evidence": [
+      "static/app/utils/useMutateUserOptions.tsx@a374557836c3:L21, L31-42: onMutate merges options into the rendered `useUser()` user with `ConfigStore.set('user', merge({}, user, {options}))` and returns `{user}` as the rollback context",
+      "static/app/utils/useMutateUserOptions.tsx@a374557836c3:L50-53: onError does `ConfigStore.set('user', context.user)`, restoring the whole snapshot",
+      "static/app/utils/useMutateUserOptions.tsx@a374557836c3:L43-49: onSuccess only invalidates the /users/me/ query and never writes the saved user back to ConfigStore",
+      "Trigger: static/app/views/navigation/primary/userDropdown.tsx@a374557836c3:L40, L127-157: one `useMutation(useUserOptionsMutationOptions())` fires separate updateOptions({theme: ...}) and updateOptions({clock24Hours: ...}) calls with no queueing, so two saves can overlap",
+      "Fix static/app/utils/useMutateUserOptions.tsx@fa33ad74d626:L32-49 and L61-64: onMutate reads `ConfigStore.get('user')` and returns `{previous}` with only the saved keys, and onError merges `context.previous` onto the current store user"
+    ],
+    "tier_reason": "It needs two preference saves to overlap and the earlier one to fail, which is an unlikely precondition."
+  }
+}

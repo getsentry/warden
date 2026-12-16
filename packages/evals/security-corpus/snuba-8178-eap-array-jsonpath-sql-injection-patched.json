@@ -1,0 +1,23 @@
+{
+  "given": "This commit fixes a bug the code used to have: type_array_to_stored_array_json_path and type_array_to_membership_array_expression in protos/common.py put the caller's AttributeKey.name into JsonPath.path. _resolve_field_and_existence in aggregation.py takes this path for every TYPE_ARRAY aggregation. ExpressionFormatterBase.visit_json_path writes the path into a backtick-quoted ClickHouse identifier after escaping backticks but not backslashes (unlike escape_identifier). A name containing a backslash followed by a backtick ends the identifier early. A user who chooses the array attribute name in an EAP query can then inject SQL, such as a subquery that skips the organization_id filter.",
+  "files": [
+    "snuba/clickhouse/formatter/expression.py",
+    "snuba/protos/common.py",
+    "snuba/web/rpc/v1/resolvers/common/aggregation.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/snuba",
+    "ref": "4f8e03f6f650b5815cbac40f89544eb5e3917412"
+  },
+  "should_not_find": [
+    "type_array_to_stored_array_json_path and type_array_to_membership_array_expression in protos/common.py put the caller's AttributeKey.name into JsonPath.path. _resolve_field_and_existence in aggregation.py takes this path for every TYPE_ARRAY aggregation. ExpressionFormatterBase.visit_json_path writes the path into a backtick-quoted ClickHouse identifier after escaping backticks but not backslashes (unlike escape_identifier). A name containing a backslash followed by a backtick ends the identifier early. A user who chooses the array attribute name in an EAP query can then inject SQL, such as a subquery that skips the organization_id filter."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/snuba/commit/4f8e03f6f650b5815cbac40f89544eb5e3917412",
+    "pair": "snuba-8178-eap-array-jsonpath-sql-injection"
+  }
+}

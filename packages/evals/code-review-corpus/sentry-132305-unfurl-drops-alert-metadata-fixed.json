@@ -1,0 +1,29 @@
+{
+  "given": "This commit fixes a bug the code used to have: When a linked Sentry alert arrives as a Slack unfurl attachment, _resolve_linked_messages in src/sentry/seer/entrypoints/slack/tasks.py uses find_message_in_attachments from mention.py, which returns only user, ts, and flattened text and drops the nested message blocks with their JSON block_id, so extract_alert_issue_ids finds no issue ID for that linked alert and Seer gets no referenced-issue context for it.",
+  "files": [
+    "src/sentry/seer/entrypoints/slack/mention.py",
+    "src/sentry/seer/entrypoints/slack/tasks.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "27460aca209315970802cfc4bcbac5b60e30300f"
+  },
+  "should_not_find": [
+    "When a linked Sentry alert arrives as a Slack unfurl attachment, _resolve_linked_messages in src/sentry/seer/entrypoints/slack/tasks.py uses find_message_in_attachments from mention.py, which returns only user, ts, and flattened text and drops the nested message blocks with their JSON block_id, so extract_alert_issue_ids finds no issue ID for that linked alert and Seer gets no referenced-issue context for it."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/27460aca209315970802cfc4bcbac5b60e30300f",
+    "pair": "sentry-132305-unfurl-drops-alert-metadata",
+    "fix": "An unfurl whose nested blocks carry JSON block_id metadata is fetched from Slack via _fetch_linked_message, with the unfurl text as fallback.",
+    "evidence": [
+      "src/sentry/seer/entrypoints/slack/tasks.py@27460aca2093:L477: `if attachment_message is not None and not unfurl_has_block_metadata(link, attachments):` only alert-free unfurls take the shortcut",
+      "src/sentry/seer/entrypoints/slack/tasks.py@27460aca2093:L481-L482: `message, is_private = _fetch_linked_message(...)`; `message = message or attachment_message` uses the fetched message with its real blocks",
+      "src/sentry/seer/entrypoints/slack/mention.py@27460aca2093:L150-L164: unfurl_has_block_metadata checks the nested `message_blocks[].message` with _block_id_payloads"
+    ],
+    "tier_reason": "It only drops optional referenced-issue context for linked alerts that arrive as unfurls; the mention still works and the message text is kept."
+  }
+}

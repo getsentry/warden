@@ -1,0 +1,23 @@
+{
+  "given": "sentry_patched_popen_init adds trace propagation env vars by rebuilding env with dict(x or os.environ) whenever propagation headers exist. When the app passes env={} to isolate a child process, the empty dict is falsy, so the child gets the parent's entire environment, secrets included.",
+  "files": [
+    "sentry_sdk/integrations/stdlib.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-python",
+    "ref": "31efa62c90e5b88c6c15b55f6908a25133d65958"
+  },
+  "should_find": [
+    {
+      "finding": "sentry_patched_popen_init adds trace propagation env vars by rebuilding env with dict(x or os.environ) whenever propagation headers exist. When the app passes env={} to isolate a child process, the empty dict is falsy, so the child gets the parent's entire environment, secrets included."
+    }
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-python/pull/3251",
+    "tier_reason": "Secrets reach the child process only when the app relied on env={} isolation."
+  }
+}

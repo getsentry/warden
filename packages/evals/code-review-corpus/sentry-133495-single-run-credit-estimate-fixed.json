@@ -1,0 +1,26 @@
+{
+  "given": "This commit fixes a bug the code used to have: trigger_autofix_feature checks credits with the whole-run AUTOFIX_SINGLE_RUN operation whenever a single run's stopping point is code_changes or open_pr, even when the run hands off to a coding agent or the organization has Seer coding disabled, so the run will write no code. Token-billed organizations with enough credits for root cause only are refused before the run starts.",
+  "files": [
+    "src/sentry/seer/autofix/feature/dispatch.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "2176aba0922ca024e361dc892aa0fa85ca370d48"
+  },
+  "should_not_find": [
+    "trigger_autofix_feature checks credits with the whole-run AUTOFIX_SINGLE_RUN operation whenever a single run's stopping point is code_changes or open_pr, even when the run hands off to a coding agent or the organization has Seer coding disabled, so the run will write no code. Token-billed organizations with enough credits for root cause only are refused before the run starts."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/2176aba0922ca024e361dc892aa0fa85ca370d48",
+    "pair": "sentry-133495-single-run-credit-estimate",
+    "fix": "hand_off and enable_coding are computed before the credit check, and AUTOFIX_SINGLE_RUN is used only when the single run will actually write code.",
+    "evidence": [
+      "src/sentry/seer/autofix/feature/dispatch.py@2176aba0922c:L410-L425: if single_run: hand_off = will_hand_off_to_coding_agent(...); enable_coding = ... and not hand_off and _org_allows_coding(group); operation = AUTOFIX_SINGLE_RUN if single_run and enable_coding else args.step.seer_operation"
+    ],
+    "tier_reason": "Only token-billed orgs with handoff or coding disabled whose credit balance sits between the root-cause and whole-run estimates are wrongly denied."
+  }
+}

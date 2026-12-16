@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { SkillDefinition } from '../config/schema.js';
 import type { EventContext, UsageStats } from '../types/index.js';
-import { runSkill } from './analyze.js';
+import { runSkill } from './reviewer/skill.js';
 import { getRuntime, type Runtime } from './runtimes/index.js';
 import { verifyFindings } from './verify.js';
 

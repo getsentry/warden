@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: UserSerializer.serialize returns every serialized user's full list of secondary email addresses (with verification state) no matter who is asking, so any endpoint that serializes another user without popping emails, such as organization user details, hands org members each other's private secondary emails",
+  "files": [
+    "src/sentry/users/api/serializers/user.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "58b51b430f0883cd5560eca37dbb7a8427e5a8c1"
+  },
+  "should_not_find": [
+    "UserSerializer.serialize returns every serialized user's full list of secondary email addresses (with verification state) no matter who is asking, so any endpoint that serializes another user without popping emails, such as organization user details, hands org members each other's private secondary emails"
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/58b51b430f0883cd5560eca37dbb7a8427e5a8c1",
+    "pair": "sentry-user-serializer-secondary-emails",
+    "fix": "user.py:180 secondary emails populated only for requesting user"
+  }
+}

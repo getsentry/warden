@@ -1,0 +1,23 @@
+{
+  "given": "The Expo config plugin withSentryPlugin accepts an authToken prop and writes it into the generated sentry.properties, but leaves it on the plugin props. Expo embeds the plugin config in the built app's manifest, so the Sentry auth token ships in the published application bundle where anyone who downloads the app can extract it.",
+  "files": [
+    "plugin/src/withSentry.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-react-native",
+    "ref": "8e8186ad188b2ba9af8eafd77c66b423c3512c8d"
+  },
+  "should_find": [
+    {
+      "finding": "The Expo config plugin withSentryPlugin accepts an authToken prop and writes it into the generated sentry.properties, but leaves it on the plugin props. Expo embeds the plugin config in the built app's manifest, so the Sentry auth token ships in the published application bundle where anyone who downloads the app can extract it."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-react-native/pull/3630",
+    "tier_reason": "Sentry auth token published inside distributed mobile app bundles."
+  }
+}

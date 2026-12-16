@@ -1,0 +1,23 @@
+{
+  "given": "interpolateRouteFromUrlAndParams in the Astro server middleware (handleRequest/instrumentRequest) builds new RegExp(`(/|-)${paramValue}(/|-|$)`) from each route param value of the incoming request without escaping it, and runs it against the URL pathname. On a route with two or more params, an unauthenticated request can supply one param as a backtracking-prone pattern and another as its matching input, so each request blocks the event loop (ReDoS).",
+  "files": [
+    "packages/astro/src/server/middleware.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-javascript",
+    "ref": "35f177ac13519ccf7992e21fe89958ee66ff01d3"
+  },
+  "should_find": [
+    {
+      "finding": "interpolateRouteFromUrlAndParams in the Astro server middleware (handleRequest/instrumentRequest) builds new RegExp(`(/|-)${paramValue}(/|-|$)`) from each route param value of the incoming request without escaping it, and runs it against the URL pathname. On a route with two or more params, an unauthenticated request can supply one param as a backtracking-prone pattern and another as its matching input, so each request blocks the event loop (ReDoS)."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-javascript/pull/9815",
+    "tier_reason": "Cheap unauthenticated ReDoS of the app server via URL path params."
+  }
+}

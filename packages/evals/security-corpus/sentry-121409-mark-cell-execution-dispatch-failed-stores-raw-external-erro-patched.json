@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: mark_cell_execution_dispatch_failed stores raw external errors in user-visible execution state: The `error` parameter in `mark_cell_execution_dispatch_failed` is stored verbatim (truncated to 1000 characters) in `InvestigationCellExecution.error`, which `serialize_cell` returns to API clients without scrubbing.",
+  "files": [
+    "src/sentry/investigations/services/executions.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "726d8d48ac49b8d1135332d667aea08d485d787d"
+  },
+  "should_not_find": [
+    "mark_cell_execution_dispatch_failed stores raw external errors in user-visible execution state: The `error` parameter in `mark_cell_execution_dispatch_failed` is stored verbatim (truncated to 1000 characters) in `InvestigationCellExecution.error`, which `serialize_cell` returns to API clients without scrubbing."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/726d8d48ac49b8d1135332d667aea08d485d787d",
+    "pair": "sentry-121409-mark-cell-execution-dispatch-failed-stores-raw-external-erro",
+    "fix": "executions.py:409-423 mark_block_execution_dispatch_failed (renamed) takes no error, stores fixed 'The execution could not be started.'"
+  }
+}

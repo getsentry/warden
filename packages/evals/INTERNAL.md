@@ -18,10 +18,54 @@ metadata, or the lockfile. Add the `run-evals` label to a same-repository PR to
 force a run when runtime or prompt changes need benchmark coverage. Fork PRs do
 not get eval secrets.
 
+Each CI run also uploads its results to [Sentry Evals](https://evals.sentry.dev)
+with `src/sentry-evals.ts`: `pnpm evals` as the `warden` dataset, the weekly
+security corpus as `warden-security-corpus`, and the weekly code-review corpus
+as `warden-code-review-corpus`. The upload needs the
+`SENTRY_EVALS_API_KEY` secret and is skipped without it.
+
+The judge also matches each finding to an expected bug. Findings that match
+none are counted as `unmatchedFindings` in the judge's metadata, with their
+titles, and uploaded as the `unmatched_findings` attribute. They are
+unverified: a false positive, or a real bug the scenario doesn't list. The
+upload also sends `WardenEvalJudge.precision`, the share of a case's findings
+that match an expected bug, as its own score so runs compare on it. Pass or
+fail still comes only from the judge score.
+
+Each finding also carries the agent turns of the hunk that produced it, as
+`findingTurns` in the case output, matched by file and line to the case's hunk
+traces. The judge copies the turns of the finding that met each `should_find`
+into `matchedFindingTurns`, and the upload sends the largest as the
+`matched_finding_turns` attribute, so Sentry Evals can compare turns across
+`tier` values such as `must_have` and `nice_to_have`.
+
+With `WARDEN_SENTRY_DSN` set, as in CI, each case also sends its spans to Sentry
+in the `evals` environment, as one trace and one conversation across all its
+hunks. The upload sends that conversation ID, so each case on Sentry Evals links
+to its agent trace in Sentry. `roach.json` keeps `.sentry.io` off the proxy.
+
+## Recordings
+
+Evals send model traffic through [Roach](https://github.com/getsentry/roach).
+`roach.json` names the model hosts (Anthropic, OpenRouter, OpenAI) and the
+request values that change between runs, such as temp repo paths. Roach
+replays a request when it has a recording for it, and sends it live and
+records it when it does not.
+
+- `ROACH_TOKEN` lets a run write recordings. CI sets it. Without it, a run only
+  replays, and a request with no recording fails its test.
+- Replay does not send the API key upstream, so any `WARDEN_<PROVIDER>_API_KEY`
+  value works for a full replay.
+- `ROACH_MODE=off` sends everything live and records nothing. Use it when you
+  change prompts or fixtures locally and have no token.
+- `ROACH_MODE=record` sends everything live and replaces the recordings.
+
 The raw Vitest eval command can exit non-zero when individual evals miss. CI
 still records the JSON report, publishes a vitest-evals job summary and workflow
-annotations for per-case reporting, and gates the workflow on the aggregate
-`Evaluation Results` baseline. The baseline is `0.75`.
+annotations for per-case reporting, and publishes the aggregate
+`Evaluation Results` check. At or above the `0.75` baseline the check is green;
+below it the check is neutral, and CI does not fail. Missing or empty results
+still fail.
 
 Individual misses are useful harness debt. For a verified real bug, write the
 expected `should_find` for the bug Warden should catch even if the current
@@ -99,6 +143,7 @@ Use full-pipeline evals to classify misses:
 Do not optimize by testing prompt text. Change behavior, then rerun the same
 eval slice.
 
-Eval suites use `skipIf` when `ANTHROPIC_API_KEY` is missing. Full-pipeline
+Eval suites use `skipIf` when neither `WARDEN_EVAL_MODEL` nor an Anthropic key
+is set (see `src/provider.ts`). Full-pipeline
 evals should always register the Warden judge, and verifier-only evals should
 always register the verifier verdict judge.

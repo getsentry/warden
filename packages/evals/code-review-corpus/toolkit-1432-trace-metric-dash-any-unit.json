@@ -1,0 +1,25 @@
+{
+  "given": "apps/games-api/src/leaderboard.ts queries the tracemetrics dataset with max(value,<metric>,distribution,-) for both the field and the sort. In getsentry/sentry, a unit argument of - is parsed as metric_unit None (ANY_UNIT), and TraceMetric.get_filter adds no unit condition in that case, so metrics emitted without a unit match.",
+  "files": [
+    "apps/games-api/src/leaderboard.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/toolkit",
+    "ref": "42831ed5c0490543d8d43f9e27a96f858a0bac51"
+  },
+  "should_not_find": [
+    "snake.score is emitted without a unit, which tracemetrics stores as none, but the leaderboard queries distribution,-, so the query does not read the emitted score series and the leaderboard is empty."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/toolkit/pull/1432#discussion_r4473642435",
+    "reason": "In Sentry trace metric aggregates the unit - means any unit and applies no unit filter, so it matches scores emitted with no unit.",
+    "evidence": [
+      "apps/games-api/src/leaderboard.ts@42831ed5c049:L21,L57-L70: SCORE_FIELD = max(value,${SNAKE_SCORE_METRIC},distribution,-), used as field and sort on the tracemetrics events query",
+      "getsentry/sentry src/sentry/search/eap/columns.py@6158c157f72c:L1058-L1076: extract_trace_metric_aggregate_arguments sets metric_unit None when the unit argument is \"-\"",
+      "getsentry/sentry src/sentry/search/eap/trace_metrics/types.py@6158c157f72c:L16-L17,L78-L89: ANY_UNIT = \"-\" means no unit filter is applied; get_filter adds a sentry.metric_unit condition only when metric_unit is not None and not ANY_UNIT"
+    ]
+  }
+}

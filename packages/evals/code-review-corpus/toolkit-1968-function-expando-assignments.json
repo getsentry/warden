@@ -1,0 +1,27 @@
+{
+  "given": "packages/cli/src/index.ts declares export function createSentrySDK(...) and then assigns createSentrySDK.getVersion = getVersion and createSentrySDK.getPath = getPath at top level. Since TypeScript 3.1, property assignments on a function declaration in the same scope are expando declarations that extend the function's type, so strict tsc accepts them without a namespace merge.",
+  "files": [
+    "packages/cli/src/index.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/toolkit",
+    "ref": "93f6f73971448dcc86842d0cb33e2acd19536432"
+  },
+  "should_not_find": [
+    "Assigning getVersion and getPath onto createSentrySDK without a namespace createSentrySDK declaration is TS2339 under strict tsc --noEmit, so pnpm typecheck fails."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/toolkit/pull/1968#discussion_r4475092988",
+    "reason": "TypeScript 3.1+ treats top-level property assignments on a function declaration as expando members, so no TS2339 is raised.",
+    "evidence": [
+      "packages/cli/src/index.ts@93f6f7397144:L56-L62: export function createSentrySDK(options?) is a function declaration",
+      "packages/cli/src/index.ts@93f6f7397144:L79-L80: createSentrySDK.getVersion = getVersion; createSentrySDK.getPath = getPath;",
+      "pnpm-workspace.yaml@93f6f7397144:L101: catalog typescript ^5.9.3; packages/cli/tsconfig.json has strict: true",
+      "Local repro: the same declaration plus assignments and a typed read of createSentrySDK.getVersion() with npx tsc@5.9.3 --strict --noEmit exits 0",
+      "CI on 93f6f7397144: sentry job step Typecheck project succeeded, https://github.com/getsentry/toolkit/actions/runs/41938757726/job/126953942190"
+    ]
+  }
+}

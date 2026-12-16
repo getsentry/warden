@@ -1,0 +1,28 @@
+{
+  "given": "This commit fixes a bug the code used to have: ProjectSerializer.get_attrs used only self.access and subclasses dropped kwargs, so access passed to serialize() was ignored and linked service accounts got hasAccess false.",
+  "files": [
+    "src/sentry/api/serializers/models/project.py",
+    "src/sentry/core/endpoints/project_details.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "cd0eaf5b7d0df2c574060642ae48af364b8daf66"
+  },
+  "should_not_find": [
+    "ProjectSerializer.get_attrs used only self.access and subclasses dropped kwargs, so access passed to serialize() was ignored and linked service accounts got hasAccess false."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/cd0eaf5b7d0df2c574060642ae48af364b8daf66",
+    "pair": "sentry-133251-serializer-ignores-serialize-access",
+    "fix": "get_attrs now prefers the serialize-time access kwarg over self.access, and every subclass forwards **kwargs to super().get_attrs.",
+    "tier_reason": "Every project details GET and PUT by a linked service account returns hasAccess false, a wrong permission field on the normal path this PR adds.",
+    "evidence": [
+      "Fix: src/sentry/api/serializers/models/project.py@cd0eaf5b7d0d:L527-L528 reads kwargs.get('access') first; L782, L821, L951, L1354 forward **kwargs",
+      "Buggy pair evidence: see sentry-133251-serializer-ignores-serialize-access.json"
+    ]
+  }
+}

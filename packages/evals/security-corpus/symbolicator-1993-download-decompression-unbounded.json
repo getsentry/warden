@@ -1,0 +1,24 @@
+{
+  "given": "maybe_decompress_file in download/compression.rs fully decompresses every downloaded file that starts with zstd, gzip, zlib, zip or cab magic into a temp file with no output limit. fetch_file calls it on every symbol-source download. A user-configured custom symbol server or a scraped source can serve a tiny compression bomb and fill the shared Symbolicator's disk.",
+  "files": [
+    "crates/symbolicator-service/src/download/compression.rs",
+    "crates/symbolicator-service/src/download/fetch_file.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/symbolicator",
+    "ref": "ac68afc76cbf1c760221571746a7bd93fd4caf38"
+  },
+  "should_find": [
+    {
+      "finding": "maybe_decompress_file in download/compression.rs fully decompresses every downloaded file that starts with zstd, gzip, zlib, zip or cab magic into a temp file with no output limit. fetch_file calls it on every symbol-source download. A user-configured custom symbol server or a scraped source can serve a tiny compression bomb and fill the shared Symbolicator's disk."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/symbolicator/pull/1993",
+    "tier_reason": "Attacker-served file causes cheap disk/CPU exhaustion on shared Symbolicator."
+  }
+}

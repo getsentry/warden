@@ -1,7 +1,20 @@
+minVersion: 3.11.1
 changelog:
   policy: auto
 preReleaseCommand: bash bin/bump-version.sh
 targets:
+  - name: npm
+    id: "@sentry/warden-plugin-api"
+    includeNames: /^sentry-warden-plugin-api-\d.*\.tgz$/
+    access: public
+  - name: npm
+    id: "@sentry/warden-plugin-security-review"
+    includeNames: /^sentry-warden-plugin-security-review-\d.*\.tgz$/
+    access: public
+  - name: npm
+    id: "@sentry/warden-plugin-code-review"
+    includeNames: /^sentry-warden-plugin-code-review-\d.*\.tgz$/
+    access: public
   - name: npm
     id: "@sentry/warden-service-api"
     includeNames: /^sentry-warden-service-api-\d.*\.tgz$/
@@ -12,3 +25,4 @@ targets:
     access: public
   - name: github
     tagPrefix: v
+    floatingTags: ['v{major}']

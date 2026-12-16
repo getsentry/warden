@@ -1,0 +1,70 @@
+---
+title: Slicing
+description: Configure how files are split for analysis.
+editUrl: false
+---
+
+By default, Warden analyzes each diff hunk separately. Slicing lets you skip
+files, review whole files, or merge nearby hunks for more context. The global
+scan policy runs before slicing; use `defaults.ignore.paths` to re-include
+built-in ignored files before assigning them a slicing mode.
+
+A hunk is what git gives you: one `@@` block of a diff. A slice is what Warden
+reviews in one go: one hunk, part of a big one, or nearby hunks joined
+together.
+
+This section used to be `[defaults.chunking]`, and `maxSliceSize` used to be
+`maxChunkSize`. Warden still reads the old names and warns that they are
+deprecated. A future release will stop reading them, so rename them now.
+Setting both the old and new name is an error.
+
+## File Pattern Modes
+
+| Mode | Behavior |
+| --- | --- |
+| `per-hunk` | Analyze each diff hunk separately. |
+| `whole-file` | Analyze the entire file as one slice. |
+| `skip` | Skip the file entirely. |
+
+## Coalescing
+
+<dl class="sentry-key-value-list">
+  <div>
+    <dt>
+      <code>enabled</code>
+      <span class="sentry-property-meta">boolean</span>
+    </dt>
+    <dd>Enable hunk coalescing. Default: <code>true</code>.</dd>
+  </div>
+  <div>
+    <dt>
+      <code>maxGapLines</code>
+      <span class="sentry-property-meta">number</span>
+    </dt>
+    <dd>Max lines between hunks to merge. Default: <code>30</code>.</dd>
+  </div>
+  <div>
+    <dt>
+      <code>maxSliceSize</code>
+      <span class="sentry-property-meta">number</span>
+    </dt>
+    <dd>Target max slice size in characters. Default: <code>8000</code>.</dd>
+  </div>
+</dl>
+
+```toml title="warden.toml"
+[defaults.slicing]
+
+[[defaults.slicing.filePatterns]]
+pattern = "**/migrations/*.sql"
+mode = "whole-file"
+
+[[defaults.slicing.filePatterns]]
+pattern = "**/snapshots/*.snap"
+mode = "whole-file"
+
+[defaults.slicing.coalesce]
+enabled = true
+maxGapLines = 50
+maxSliceSize = 10000
+```

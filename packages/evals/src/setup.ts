@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { config as dotenvConfig } from 'dotenv';
+import { afterAll } from 'vitest';
+import { flushSentry, initSentry } from '../../warden/src/sentry.js';
 import { bridgeWardenProviderApiKeyEnv } from '../../warden/src/utils/index.js';
 
 /**
@@ -25,3 +27,7 @@ function loadTestEnv(): void {
 
 loadTestEnv();
 bridgeWardenProviderApiKeyEnv();
+
+// WARDEN_SENTRY_DSN sends each case's agent trace to Sentry. See harness.ts.
+initSentry('evals');
+afterAll(() => flushSentry());

@@ -1,0 +1,32 @@
+{
+  "given": "LLM Calls (AgentsSpansTableContent in agentsTable.tsx) applies LLM_CALLS_DEFAULT_SEARCH through useCombinedQuery's parseAsString.withDefault, so the default only applies when the query URL param is missing. In overview.tsx, initialQuery is LLM_CALLS_DEFAULT_SEARCH on the spans tab and '' on other tabs, and onSearch unconditionally calls setSearchQuery(newQuery). SearchQueryBuilder syncs a changed initialQuery into its committed query and useOnChange then calls onSearch, so a tab switch writes query= and the default filter never comes back.",
+  "files": [
+    "static/app/views/explore/conversations/components/agentsTable.tsx",
+    "static/app/views/explore/conversations/overview.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "aa41c54f25ca950aaff9603cec02e1af47f10553"
+  },
+  "should_find": [
+    {
+      "finding": "Switching away from the LLM Calls tab changes the search builder's initialQuery from LLM_CALLS_DEFAULT_SEARCH to '', the builder commits that and calls onSearch, and onSearch writes query= to the URL, so returning to LLM Calls finds an empty (not missing) query param and the has:gen_ai.output.messages default filter is lost."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132679#discussion_r4710869743",
+    "fix": "https://github.com/getsentry/sentry/commit/9f5bac48c4cf6e13345dc1bb10995bcb297447e2",
+    "tier_reason": "Switching tabs is a normal path, and afterward the LLM Calls table silently drops its default has:gen_ai.output.messages filter and shows different rows.",
+    "evidence": [
+      "static/app/views/explore/conversations/components/agentsTable.tsx@aa41c54f25ca:L97: `useCombinedQuery(LLM_CALLS_SAVED_QUERY.query, LLM_CALLS_DEFAULT_SEARCH)`.",
+      "static/app/views/insights/pages/agents/hooks/useCombinedQuery.tsx@aa41c54f25ca:L15-L19: `useQueryState('query', parseAsString.withDefault(defaultQuery))`, then `if (!query)` returns the base query. The default applies only when the param is missing, so an empty string drops it.",
+      "static/app/views/explore/conversations/overview.tsx@aa41c54f25ca:L190-L198: `initialQuery: searchQuery ?? (activeTab === 'spans' ? LLM_CALLS_DEFAULT_SEARCH : '')`, and onSearch calls `setSearchQuery(newQuery)` for any valid query.",
+      "static/app/components/searchQueryBuilder/index.tsx@aa41c54f25ca:L363-L377: a changed initialQuery is dispatched as UPDATE_QUERY. static/app/components/searchQueryBuilder/hooks/useOnChange.tsx@aa41c54f25ca:L19 then calls handleSearch(committedQuery), which calls onSearch (hooks/useHandleSearch.tsx L114).",
+      "Fix https://github.com/getsentry/sentry/commit/9f5bac48c4cf6e13345dc1bb10995bcb297447e2: overview.tsx L196 `if (!queryIsValid || newQuery === initialQuery) return;`, plus an overview.spec.tsx test for LLM Calls → Traces → LLM Calls."
+    ]
+  }
+}

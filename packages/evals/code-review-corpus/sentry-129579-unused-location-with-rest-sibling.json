@@ -1,0 +1,26 @@
+{
+  "given": "EventsChart in static/app/components/charts/eventsChart.tsx destructures many props, including location, alongside a ...restProps rest element, and spreads restProps into child components. After switching forceChartType to useQueryState, location is no longer read, but it is still destructured only to keep it out of restProps. TypeScript's noUnusedLocals check does not report an unused binding in an object destructuring pattern that has a rest sibling, so this compiles cleanly.",
+  "files": [
+    "static/app/components/charts/eventsChart.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "1ccec1051f187dcc63c6c65282d34b04162eb71b"
+  },
+  "should_not_find": [
+    "The destructured location binding in EventsChart is unused after the switch to useQueryState, so tsc fails with TS6133 under noUnusedLocals and it should be renamed to _location."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/129579#discussion_r4760554696",
+    "reason": "TypeScript exempts object-destructured bindings that have a rest sibling (here ...restProps) from noUnusedLocals, so leaving location unread does not fail the typecheck.",
+    "evidence": [
+      "static/app/components/charts/eventsChart.tsx@1ccec1051f18:L440-L485: `const { api, organization, ..., location, ..., ...restProps } = props;` where location sits next to a rest element",
+      "static/app/components/charts/eventsChart.tsx@1ccec1051f18:L528,L533: `{...restProps}` is spread, so location is destructured only to exclude it",
+      "tsconfig.base.json@1ccec1051f18:L12: \"noUnusedLocals\": true",
+      "Local repro with tsc 5.9.3 --noUnusedLocals --strict: `const {a, location, ...rest} = props` reports nothing, while `const {a, location} = props` reports TS6133 for location"
+    ]
+  }
+}

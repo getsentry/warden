@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { RuntimeNameSchema, SeveritySchema, type Finding, type RuntimeName } from '@sentry/warden';
 
-/** Default model for eval skill execution and judging. */
+/** Default model for eval skill execution. */
 export const DEFAULT_EVAL_MODEL = 'claude-sonnet-4-6';
 
 /** Default runtime for eval skill execution. */
@@ -48,6 +48,24 @@ export const EvalScenarioNotesSchema = z.object({
 }).passthrough();
 
 /**
+ * A pinned commit of a real repository. When a scenario sets it, `files` are
+ * paths in that repository and Warden scans them inside a checkout of `ref`,
+ * so the agent can read the rest of the repository the way it does on a PR.
+ */
+export const EvalCheckoutSchema = z.object({
+  repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+  ref: z.string().regex(/^[0-9a-f]{40}$/),
+});
+export type EvalCheckout = z.infer<typeof EvalCheckoutSchema>;
+
+/**
+ * Case labels for slicing results, such as `{ tier: "must_have" }`. Reports
+ * group by them; they never change how a case runs or is judged.
+ */
+export const EvalScenarioMetadataSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
+export type EvalScenarioMetadata = z.infer<typeof EvalScenarioMetadataSchema>;
+
+/**
  * A single eval scenario within a YAML eval file or standalone JSON file.
  */
 export const EvalScenarioSchema = z.object({
@@ -55,18 +73,25 @@ export const EvalScenarioSchema = z.object({
   name: z.string(),
   /** What this eval tests (BDD "given" / description) */
   given: z.string(),
-  /** Fixture files to use, relative to the eval package root */
+  /** Fixture files to use, relative to the eval package root (or to the checkout, with `checkout`) */
   files: z.array(z.string()).min(1),
+  /** Scan `files` inside a checkout of this commit instead of copying fixtures */
+  checkout: EvalCheckoutSchema.optional(),
   /** Supporting fixture files copied into the eval repo without being part of the diff */
   supporting_files: z.array(z.string()).default([]),
   /** Model override for this specific scenario */
   model: z.string().optional(),
   /** Runtime override for this specific scenario */
   runtime: RuntimeNameSchema.optional(),
-  /** What Warden should find (BDD "then") */
-  should_find: z.array(ShouldFindSchema).min(1),
+  /**
+   * What Warden should find (BDD "then"). Empty only in a negative control,
+   * such as fixed code, which sets should_not_find instead.
+   */
+  should_find: z.array(ShouldFindSchema).default([]),
   /** What Warden should NOT report (precision assertions) */
   should_not_find: z.array(z.string()).default([]),
+  /** Labels for slicing results */
+  metadata: EvalScenarioMetadataSchema.default({}),
   /** Optional maintainer-only provenance, ignored by eval execution */
   notes: EvalScenarioNotesSchema.optional(),
 });
@@ -122,8 +147,10 @@ export interface EvalMeta {
   given: string;
   /** Resolved absolute path to the skill file */
   skillPath: string;
-  /** Resolved absolute paths to fixture files */
+  /** Resolved absolute paths to fixture files, or repository paths with `checkout` */
   filePaths: string[];
+  /** Commit to check out and scan `filePaths` in, instead of copying fixtures */
+  checkout?: EvalCheckout;
   /** Resolved absolute paths to supporting files copied before the eval diff */
   supportingFilePaths?: string[];
   /** Model to use for skill execution */
@@ -134,6 +161,8 @@ export interface EvalMeta {
   should_find: ShouldFind[];
   /** What Warden should NOT report */
   should_not_find: string[];
+  /** Labels for slicing results */
+  metadata?: EvalScenarioMetadata;
 }
 
 /**
@@ -163,11 +192,24 @@ export const AntiExpectationVerdictSchema = z.object({
 export type AntiExpectationVerdict = z.infer<typeof AntiExpectationVerdictSchema>;
 
 /**
+ * Judge verdict for a single agent finding.
+ */
+export const FindingVerdictSchema = z.object({
+  /** The should_find assertion this finding describes, or null when it matches none */
+  matchedExpectationIndex: z.number().int().nonnegative().nullable(),
+  /** Brief reasoning from the judge */
+  reasoning: z.string(),
+});
+export type FindingVerdict = z.infer<typeof FindingVerdictSchema>;
+
+/**
  * Complete judge response for an eval.
  */
 export const JudgeResponseSchema = z.object({
   expectations: z.array(ExpectationVerdictSchema),
   antiExpectations: z.array(AntiExpectationVerdictSchema),
+  /** One verdict per agent finding, in order. Empty when the judge gave none. */
+  findings: z.array(FindingVerdictSchema).default([]),
 });
 export type JudgeResponse = z.infer<typeof JudgeResponseSchema>;
 

@@ -4,7 +4,10 @@ import {
   AuxiliaryUsageAttributionMapSchema,
   AuxiliaryUsageMapSchema,
   FindingSchema,
+  GateScopeSchema,
   GitHubEventTypeSchema,
+  HunkGateSchema,
+  IncrementalReviewSchema,
   LocationSchema,
   SeverityThresholdSchema,
   SkillErrorSchema,
@@ -124,6 +127,10 @@ const ReplaySkillReportSchema = z.object({
   auxiliaryUsageAttribution: AuxiliaryUsageAttributionMapSchema.optional(),
   model: z.string().optional(),
   runtime: z.string().optional(),
+  /** Replayed so report mode keeps push-scoped skills out of stale-comment resolution. */
+  hunkGate: HunkGateSchema.optional(),
+  incremental: IncrementalReviewSchema.optional(),
+  gateScope: GateScopeSchema.optional(),
 });
 
 export const TriggerRunResultSchema = z.discriminatedUnion('status', [
@@ -357,6 +364,9 @@ function serializeReplayReport(report: SkillReport): z.infer<typeof ReplaySkillR
     auxiliaryUsageAttribution: report.auxiliaryUsageAttribution,
     model: report.model,
     runtime: report.runtime,
+    hunkGate: report.hunkGate,
+    incremental: report.incremental,
+    gateScope: report.gateScope,
   };
 }
 

@@ -1,0 +1,33 @@
+{
+  "given": "global.tsx now styles body.theme-dark and body.theme-system with var(--scraps-background-primary) and var(--scraps-content-primary). Those variables only take dark values under [data-color-scheme='dark'] or [data-color-scheme='system'] on <html>. SentryPictureInPictureProvider in pictureInPicture.tsx renders GlobalStyles into the PiP document but its initializeWindow and observer copy only body.className, so the PiP <html> has no data-color-scheme and the body gets light colors under a theme-dark class.",
+  "files": [
+    "static/app/styles/global.tsx",
+    "static/app/scrapsProviders/pictureInPicture.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "e279978cfb7ae166ad3e9500156a96309e7e1ddb"
+  },
+  "should_find": [
+    {
+      "finding": "The Picture-in-Picture window copies only document.body.className from the main document, not the data-color-scheme and data-theme-dark attributes on <html>, so the body.theme-dark rule in GlobalStyles reads Scraps variables that resolve to their light :root values and the PiP body renders light behind dark content."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/131865#discussion_r4743600368",
+    "fix": "https://github.com/getsentry/sentry/commit/5d8d849d44a8b2f16b55f5cbf250af29e92f3b9b",
+    "evidence": [
+      "static/app/styles/global.tsx@e279978cfb7a:L177-182: `body.theme-dark, body.theme-system { background: var(--scraps-background-primary); color: var(--scraps-content-primary); }`",
+      "static/packages/scraps/src/theme/variables.css@e279978cfb7a:L8, L71, L339: light values sit on `:root`; dark values need `[data-color-scheme='system']` or `[data-color-scheme='dark']`",
+      "static/app/components/themeAndStyleProvider.tsx@e279978cfb7a:L49: only the main document gets `document.documentElement.dataset.colorScheme = colorScheme`",
+      "static/app/scrapsProviders/pictureInPicture.tsx@e279978cfb7a:L9-10 and L31-39: the PiP window copies only `document.body.className`, and the observer only watches the body class; L42 renders GlobalStyles into the PiP document",
+      "Trigger: static/packages/scraps/src/pictureInPicture/pictureInPicture.tsx@e279978cfb7a:L94-104, L175-184: opening PiP calls copyStyles, which inlines the main stylesheets, including theme.css, into the new window, so the variables resolve against a PiP <html> with no data-color-scheme; the provider is mounted in static/app/views/organizationLayout/index.tsx@e279978cfb7a:L60",
+      "Fix static/app/scrapsProviders/pictureInPicture.tsx@5d8d849d44a8:L10-20, L49: ROOT_THEME_ATTRIBUTES ['data-color-scheme', 'data-theme-dark'] are copied with setAttribute and observed with `attributeFilter: ROOT_THEME_ATTRIBUTES`"
+    ],
+    "tier_reason": "It only affects the popped-out Picture-in-Picture window under a dark color scheme, a narrow surface."
+  }
+}

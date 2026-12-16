@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: _claimed_typed_dict_deprecation compared the whole deprecated field, so a nested TypedDict's omission or deprecation inside it left the parent's deprecated: true unclaimed and failed the guard.",
+  "files": [
+    "src/sentry/apidocs/omission_guard.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "445e5658f46aa4097f00902e3479d32530c036eb"
+  },
+  "should_not_find": [
+    "_claimed_typed_dict_deprecation compares the whole deprecated TypedDict field with _marked_deprecated, so when the field's nested TypedDict omits or deprecates its own fields, the parent's deprecated: true difference is not claimed and the guard raises OmissionError for a valid schema."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/445e5658f46aa4097f00902e3479d32530c036eb",
+    "pair": "sentry-133075-nested-typeddict-change-under-deprecated-field",
+    "fix": "_claimed_typed_dict_deprecation now claims only the field's own deprecated leaf (old absent, new True) and leaves changes inside the field to the nested TypedDict's pointer.",
+    "tier_reason": "It only fails the docs build when a deprecated TypedDict field's own type also declares omissions or deprecations, a narrow schema shape that would surface as a CI build error rather than wrong user-facing output.",
+    "evidence": [
+      "Fix src/sentry/apidocs/omission_guard.py@445e5658f46a:L257-L269: it claims only `inner[2] == \"deprecated\" and old is _ABSENT and new is True`",
+      "Buggy version: see sentry-133075-nested-typeddict-change-under-deprecated-field.json evidence"
+    ]
+  }
+}

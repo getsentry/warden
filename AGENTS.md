@@ -39,6 +39,8 @@ packages/
 │       └── examples/  # Example configurations
 ├── docs/              # Astro docs site (warden-docs), deployed via Vercel
 ├── evals/             # Private eval package: runner, scenarios, fixtures, test skills
+├── warden-plugin-api/       # @sentry/warden-plugin-api: plugin contract and defineWardenPlugin
+├── warden-plugin-<name>/    # @sentry/warden-plugin-<name>: first-party plugins (skills plus hooks)
 ```
 
 ## Key Conventions
@@ -47,6 +49,7 @@ packages/
 - Zod for runtime validation
 - ESM modules (`"type": "module"`)
 - Vitest for testing
+- `REVIEW_SOURCES_HASH` in `packages/warden/src/action/review-sources.ts` is part of every incremental fingerprint. `review-sources.test.ts` fails when files under `REVIEW_SOURCE_PATHS` (prompts, analysis, verification, ignore lists, runtime defaults, built-in skills, bundled plugins) change; set it to the value the test prints. Bump `REVIEW_EPOCH` in `packages/warden/src/action/incremental.ts` for review changes outside those paths, such as file fingerprints or the baseline format. Either one resets incremental baselines on every open PR.
 
 ## TypeScript Exports
 
@@ -73,7 +76,7 @@ Use `/testing-guidelines` when writing tests. Key principles:
 
 ## Build & Dist
 
-All of `dist/` is gitignored. The ncc action bundle (`dist/action/`) is built and committed to release tags only by the `update-major-tag` workflow. Never commit build artifacts to main.
+The ncc action bundle (`dist/action/`) is committed so every commit and release tag can run as an Action. On same-repo PRs, `action-dist.yml` rebuilds it and `commit-action-dist.yml` commits it back. On fork PRs, run `pnpm build:action` and commit `dist/action/`. CI fails when it is stale. The rest of `dist/` is gitignored. Craft moves `v0` to each stable release commit (`floatingTags`) and skips `v0` when it looks up versions. See `specs/release-process.md`.
 
 ## Verifying Changes
 

@@ -6,19 +6,21 @@
   "scripts": {
     "cli": "pnpm --filter @sentry/warden cli",
     "clean:dist": "rm -rf dist packages/*/dist",
-    "build": "pnpm --filter @sentry/warden-service-api build && pnpm --filter @sentry/warden-service build && pnpm --filter warden-service-app build && pnpm --filter @sentry/warden build",
+    "build": "pnpm --filter @sentry/warden-plugin-api build && pnpm --filter @sentry/warden-plugin-security-review build && pnpm --filter @sentry/warden-plugin-code-review build && pnpm --filter @sentry/warden-service-api build && pnpm --filter @sentry/warden-service build && pnpm --filter warden-service-app build && pnpm --filter @sentry/warden build",
     "build:action": "pnpm --filter @sentry/warden build:action",
     "dev": "pnpm --filter @sentry/warden dev",
     "lint": "oxlint . && pnpm --filter warden-service-app lint:types",
     "lint:fix": "oxlint --fix . && pnpm --filter warden-service-app lint:types",
-    "test": "pnpm --filter @sentry/warden-service-api test && pnpm --filter @sentry/warden-service test && pnpm --filter warden-service-app test && pnpm --filter @sentry/warden test && pnpm test:sweep-scripts",
+    "test": "pnpm --filter @sentry/warden-plugin-api test && pnpm --filter @sentry/warden-plugin-security-review test && pnpm --filter @sentry/warden-plugin-code-review test && pnpm --filter @sentry/warden-service-api test && pnpm --filter @sentry/warden-service test && pnpm --filter warden-service-app test && pnpm --filter @sentry/warden test && pnpm test:sweep-scripts",
     "test:sweep-scripts": "python3 -B -m unittest discover -s skills/warden-sweep/scripts -p '*_test.py'",
     "test:coverage": "pnpm --filter @sentry/warden test:coverage",
     "test:watch": "pnpm --filter @sentry/warden test:watch",
     "test:examples": "pnpm --filter @sentry/warden test:examples",
     "evals": "pnpm -C packages/evals evals",
     "evals:scaffold": "pnpm -C packages/evals scaffold",
-    "typecheck": "pnpm --filter @sentry/warden-service-api build && pnpm --filter @sentry/warden-service build && pnpm --filter warden-service-app typecheck && pnpm --filter @sentry/warden typecheck && pnpm -C packages/evals typecheck",
+    "evals:security": "pnpm -C packages/evals evals:security",
+    "evals:code-review": "pnpm -C packages/evals evals:code-review",
+    "typecheck": "pnpm --filter @sentry/warden-plugin-api build && pnpm --filter @sentry/warden-plugin-security-review build && pnpm --filter @sentry/warden-plugin-code-review build && pnpm --filter @sentry/warden-service-api build && pnpm --filter @sentry/warden-service build && pnpm --filter warden-service-app typecheck && pnpm --filter @sentry/warden typecheck && pnpm -C packages/evals typecheck",
     "generate:jsonl-schema": "pnpm --filter @sentry/warden generate:jsonl-schema",
     "docs": "pnpm --filter warden-docs dev",
     "docs:check": "pnpm -C packages/docs check",
@@ -64,7 +66,7 @@
     "simple-git-hooks": "^2.13.1",
     "tsx": "^4.23.12",
     "typescript": "^6.0.3",
-    "vite": "^8.2.2",
+    "vite": "^8.2.4",
     "vitest": "^4.1.11"
   },
   "engines": {
@@ -73,11 +75,6 @@
   "pnpm": {
     "overrides": {
       "@esbuild-kit/core-utils>esbuild": "0.25.12",
-      "@vercel/fun>@tootallnate/once": "2.0.1",
-      "@vercel/fun>tar": "7.5.22",
-      "@vercel/python-analysis>js-yaml": "4.3.2",
-      "@vercel/python-analysis>minimatch": "10.2.5",
-      "@vercel/static-config>ajv": "8.18.0",
       "brace-expansion@<1.1.21": "1.1.21",
       "brace-expansion@>=4.0.0 <5.0.12": "5.0.12",
       "devalue@<5.9.3": "5.9.3",
@@ -93,6 +90,7 @@
       "undici@5.28.4": "6.28.1",
       "undici@5.29.0": "6.28.1",
       "undici@>=8.0.0 <8.10.2": "8.10.2",
+      "zod@>=4.0.0 <4.6.6": "4.6.7",
       "react": "19.2.6",
       "react-dom": "19.2.6"
     }

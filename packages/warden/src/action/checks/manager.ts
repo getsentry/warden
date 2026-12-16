@@ -23,6 +23,8 @@ export {
   updateSkillCheck,
   failSkillCheck,
   createFailedSkillCheck,
+  isBaselineConclusion,
+  markSkillCheckBaseline,
   aggregateSeverityCounts,
   determineConclusion,
 } from '../../output/github-checks.js';
@@ -34,6 +36,7 @@ export type {
   CreateCheckResult,
   CoreCheckSummaryData,
   CheckConclusion,
+  CheckRunOutput,
 } from '../../output/github-checks.js';
 
 // -----------------------------------------------------------------------------

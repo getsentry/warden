@@ -5,7 +5,7 @@ import {
   APIConnectionError,
   APIConnectionTimeoutError,
 } from '@anthropic-ai/sdk';
-import type { ErrorCode, HunkFailure } from '../types/index.js';
+import type { ErrorCode, HunkFailure, HunkTrace } from '../types/index.js';
 import { InvalidPiModelSelectorError } from './runtimes/model-selectors.js';
 import type { RuntimeName, SkillRunStatus } from './runtimes/types.js';
 
@@ -26,12 +26,15 @@ export class SkillRunnerError extends Error {
   providerContext?: ProviderErrorContext;
   /** Per-hunk diagnostics safe to surface in execution failure reports. */
   hunkFailures?: HunkFailure[];
-  constructor(message: string, options?: { cause?: unknown; code?: ErrorCode; providerContext?: ProviderErrorContext; hunkFailures?: HunkFailure[] }) {
+  /** Per-hunk runtime traces, set only when the run captured them. */
+  traces?: HunkTrace[];
+  constructor(message: string, options?: { cause?: unknown; code?: ErrorCode; providerContext?: ProviderErrorContext; hunkFailures?: HunkFailure[]; traces?: HunkTrace[] }) {
     super(message, options);
     this.name = 'SkillRunnerError';
     if (options?.code) this.code = options.code;
     if (options?.providerContext) this.providerContext = options.providerContext;
     if (options?.hunkFailures) this.hunkFailures = options.hunkFailures;
+    if (options?.traces) this.traces = options.traces;
   }
 }
 
@@ -73,6 +76,23 @@ const AUTH_ERROR_PATTERNS = [
  */
 export function isAuthenticationErrorMessage(message: string): boolean {
   return AUTH_ERROR_PATTERNS.some((pattern) => new RegExp(pattern, 'i').test(message));
+}
+
+const PROVIDER_UNAVAILABLE_PATTERNS = [
+  /^(429|5\d\d)\b/,
+  /overloaded/i,
+  /rate.?limit/i,
+  /connection error/i,
+  /timed? out|timeout/i,
+  /\b(ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT)\b/,
+];
+
+/**
+ * Check if an error message from a model call means the provider is busy,
+ * down, or unreachable, so the call may work later.
+ */
+export function isProviderUnavailableMessage(message: string): boolean {
+  return PROVIDER_UNAVAILABLE_PATTERNS.some((pattern) => pattern.test(message));
 }
 
 /** User-friendly error message for authentication failures (Claude runtime) */
@@ -121,11 +141,21 @@ export class WardenAuthenticationError extends Error {
   }
 }
 
+/** A runtime run that ended with `provider_error` instead of throwing. Thrown so the hunk retries. */
+export class ProviderResultError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProviderResultError';
+  }
+}
+
 /**
  * Check if an error is retryable.
- * Retries on: rate limits (429), server errors (5xx), connection errors, timeouts.
+ * Retries on: rate limits (429), server errors (5xx), connection errors, timeouts,
+ * and runtime results that reported a provider error.
  */
 export function isRetryableError(error: unknown): boolean {
+  if (error instanceof ProviderResultError) return true;
   if (error instanceof RateLimitError) return true;
   if (error instanceof InternalServerError) return true;
   if (error instanceof APIConnectionError) return true;

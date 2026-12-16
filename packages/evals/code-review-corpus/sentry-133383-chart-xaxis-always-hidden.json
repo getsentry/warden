@@ -1,0 +1,28 @@
+{
+  "given": "The insights Chart in static/app/views/insights/common/components/chart.tsx now always builds an xAxis with show: false. Before this commit it did so only when disableXAxis was set, and its only two callers, PerformanceScoreListWidget and MobileReleaseComparisonListWidget, both passed disableXAxis. This commit removes the prop from both callers at the same time, so they render the same hidden x-axis as before.",
+  "files": [
+    "static/app/views/insights/common/components/chart.tsx",
+    "static/app/views/performance/landing/widgets/widgets/performanceScoreListWidget.tsx",
+    "static/app/views/performance/landing/widgets/widgets/mobileReleaseComparisonListWidget.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "fd818240a17f83736a0a4cd26bfc83a251915468"
+  },
+  "should_not_find": [
+    "Hardcoding xAxis show: false in the insights Chart hides the time axis for PerformanceScoreListWidget and MobileReleaseComparisonListWidget, which previously did not pass disableXAxis and showed the default x-axis."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133383#discussion_r4785101587",
+    "reason": "Both widgets, the only renderers of the insights Chart, passed disableXAxis before this commit (the diff removes that prop from each), so the x-axis was already hidden for them.",
+    "evidence": [
+      "static/app/views/insights/common/components/chart.tsx@fd818240a17f:L264-L268: xAxis is always {show: false, axisLabel: {show: true, margin: 0}, axisLine: {show: false}}",
+      "static/app/views/insights/common/components/chart.tsx@172de7f3fa05 (parent):L355: `const xAxis: XAXisOption = disableXAxis ? ...`",
+      "static/app/views/performance/landing/widgets/widgets/performanceScoreListWidget.tsx@172de7f3fa05:L69-L78 and mobileReleaseComparisonListWidget.tsx@172de7f3fa05:L273-L286: both `<Chart ... disableXAxis` before this commit, which removes the prop in the same diff",
+      "At fd818240a17f, only those two files import Chart from 'sentry/views/insights/common/components/chart'; other importers take only ChartType/isChartType/ChartRenderingContext"
+    ]
+  }
+}

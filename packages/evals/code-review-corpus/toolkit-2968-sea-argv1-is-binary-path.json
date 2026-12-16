@@ -1,0 +1,27 @@
+{
+  "given": "packages/cli/src/bin.ts calls runsAsSentryCli(process.argv0, process.execPath, process.argv[1] ?? \"\"), which matches when any basename is sentry-cli. The CLI ships as a Node 24 single executable application, and Node's SEA startup repeats argv[0] at argv[1], so in the binary process.argv[1] is the binary path and user arguments start at argv[2].",
+  "files": [
+    "packages/cli/src/bin.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/toolkit",
+    "ref": "2e7d0eb7b73cbf85344f6f4e11fc5d74ab7850c7"
+  },
+  "should_not_find": [
+    "In the standalone SEA binary, process.argv[1] is the first user argument, so sentry sentry-cli makes runsAsSentryCli match, print the rename message, and exit 1 instead of running the CLI."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/toolkit/pull/2968#discussion_r4827052226",
+    "reason": "Node SEA inserts the executable path at argv[1], so a first user argument of sentry-cli lands in argv[2] and is never passed to runsAsSentryCli.",
+    "evidence": [
+      "packages/cli/src/bin.ts@2e7d0eb7b73c:L29-L34: runsAsSentryCli(process.argv0, process.execPath, process.argv[1] ?? \"\"), and the next branch reads the first user argument from process.argv[2]",
+      "packages/cli/script/build.ts@2e7d0eb7b73c:L88: NODE_VERSION = \"24\" for the Node SEA binaries",
+      "nodejs/node v24.11.0 src/node_sea.cc:L312-L370: FixupArgsForSEA, 'Repeats argv[0] at position 1 on argv as a replacement for the missing entry point file path'",
+      "packages/cli/test/e2e/sentry-cli-rename.test.ts@2e7d0eb7b73c:L72-L76: run([\"sentry-cli\"]) must not print the rename message",
+      "CI on 2e7d0eb7b73c: Run E2E tests on Node 24 with SENTRY_CLI_BINARY=dist-bin/sentry-linux-x64 (.github/workflows/test.yml:L235-L241) passed 'runs as sentry when the first argument is sentry-cli', https://github.com/getsentry/toolkit/actions/runs/47844533597/job/146716931082"
+    ]
+  }
+}

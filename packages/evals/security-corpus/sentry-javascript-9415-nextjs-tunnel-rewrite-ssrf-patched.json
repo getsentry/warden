@@ -1,0 +1,21 @@
+{
+  "given": "This commit fixes a bug the code used to have: setUpTunnelRewriteRules in withSentryConfig.ts captures the tunnel route's o and p query values with the unrestricted patterns (?<orgid>.*) and (?<projectid>.*) and puts them into the rewrite destination https://o:orgid.ingest.sentry.io/api/:projectid/envelope/. An unauthenticated request whose o value holds URL syntax (for example @host/ or a host suffix ending in # or ?) makes the Next.js server proxy the request to a host the attacker chooses and return the response (SSRF).",
+  "files": [
+    "packages/nextjs/src/config/withSentryConfig.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-javascript",
+    "ref": "ddbda3c02c35aba8c5235e0cf07fc5bf656f81be"
+  },
+  "should_not_find": [
+    "setUpTunnelRewriteRules in withSentryConfig.ts captures the tunnel route's o and p query values with the unrestricted patterns (?<orgid>.*) and (?<projectid>.*) and puts them into the rewrite destination https://o:orgid.ingest.sentry.io/api/:projectid/envelope/. An unauthenticated request whose o value holds URL syntax (for example @host/ or a host suffix ending in # or ?) makes the Next.js server proxy the request to a host the attacker chooses and return the response (SSRF)."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-javascript/commit/ddbda3c02c35aba8c5235e0cf07fc5bf656f81be",
+    "pair": "sentry-javascript-9415-nextjs-tunnel-rewrite-ssrf"
+  }
+}

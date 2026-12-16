@@ -1,8 +1,8 @@
 /**
  * Hunk coalescing and splitting - manages hunk sizes for LLM analysis.
  *
- * - splitLargeHunks: Breaks large hunks into smaller chunks at logical breakpoints
- * - coalesceHunks: Merges nearby small hunks into fewer, larger chunks
+ * - splitLargeHunks: Breaks large hunks into smaller slices at logical breakpoints
+ * - coalesceHunks: Merges nearby small hunks into fewer, larger slices
  *
  * Pipeline: parsePatch() → splitLargeHunks() → coalesceHunks() → expandDiffContext()
  */
@@ -12,8 +12,8 @@ import type { DiffHunk } from './parser.js';
 /** Default maximum gap in lines between hunks to merge */
 export const DEFAULT_MAX_GAP_LINES = 30;
 
-/** Default maximum chunk size in characters */
-export const DEFAULT_MAX_CHUNK_SIZE = 8000;
+/** Default maximum slice size in characters */
+export const DEFAULT_MAX_SLICE_SIZE = 8000;
 
 /**
  * Options for coalescing hunks.
@@ -21,8 +21,8 @@ export const DEFAULT_MAX_CHUNK_SIZE = 8000;
 export interface CoalesceOptions {
   /** Max lines gap between hunks to merge (default: 30) */
   maxGapLines?: number;
-  /** Target max size per chunk in characters (default: 8000) */
-  maxChunkSize?: number;
+  /** Target max size per slice in characters (default: 8000) */
+  maxSliceSize?: number;
 }
 
 /**
@@ -68,27 +68,27 @@ function calculateGap(a: DiffHunk, b: DiffHunk): number {
 }
 
 /**
- * Coalesce hunks that are close together into larger chunks.
+ * Coalesce hunks that are close together into larger slices.
  *
  * This reduces the number of LLM API calls by merging nearby hunks,
- * while respecting size limits to keep chunks manageable.
+ * while respecting size limits to keep slices manageable.
  *
  * @param hunks - Array of hunks to coalesce
- * @param options - Coalescing options (maxGapLines, maxChunkSize)
+ * @param options - Coalescing options (maxGapLines, maxSliceSize)
  * @returns Array of coalesced hunks (may be smaller than input)
  *
  * Algorithm:
  * 1. Sort hunks by start line
  * 2. For each hunk, check if it can be merged with the previous:
  *    - Gap between hunks <= maxGapLines
- *    - Combined size <= maxChunkSize
- * 3. If both conditions are met, merge; otherwise start a new chunk
+ *    - Combined size <= maxSliceSize
+ * 3. If both conditions are met, merge; otherwise start a new slice
  */
 export function coalesceHunks(
   hunks: DiffHunk[],
   options: CoalesceOptions = {}
 ): DiffHunk[] {
-  const { maxGapLines = DEFAULT_MAX_GAP_LINES, maxChunkSize = DEFAULT_MAX_CHUNK_SIZE } = options;
+  const { maxGapLines = DEFAULT_MAX_GAP_LINES, maxSliceSize = DEFAULT_MAX_SLICE_SIZE } = options;
 
   // Nothing to coalesce with 0 or 1 hunks
   if (hunks.length <= 1) {
@@ -108,16 +108,16 @@ export function coalesceHunks(
     const combinedSize = current.content.length + next.content.length;
 
     // Merge if: close enough AND combined size under limit
-    if (gap <= maxGapLines && combinedSize <= maxChunkSize) {
+    if (gap <= maxGapLines && combinedSize <= maxSliceSize) {
       current = mergeHunks(current, next);
     } else {
-      // Can't merge - save current and start a new chunk
+      // Can't merge - save current and start a new slice
       result.push(current);
       current = next;
     }
   }
 
-  // Don't forget the last chunk
+  // Don't forget the last slice
   result.push(current);
 
   return result;
@@ -140,8 +140,8 @@ export function wouldCoalesceReduce(
  * Options for splitting large hunks.
  */
 export interface SplitOptions {
-  /** Target max size per chunk in characters (default: 8000) */
-  maxChunkSize?: number;
+  /** Target max size per slice in characters (default: 8000) */
+  maxSliceSize?: number;
 }
 
 /**
@@ -177,7 +177,7 @@ const LOGICAL_BREAKPOINT_PATTERNS = [
  */
 function getBreakpointPriority(line: string): number {
   // Match source syntax, not the unified-diff marker. File scans use '+' on
-  // every line, including the blank lines that should separate chunks.
+  // every line, including the blank lines that should separate slices.
   const source = /^[ +-]/.test(line) ? line.slice(1) : line;
   const index = LOGICAL_BREAKPOINT_PATTERNS.findIndex((pattern) => pattern.test(source));
   return index;
@@ -199,7 +199,7 @@ function findBestSplitPoint(
   endIdx: number,
   targetIdx: number
 ): number {
-  // Search window: look within 20% of chunk size from target
+  // Search window: look within 20% of slice size from target
   const windowSize = Math.max(10, Math.floor((targetIdx - startIdx) * 0.2));
   const searchStart = Math.max(startIdx + 1, targetIdx - windowSize);
   const searchEnd = Math.min(endIdx - 1, targetIdx + windowSize);
@@ -273,15 +273,15 @@ function createSubHunk(
 }
 
 /**
- * Split a single large hunk into smaller chunks.
+ * Split a single large hunk into smaller slices.
  *
  * @param hunk - The hunk to split
- * @param maxChunkSize - Maximum size in characters per chunk
+ * @param maxSliceSize - Maximum size in characters per slice
  * @returns Array of smaller hunks (may be single element if no split needed)
  */
-function splitHunk(hunk: DiffHunk, maxChunkSize: number): DiffHunk[] {
+function splitHunk(hunk: DiffHunk, maxSliceSize: number): DiffHunk[] {
   // If hunk is small enough, return as-is
-  if (hunk.content.length <= maxChunkSize) {
+  if (hunk.content.length <= maxSliceSize) {
     return [hunk];
   }
 
@@ -290,18 +290,18 @@ function splitHunk(hunk: DiffHunk, maxChunkSize: number): DiffHunk[] {
   let currentStart = 0;
 
   while (currentStart < lines.length) {
-    // Estimate how many lines fit in maxChunkSize
+    // Estimate how many lines fit in maxSliceSize
     // Use average line length as a rough guide
     const avgLineLength = hunk.content.length / Math.max(1, lines.length);
-    const estimatedLines = Math.floor(maxChunkSize / avgLineLength);
+    const estimatedLines = Math.floor(maxSliceSize / avgLineLength);
     const targetEnd = Math.min(currentStart + estimatedLines, lines.length);
 
     // Calculate remaining content size
     const remainingLines = lines.slice(currentStart);
     const remainingSize = remainingLines.join('\n').length;
 
-    // If remaining content fits in maxChunkSize, take it all
-    if (remainingSize <= maxChunkSize) {
+    // If remaining content fits in maxSliceSize, take it all
+    if (remainingSize <= maxSliceSize) {
       result.push(createSubHunk(hunk, remainingLines, currentStart));
       break;
     }
@@ -314,14 +314,14 @@ function splitHunk(hunk: DiffHunk, maxChunkSize: number): DiffHunk[] {
     // Keep a small blank-only tail here instead of starting another agent for
     // trailing whitespace. Large whitespace changes must still be split.
     const tail = lines.slice(splitIdx);
-    if (tail.join('\n').length <= maxChunkSize * 0.1
+    if (tail.join('\n').length <= maxSliceSize * 0.1
       && tail.every((line) => /^[ +-]?\s*$/.test(line))) {
       splitIdx = lines.length;
     }
 
-    // Extract lines for this chunk
-    const chunkLines = lines.slice(currentStart, splitIdx);
-    result.push(createSubHunk(hunk, chunkLines, currentStart));
+    // Extract lines for this slice
+    const sliceLines = lines.slice(currentStart, splitIdx);
+    result.push(createSubHunk(hunk, sliceLines, currentStart));
 
     currentStart = splitIdx;
   }
@@ -330,28 +330,28 @@ function splitHunk(hunk: DiffHunk, maxChunkSize: number): DiffHunk[] {
 }
 
 /**
- * Split large hunks into smaller chunks for LLM analysis.
+ * Split large hunks into smaller slices for LLM analysis.
  *
  * Large files (1000+ lines) that become single hunks in file-based analysis
  * can generate prompts exceeding practical limits. This function splits
  * such hunks at logical breakpoints (blank lines, function definitions)
- * to keep chunk sizes manageable.
+ * to keep slice sizes manageable.
  *
  * @param hunks - Array of hunks to potentially split
- * @param options - Split options (maxChunkSize)
+ * @param options - Split options (maxSliceSize)
  * @returns Array of hunks (may be larger than input if splits occurred)
  *
  * @example
  * // Pipeline usage:
  * const diff = parseFileDiff(filename, patch, status);
- * const splitHunks = splitLargeHunks(diff.hunks, { maxChunkSize: 8000 });
+ * const splitHunks = splitLargeHunks(diff.hunks, { maxSliceSize: 8000 });
  * const coalescedHunks = coalesceHunks(splitHunks, { maxGapLines: 30 });
  */
 export function splitLargeHunks(
   hunks: DiffHunk[],
   options: SplitOptions = {}
 ): DiffHunk[] {
-  const { maxChunkSize = DEFAULT_MAX_CHUNK_SIZE } = options;
+  const { maxSliceSize = DEFAULT_MAX_SLICE_SIZE } = options;
 
-  return hunks.flatMap((hunk) => splitHunk(hunk, maxChunkSize));
+  return hunks.flatMap((hunk) => splitHunk(hunk, maxSliceSize));
 }

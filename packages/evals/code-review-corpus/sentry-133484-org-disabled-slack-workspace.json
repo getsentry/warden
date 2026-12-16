@@ -1,0 +1,32 @@
+{
+  "given": "In static/gsApp/views/seerAutomation/components/investigationSlackChannelField.tsx, InvestigationSlackChannelField loads the organization's slack_staging integrations and picks integrations.find(integration => integration.status === 'active'), then saves {integrationId: workspace.id, channelId}. The integrations endpoint also returns organization installs that are disabled or pending deletion, and status there is the shared integration's status, while the organization install's status is the separate organizationIntegrationStatus field. validate_seerInvestigationSlackChannel accepts the ID only when organization_context(...).active() succeeds, which needs both statuses active, so picking an org-disabled install makes the save fail.",
+  "files": [
+    "static/gsApp/views/seerAutomation/components/investigationSlackChannelField.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "e830985d8c600870101515c688a01cd26af6fa03"
+  },
+  "should_find": [
+    {
+      "finding": "The workspace lookup checks only integration.status === 'active' and ignores organizationIntegrationStatus, so it can pick a Slack (Staging) install that is disabled for the organization and stop before a usable one. The backend validator then rejects the save because organization_context(...).active() requires the organization integration to be active too."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133484#discussion_r4790899331",
+    "fix": "https://github.com/getsentry/sentry/commit/4b10eea06999fd0c40230d30b07711571b3209c0",
+    "evidence": [
+      "static/gsApp/views/seerAutomation/components/investigationSlackChannelField.tsx@e830985d8c60:L38: const workspace = integrations?.find(integration => integration.status === 'active');",
+      "static/gsApp/views/seerAutomation/components/investigationSlackChannelField.tsx@e830985d8c60:L47-L51: saves {integrationId: workspace.id, channelId}",
+      "src/sentry/integrations/api/endpoints/organization_integrations_index.py@e830985d8c60:L110-L116: returns OrganizationIntegrations with status in ACTIVE, DISABLED, PENDING_DELETION",
+      "src/sentry/integrations/api/serializers/models/integration.py@e830985d8c60:L305: \"status\" is the Integration row's get_status_display(); L439: org install status is the separate \"organizationIntegrationStatus\"",
+      "src/sentry/core/endpoints/organization_details.py@e830985d8c60:L443-L447: integration_service.organization_context(...).active(); if None -> ValidationError(\"Choose an active Slack (Staging) workspace.\")",
+      "src/sentry/integrations/services/integration/model.py@e830985d8c60:L103-L113: active() returns None unless both integration.status and organization_integration.status are ACTIVE"
+    ],
+    "tier_reason": "Needs an organization that has a Slack (Staging) install disabled for the org listed before an active one, an unlikely setup for an alpha setting."
+  }
+}

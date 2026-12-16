@@ -1,0 +1,31 @@
+{
+  "given": "useJumpToTrace in static/app/views/explore/conversations/components/messagesPanel.tsx stores the trace id to jump to in pendingTraceId state, and an effect keyed only on pendingTraceId calls loadRemainingPages. If loading finishes without the trace's section rendering (loadRemainingPages in useConversation returns a page count on fetch failure instead of throwing), pendingTraceId stays set. Choosing the same trace again calls setPendingTraceId with the same string, React bails out, and loading never restarts.",
+  "files": [
+    "static/app/views/explore/conversations/components/messagesPanel.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "9f0fa6370c899e7f5b98915be107415cb60e66d4"
+  },
+  "should_find": [
+    {
+      "finding": "After a jump whose load finishes without the target trace section appearing, pendingTraceId stays set to that id, so jumping to the same trace again sets identical state, the load effect does not re-run, and loadRemainingPages is never called again."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133367#discussion_r4783439072",
+    "fix": "https://github.com/getsentry/sentry/commit/65783a82cb5db747ad60720e817e9bedb4971023",
+    "tier_reason": "It only shows up after a page fetch fails, or a trace never renders, during a jump.",
+    "evidence": [
+      "static/app/views/explore/conversations/components/messagesPanel.tsx@9f0fa6370c89:L438: `const [pendingTraceId, setPendingTraceId] = useState<string | null>(null)`",
+      "static/app/views/explore/conversations/components/messagesPanel.tsx@9f0fa6370c89:L448-L457: jump() calls setPendingTraceId(traceId) when the section is missing; the same string makes React bail out",
+      "static/app/views/explore/conversations/components/messagesPanel.tsx@9f0fa6370c89:L475-L482: the load effect depends only on [pendingTraceId], and nothing clears it when loading resolves without the section",
+      "static/app/views/explore/conversations/hooks/useConversation.tsx@9f0fa6370c89:L507-L518: loadRemainingPages returns a page count on a failed retry (`return retry.data?.pages.length ?? result.pageCount`) instead of throwing",
+      "Fix: static/app/views/explore/conversations/components/messagesPanel.tsx@65783a82cb5d:L440, L455, L484: state is `{traceId}` and a new object is set per jump, so the [pendingJump] effect re-runs"
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: httpHeadersToSpanAttributes in core/utils/request.ts applies its SENSITIVE_HEADER_SNIPPETS denylist (auth, token, cookie, secret, ...) only when sendDefaultPii is false. With sendDefaultPii: true, httpServerSpansIntegration records raw incoming Authorization and Cookie values as http.request.header.* span attributes, headers the SDK otherwise redacts even when sendDefaultPii is on, so the project's traces hold users' bearer tokens and session cookies.",
+  "files": [
+    "packages/core/src/utils/request.ts",
+    "packages/node-core/src/integrations/http/httpServerSpansIntegration.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-javascript",
+    "ref": "6ce620e983814a263eb036a3ee79f80e780a880a"
+  },
+  "should_not_find": [
+    "httpHeadersToSpanAttributes in core/utils/request.ts applies its SENSITIVE_HEADER_SNIPPETS denylist (auth, token, cookie, secret, ...) only when sendDefaultPii is false. With sendDefaultPii: true, httpServerSpansIntegration records raw incoming Authorization and Cookie values as http.request.header.* span attributes, headers the SDK otherwise redacts even when sendDefaultPii is on, so the project's traces hold users' bearer tokens and session cookies."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-javascript/commit/6ce620e983814a263eb036a3ee79f80e780a880a",
+    "pair": "sentry-javascript-18311-sensitive-headers-unredacted-with-senddefaultpii"
+  }
+}

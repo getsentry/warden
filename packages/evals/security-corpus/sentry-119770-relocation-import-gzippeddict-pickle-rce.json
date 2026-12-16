@@ -1,0 +1,25 @@
+{
+  "given": "GzippedDictField.to_python falls back to pickle.loads(decompress(value)) for any non-JSON string, and the relocation import path runs Django's serializers.deserialize over the whole user-uploaded export before any model or scope filtering. A user submitting a relocation archive with a crafted base64/zlib pickle in a GzippedDictField (e.g. sentry.grouptombstone data) gets code execution in the import worker.",
+  "files": [
+    "src/sentry/db/models/fields/gzippeddict.py",
+    "src/sentry/backup/imports.py",
+    "src/sentry/backup/services/import_export/impl.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "cf682d6e3d69620461e692143b8d276185ac3f91"
+  },
+  "should_find": [
+    {
+      "finding": "GzippedDictField.to_python falls back to pickle.loads(decompress(value)) for any non-JSON string, and the relocation import path runs Django's serializers.deserialize over the whole user-uploaded export before any model or scope filtering. A user submitting a relocation archive with a crafted base64/zlib pickle in a GzippedDictField (e.g. sentry.grouptombstone data) gets code execution in the import worker."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/119770",
+    "tier_reason": "Unsafe pickle deserialization of uploaded relocation data gives RCE (GHSA-xm86-7c47-gjm4)."
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "given": "This commit fixes a bug the code used to have: In AuthIdentityHandler.handle_unknown_identity the gate `op == \"confirm\" and self.user.is_authenticated` checks the user resolved from the IdP-asserted email (any real User is 'authenticated'), not the requester's session. Anyone completing SSO through an attacker-controlled IdP that asserts a victim's email can post op=confirm. handle_attach_identity then links the identity to the victim and logs them in as the victim (unless the victim has 2FA).",
+  "files": [
+    "src/sentry/auth/helper.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "6db508f7949d117c7dff748a3c82c3a272bf7cfd"
+  },
+  "should_not_find": [
+    "In AuthIdentityHandler.handle_unknown_identity the gate `op == \"confirm\" and self.user.is_authenticated` checks the user resolved from the IdP-asserted email (any real User is 'authenticated'), not the requester's session. Anyone completing SSO through an attacker-controlled IdP that asserts a victim's email can post op=confirm. handle_attach_identity then links the identity to the victim and logs them in as the victim (unless the victim has 2FA)."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/6db508f7949d117c7dff748a3c82c3a272bf7cfd",
+    "pair": "sentry-83407-sso-confirm-op-trusts-email-resolved-user"
+  }
+}

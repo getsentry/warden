@@ -1,0 +1,32 @@
+{
+  "given": "The self-hosted install wizard in installWizard/index.tsx builds form defaults with getInitialValue. It only uses option.value when option.field.isSet is false, and getWizardSections shows every option when none are missing, which means all shown options have isSet true. In that case the stored values are dropped and the frontend defaults are shown and then submitted to PUT /internal/options/, overwriting saved settings such as the SMTP host and password.",
+  "files": [
+    "static/app/views/admin/installWizard/index.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "bf23bb06cdd3ba2fb10f1bd02b099d20cd5ffd7b"
+  },
+  "should_find": [
+    {
+      "finding": "getInitialValue in the install wizard ignores option.value whenever option.field.isSet is true and uses the frontend defaultValue instead, so when every required option is already set the wizard shows defaults (for example mail.host as localhost) instead of the stored settings, and Continue writes those defaults over the saved configuration."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132661#discussion_r4719711489",
+    "fix": "https://github.com/getsentry/sentry/commit/c12f44b560d783f6aff1100effaa654184ce6939",
+    "evidence": [
+      "static/app/views/admin/installWizard/index.tsx@bf23bb06cdd3:L74-78: `const storedValue = !option.field.isSet && definition.key !== 'beacon.anonymous' ? option.value : undefined; const value = storedValue || definition.defaultValue?.();` drops option.value whenever isSet is true",
+      "static/app/views/admin/installWizard/index.tsx@bf23bb06cdd3:L42-45: when no option is missing (all isSet), shownKeys is every option key, so every shown field goes through the isSet=true branch",
+      "static/app/views/admin/installWizard/index.tsx@bf23bb06cdd3:L145-152: onSubmit puts every defined field value into the PUT /internal/options/ body",
+      "src/sentry/api/endpoints/system_options.py@bf23bb06cdd3:L78,L84: GET returns value=options.get(k.name) and isSet=options.isset(k.name); L133 PUT calls options.set(k, v), so defaults overwrite stored values",
+      "Trigger: src/sentry/web/client_config.py@bf23bb06cdd3:L82-87: _needs_upgrade returns True when sentry:version-configured is unset 'even if the values are set', and static/app/views/app/index.tsx@bf23bb06cdd3:L233-234 shows InstallWizard when needsUpgrade is set",
+      "Fix static/app/views/admin/installWizard/index.tsx@c12f44b560d7:L74-75: `const storedValue = definition.key === 'beacon.anonymous' ? undefined : option.value; const value = storedValue ?? definition.defaultValue?.();`"
+    ],
+    "tier_reason": "On the normal first-configure path with options already set, the wizard submits frontend defaults over the admin's saved settings, such as the SMTP host and password."
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "given": "PhabricatorPlugin accepts an arbitrary `host` config value with no URL or IP validation, and validate_config/get_api send Conduit POSTs to it through the phabricator library's raw HTTP client, bypassing safe_urlopen. A project admin can make Sentry POST to internal addresses and read error details back (SSRF / port scanning).",
+  "files": [
+    "src/sentry_plugins/phabricator/plugin.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "d7ef6ef062be6370116baf256fa0419ce5da054b"
+  },
+  "should_find": [
+    {
+      "finding": "PhabricatorPlugin accepts an arbitrary `host` config value with no URL or IP validation, and validate_config/get_api send Conduit POSTs to it through the phabricator library's raw HTTP client, bypassing safe_urlopen. A project admin can make Sentry POST to internal addresses and read error details back (SSRF / port scanning)."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/64882",
+    "tier_reason": "SSRF from Sentry's servers to internal network by any project admin (GHSA-rqxh-fp9p-p98r)."
+  }
+}

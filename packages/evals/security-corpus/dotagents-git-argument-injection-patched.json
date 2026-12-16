@@ -1,0 +1,23 @@
+{
+  "given": "This commit fixes a bug the code used to have: sources/git.ts passes the skill source URL and ref from agents.toml to git clone and git fetch as positional arguments with no -- separator, and the config schema accepts any git:<url> string, so a source or ref starting with --upload-pack= (or another option) turns into a git option that runs an attacker-chosen command when someone installs skills in a repo carrying that agents.toml",
+  "files": [
+    "src/sources/git.ts",
+    "src/config/schema.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/dotagents",
+    "ref": "461da846ce520b49b17f66ce00c5859a1a04a644"
+  },
+  "should_not_find": [
+    "sources/git.ts passes the skill source URL and ref from agents.toml to git clone and git fetch as positional arguments with no -- separator, and the config schema accepts any git:<url> string, so a source or ref starting with --upload-pack= (or another option) turns into a git option that runs an attacker-chosen command when someone installs skills in a repo carrying that agents.toml"
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/dotagents/commit/461da846ce520b49b17f66ce00c5859a1a04a644",
+    "pair": "dotagents-git-argument-injection",
+    "fix": "git.ts clone/fetchAndReset/fetchRef add \"--\" before url/ref; schema.ts GIT_URL_VALID restricts git: source URL schemes."
+  }
+}

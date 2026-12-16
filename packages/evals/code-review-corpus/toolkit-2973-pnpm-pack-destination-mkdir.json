@@ -1,0 +1,26 @@
+{
+  "given": ".github/workflows/test.yml runs `pnpm --filter \"$OPTIONAL_PACKAGE\" pack --pack-destination \"$PACK_DESTINATION\"` with PACK_DESTINATION set to $RUNNER_TEMP/npm-package/optional, and no earlier step creates that directory. pnpm pack creates a missing pack destination, and the npm-runtime job for sentry at this commit ran the step and wrote the tarball into it.",
+  "files": [
+    ".github/workflows/test.yml"
+  ],
+  "checkout": {
+    "repository": "getsentry/toolkit",
+    "ref": "45c691810391042f3f4be63676538c17e451e4a4"
+  },
+  "should_not_find": [
+    "The 'Pack the workspace optional dependency' step fails with ENOENT whenever matrix.runtimeOptional is set, because pnpm pack --pack-destination does not create the missing npm-package/optional directory."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/toolkit/pull/2973#discussion_r4827775111",
+    "reason": "pnpm pack creates the --pack-destination directory when it does not exist, as the CI run of this exact commit shows.",
+    "evidence": [
+      ".github/workflows/test.yml@45c691810391:L284-L285: only $RUNNER_TEMP/npm-package is created with mkdir -p before the first pack",
+      ".github/workflows/test.yml@45c691810391:L294-L299: the optional pack step passes $RUNNER_TEMP/npm-package/optional directly as --pack-destination",
+      "package.json@45c691810391:L6: packageManager pnpm@12.18.0",
+      "GitHub Actions job https://github.com/getsentry/toolkit/actions/runs/47853729840/job/146749223214 (NPM package (sentry), head 45c691810391): 'Pack the workspace optional dependency' succeeds and logs Tarball Details /home/runner/work/_temp/npm-package/optional/sentry-cli-sqlite-wasm-0.8.59.tgz; every Validate packaged runtime step succeeds"
+    ]
+  }
+}

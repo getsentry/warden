@@ -1,0 +1,27 @@
+{
+  "given": "sentry-debug-images/src/images.rs has a #[cfg(all(test, windows))] test helper marked #[expect(unsafe_code)] and #[link_section = \".text$zzz\"] in an edition 2021 crate with #![deny(unsafe_code)]. The unsafe_attr_outside_unsafe lint is allow-by-default and only part of the rust-2024-compatibility group, which the workspace does not enable, so RUSTFLAGS=-Dwarnings does not turn it into an error.",
+  "files": [
+    "sentry-debug-images/src/images.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-rust",
+    "ref": "45a50d2558c8cc16ab59e69ab8b0edcbf86b2cbe"
+  },
+  "should_not_find": [
+    "The bare #[link_section = \".text$zzz\"] attribute triggers the unsafe_attr_outside_unsafe warning, which -Dwarnings turns into an error, so the Windows test build fails."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-rust/pull/1456#discussion_r4857233054",
+    "reason": "In edition 2021 unsafe_attr_outside_unsafe is allow-by-default, so no warning is emitted for the bare link_section attribute and -Dwarnings has nothing to promote.",
+    "evidence": [
+      "sentry-debug-images/src/images.rs@45a50d2558c8:L114-L129: #[cfg(all(test, windows))] mod tests with #[expect(unsafe_code, ...)] #[inline(never)] #[link_section = \".text$zzz\"] fn function_at_end_of_code() {}",
+      "Cargo.toml@45a50d2558c8:L25-L26,L33-L35: edition 2021, rust-version 1.89; [workspace.lints.rust] sets only missing_docs and unexpected_cfgs; sentry-debug-images/src/lib.rs@45a50d2558c8:L21: #![deny(unsafe_code)]",
+      "rustc 1.89.0 and 1.100.1 -W help: unsafe-attr-outside-unsafe level allow, listed under rust-2024-compatibility",
+      "Local repro: edition 2021 crate with #![deny(unsafe_code)] and the same expect/link_section function, RUSTFLAGS=-Dwarnings cargo check --tests exits 0 on 1.89.0 and 1.100.1",
+      "CI on 45a50d2558c8: Run tests using Rust 1.89.0 on windows-2025 (RUSTFLAGS -Dwarnings) passed images::tests::image_contains_end_of_code, https://github.com/getsentry/sentry-rust/actions/runs/48312381092/job/148332665172"
+    ]
+  }
+}

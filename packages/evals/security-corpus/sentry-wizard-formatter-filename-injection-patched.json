@@ -1,0 +1,23 @@
+{
+  "given": "This commit fixes a bug the code used to have: getFormatterTargetFiles joins the changed and untracked file names from git status into one space-separated string, and the formatter step interpolates it into childProcess.exec command lines (npx prettier --write ${targetFiles}, npx @biomejs/biome ...), so a file in the target repo named with shell syntax such as $(touch${IFS}pwned).js runs arbitrary commands on the developer machine when they run the wizard",
+  "files": [
+    "src/utils/clack/index.ts",
+    "src/utils/git.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-wizard",
+    "ref": "9a4f3c9282d4cb47978e01d391b0ecc87f6f437a"
+  },
+  "should_not_find": [
+    "getFormatterTargetFiles joins the changed and untracked file names from git status into one space-separated string, and the formatter step interpolates it into childProcess.exec command lines (npx prettier --write ${targetFiles}, npx @biomejs/biome ...), so a file in the target repo named with shell syntax such as $(touch${IFS}pwned).js runs arbitrary commands on the developer machine when they run the wizard"
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-wizard/commit/9a4f3c9282d4cb47978e01d391b0ecc87f6f437a",
+    "pair": "sentry-wizard-formatter-filename-injection",
+    "fix": "spawn shell:false with files after \"--\"; git status parsed -z"
+  }
+}

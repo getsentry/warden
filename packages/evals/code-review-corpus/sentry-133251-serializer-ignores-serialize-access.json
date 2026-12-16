@@ -1,0 +1,33 @@
+{
+  "given": "ProjectSerializer.get_attrs in src/sentry/api/serializers/models/project.py computes access with get_access_by_project(item_list, user, self.access), reading only the constructor's access, and the subclasses (ProjectWithTeamSerializer, DetailedProjectSerializer, and others) call super().get_attrs(item_list, user) without forwarding kwargs. Project details GET and PUT construct DetailedProjectSerializer() without access and pass access=request.access only to serialize(), which forwards it to get_attrs as a kwarg. For a service account, get_access_by_project needs a ServiceAccountAccess to report access, so a linked service account gets hasAccess false.",
+  "files": [
+    "src/sentry/api/serializers/models/project.py",
+    "src/sentry/core/endpoints/project_details.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "c61cff90db872c831bc8121da3df39bbcae31cad"
+  },
+  "should_find": [
+    {
+      "finding": "ProjectSerializer.get_attrs ignores the access passed to serialize() (it only uses self.access, and subclasses drop kwargs when calling super().get_attrs), so project details responses for a linked service account report hasAccess false even though request.access is passed to serialize()."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133251#discussion_r4775041354",
+    "fix": "https://github.com/getsentry/sentry/commit/cd0eaf5b7d0df2c574060642ae48af364b8daf66",
+    "tier_reason": "Every project details GET and PUT by a linked service account returns hasAccess false, a wrong permission field on the normal path this PR adds.",
+    "evidence": [
+      "src/sentry/api/serializers/models/project.py@c61cff90db87:L527: `result = get_access_by_project(item_list, user, self.access)`; only the constructor access is read",
+      "src/sentry/api/serializers/models/project.py@c61cff90db87:L121-L132, L141-L142: for a ServiceAccountPrincipal, has_access is True only if `access` is a ServiceAccountAccess with project access; otherwise has_access False",
+      "src/sentry/api/serializers/models/project.py@c61cff90db87:L780, L819, L949, L1352: subclasses call `super().get_attrs(item_list, user)` and drop **kwargs",
+      "src/sentry/core/endpoints/project_details.py@c61cff90db87:L739-L744 and L1409-L1410: GET/PUT call serialize(project, request.user, DetailedProjectSerializer(...), access=request.access) with no access= in the constructor",
+      "src/sentry/api/serializers/base.py@c61cff90db87:L142-L147: serialize() passes **kwargs (including access) to serializer.get_attrs, where it is ignored",
+      "Fix: src/sentry/api/serializers/models/project.py@cd0eaf5b7d0d:L527-L528 reads kwargs.get('access') first; L782, L821, L951, L1354 forward **kwargs"
+    ]
+  }
+}

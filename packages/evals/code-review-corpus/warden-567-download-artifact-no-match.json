@@ -1,0 +1,26 @@
+{
+  "given": ".github/workflows/commit-action-dist.yml downloads with actions/download-artifact pinned to d3f86a1 (v4.3.0) using pattern: action-dist and no name. In that version only the name and artifact-ids inputs throw when nothing is found; a pattern that matches no artifact filters the list to empty, downloads nothing, and the step succeeds.",
+  "files": [
+    ".github/workflows/commit-action-dist.yml"
+  ],
+  "checkout": {
+    "repository": "getsentry/warden",
+    "ref": "07b22cf8475bdbd4784e0cb5616d8228bb6e4a4d"
+  },
+  "should_not_find": [
+    "The download-artifact step fails when Action Bundle uploaded no action-dist artifact, because actions/download-artifact@v4 fails when no artifact matches the pattern, so commit-action-dist.sh never runs on the fresh-bundle path."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/warden/pull/567#discussion_r4499311019",
+    "reason": "download-artifact v4.3.0 throws only for a missing named artifact or missing artifact IDs; with pattern it filters to an empty list and finishes successfully.",
+    "evidence": [
+      ".github/workflows/commit-action-dist.yml@07b22cf8475b:L44-L51: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 with pattern: action-dist, merge-multiple: true, run-id, and no name",
+      ".github/workflows/action-dist.yml@07b22cf8475b:L45-L51: upload-artifact runs only if steps.check.outcome == 'failure'",
+      "actions/download-artifact@d3f86a106a0b (tag v4.3.0) src/download-artifact.ts:L47,L72-L82: isSingleArtifactDownload = !!inputs.name, and only that branch throws \"Artifact '<name>' not found\"",
+      "actions/download-artifact@d3f86a106a0b src/download-artifact.ts:L144-L150,L163-L202: the pattern branch filters with Minimatch, an empty result skips the download loop, and the run ends with 'Total of 0 artifact(s) downloaded' and no setFailed"
+    ]
+  }
+}

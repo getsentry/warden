@@ -1,0 +1,27 @@
+{
+  "given": "static/app/utils/discover/eventView.tsx imports URL_PARAM, a runtime const from sentry/components/pageFilters/constants, as a type-only import ({type URL_PARAM}). The only use is inside a type position: `satisfies Record<keyof typeof URL_PARAM, keyof EventView>`. TypeScript allows a type-only imported value to be used in a typeof type query, including under verbatimModuleSyntax, so the file typechecks.",
+  "files": [
+    "static/app/utils/discover/eventView.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "190405e50295cd82c583205a1a073c1f5b10e416"
+  },
+  "should_not_find": [
+    "Importing URL_PARAM with `type` breaks typechecking because `keyof typeof URL_PARAM` needs a value binding, so it must stay a value import."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133174#discussion_r4769696710",
+    "reason": "A type-only import of a value can be used in a typeof type query; URL_PARAM is only used in `Record<keyof typeof URL_PARAM, keyof EventView>`, which is a type position.",
+    "evidence": [
+      "static/app/utils/discover/eventView.tsx@190405e50295:L13-L16: `import { ALL_ACCESS_PROJECTS, type URL_PARAM } from 'sentry/components/pageFilters/constants';`",
+      "static/app/utils/discover/eventView.tsx@190405e50295:L1165: the only use is `} as const satisfies Record<keyof typeof URL_PARAM, keyof EventView>);`, a type position",
+      "static/app/components/pageFilters/constants.tsx@190405e50295:L4: `export const URL_PARAM = {`",
+      "tsconfig.base.json@190405e50295:L19: \"verbatimModuleSyntax\": true",
+      "Local repro with tsc 5.9.3 --strict --verbatimModuleSyntax: `import {type URL_PARAM} from './c'; const m: Record<keyof typeof URL_PARAM, string> = ...` exits 0"
+    ]
+  }
+}

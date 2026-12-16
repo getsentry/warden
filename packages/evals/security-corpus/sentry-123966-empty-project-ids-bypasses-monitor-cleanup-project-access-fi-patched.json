@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: Empty project_ids bypasses monitor-cleanup project access filtering: Runs with empty stored `project_ids` match every caller's accessible-project list via `contained_by`, so org members without access to the scanned projects can list those runs and receive status, error metadata, and `seerRunId`.",
+  "files": [
+    "src/sentry/seer/endpoints/organization_seer_workflows.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "027bdf7b432c30723b78a9a66edda814676cc10b"
+  },
+  "should_not_find": [
+    "Empty project_ids bypasses monitor-cleanup project access filtering: Runs with empty stored `project_ids` match every caller's accessible-project list via `contained_by`, so org members without access to the scanned projects can list those runs and receive status, error metadata, and `seerRunId`."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/027bdf7b432c30723b78a9a66edda814676cc10b",
+    "pair": "sentry-123966-empty-project-ids-bypasses-monitor-cleanup-project-access-fi",
+    "fix": "organization_seer_workflows.py:82-94 limits empty-project_ids runs to the triggering user"
+  }
+}

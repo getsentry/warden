@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: _get_missing_organization_members in organization_missing_org_members.py f-string interpolates shared_domain, the email domain shared by the org owners, into the raw CommitAuthor SQL LIKE clause instead of passing it as a query parameter, so an owner email whose domain carries SQL (via import, relocation, or any path that skips Django email validation) injects into a query against the shared database",
+  "files": [
+    "src/sentry/api/endpoints/organization_missing_org_members.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "dd85c7170dd98bbe2e5fc37c2ac7d182e4152bfc"
+  },
+  "should_not_find": [
+    "_get_missing_organization_members in organization_missing_org_members.py f-string interpolates shared_domain, the email domain shared by the org owners, into the raw CommitAuthor SQL LIKE clause instead of passing it as a query parameter, so an owner email whose domain carries SQL (via import, relocation, or any path that skips Django email validation) injects into a query against the shared database"
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/dd85c7170dd98bbe2e5fc37c2ac7d182e4152bfc",
+    "pair": "sentry-missing-members-domain-sqli",
+    "fix": "organization_missing_org_members.py:74 shared_domain now a bound SQL parameter"
+  }
+}

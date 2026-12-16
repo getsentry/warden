@@ -1,0 +1,27 @@
+{
+  "given": "In src/components/agentHandoffCallout/index.tsx, getPrompt assigns const cached = handoff.current (CachedHandoff | null) and const isFresh = cached && ..., then reads cached.guideUrl and cached.code inside if (isFresh). Both bindings are const, so TypeScript 4.4+ aliased condition narrowing narrows cached to CachedHandoff inside the branch, and the repo pins typescript 5.9.3.",
+  "files": [
+    "src/components/agentHandoffCallout/index.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-docs",
+    "ref": "07ff4edf70b642d8ff884493bc38ba04b0d23c63"
+  },
+  "should_not_find": [
+    "if (isFresh) does not narrow cached, so cached.guideUrl and cached.code fail under strictNullChecks and break pnpm lint:ts in CI."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-docs/pull/20965#discussion_r4685135697",
+    "reason": "isFresh is a const alias of a condition that tests const cached, and TypeScript 4.4+ narrows cached through that alias, so the property reads typecheck.",
+    "evidence": [
+      "src/components/agentHandoffCallout/index.tsx@07ff4edf70b6:L78-L87: const cached = handoff.current; const isFresh = cached && ...; if (isFresh) { return formatPrompt(cached.guideUrl, cached.code, platformName); }",
+      "src/components/agentHandoffCallout/index.tsx@07ff4edf70b6:L50: const handoff = useRef<CachedHandoff | null>(null)",
+      "pnpm-lock.yaml@07ff4edf70b6:L7254: typescript@5.9.3; package.json@07ff4edf70b6:L28: lint:ts is tsc --skipLibCheck; tsconfig.json@07ff4edf70b6:L71: strictNullChecks true",
+      "Local repro: the same const cached / const isFresh pattern with npx tsc@5.9.3 --strictNullChecks --noEmit exits 0",
+      "CI on 07ff4edf70b6: Lint job (runs pnpm lint:ts, .github/workflows/test.yml:L53) succeeded, https://github.com/getsentry/sentry-docs/actions/runs/45465554867/job/138699410661"
+    ]
+  }
+}

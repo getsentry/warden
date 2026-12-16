@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { DiffHunk, ParsedDiff } from './parser.js';
 import { getExpandedLineRange } from './parser.js';
@@ -55,6 +55,10 @@ function readWorkingTreeLines(repoPath: string, filename: string): string[] | nu
   }
 
   try {
+    // A symlink in the diff can point outside the checkout. Read only files that really live inside it.
+    const realRepo = realpathSync(repoPath);
+    const realFile = realpathSync(filePath);
+    if (realFile !== realRepo && !realFile.startsWith(realRepo + '/')) return null;
     const content = readFileSync(filePath, 'utf-8');
     return content.split('\n');
   } catch {
@@ -110,6 +114,18 @@ function getCachedFileLines(
   return lines;
 }
 
+/**
+ * Read every line of a file from the diff's new side, or null when it cannot
+ * be read. Shares the context cache.
+ */
+export function readSourceFileLines(
+  repoPath: string,
+  filename: string,
+  source: DiffContextSource = { type: 'working-tree' }
+): string[] | null {
+  return getCachedFileLines(repoPath, filename, source);
+}
+
 export interface HunkWithContext {
   /** File path */
   filename: string;
@@ -128,7 +144,7 @@ export interface HunkWithContext {
 /**
  * Detect language from filename.
  */
-function detectLanguage(filename: string): string {
+export function detectLanguage(filename: string): string {
   const ext = filename.split('.').pop()?.toLowerCase() ?? '';
   const languageMap: Record<string, string> = {
     ts: 'typescript',

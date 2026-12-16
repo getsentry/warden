@@ -1,0 +1,26 @@
+{
+  "given": "snuba/admin/static/common/components/theme.tsx uses CSS light-dark() colors in a HighlightStyle and builds the editor theme with EditorView.theme(...) without { dark: true }. The installed @codemirror/view 6.32.0 base theme only scopes rules to its light and dark classes and never sets color-scheme, so the editor inherits color-scheme from :root, which GlobalStyles sets from the app theme.",
+  "files": [
+    "snuba/admin/static/common/components/theme.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/snuba",
+    "ref": "646fcc5e5c5cca26438486a65f82f64fb3c9e94d"
+  },
+  "should_not_find": [
+    "Because EditorView.theme is not marked dark, CodeMirror sets color-scheme: light on the .cm-light editor, so the light-dark() syntax colors always resolve to the light palette even when the page is dark."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/snuba/pull/8785#discussion_r4775598784",
+    "reason": "@codemirror/view 6.32.0 has no color-scheme declaration, so nothing overrides the page's color-scheme inside the editor and light-dark() follows the app theme.",
+    "evidence": [
+      "snuba/admin/static/common/components/theme.tsx@646fcc5e5c5c:L6-L30: EditorView.theme({...}) with no { dark: true }, and HighlightStyle colors written as light-dark(light, dark)",
+      "snuba/admin/static/theme.tsx@646fcc5e5c5c:L68-L73: GlobalStyles sets :root { color-scheme: ${theme.type} }",
+      "snuba/admin/yarn.lock@646fcc5e5c5c:L588-L590: @codemirror/view resolves to 6.32.0",
+      "@codemirror/view@6.32.0 npm tarball package/dist/index.js:L6350-L6366: the base theme is built with &light/&dark scope classes; `grep -ci color-scheme package/dist/index.js` returns 0, and the same grep on @codemirror/language@6.10.2 dist/index.js returns 0"
+    ]
+  }
+}

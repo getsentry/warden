@@ -1,0 +1,27 @@
+{
+  "given": "This revert changes -_swiftCaptureLog:withScope: in Sources/Sentry/include/SentryClient+Private.h to take SentryScope * and drops NS_SWIFT_NAME(_swiftCaptureLog(_:with:)). SentryScope is an Objective-C class imported into Swift as Scope, so the Swift importer prunes the redundant type name from withScope and imports the method as _swiftCaptureLog(_:with:), matching the existing Swift caller and override.",
+  "files": [
+    "Sources/Sentry/include/SentryClient+Private.h"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-cocoa",
+    "ref": "2e4f9fb47a948b99f8e0cf48caafa4fcf47603c8"
+  },
+  "should_not_find": [
+    "Removing NS_SWIFT_NAME(_swiftCaptureLog(_:with:)) makes Swift import the method as _swiftCaptureLog(_:withScope:), so helper._swiftCaptureLog(log, with: scope) in Sources/Swift/SentryClient.swift and the TestClient override fail to compile."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-cocoa/pull/9744#discussion_r4685100952",
+    "reason": "With a SentryScope * parameter, Swift's omit-needless-words import rule strips the matching Scope suffix from withScope, giving the label with:, the same name the removed NS_SWIFT_NAME spelled out.",
+    "evidence": [
+      "Sources/Sentry/include/SentryClient+Private.h@2e4f9fb47a94:L81: - (void)_swiftCaptureLog:(NSObject *)log withScope:(SentryScope *)scope; with no NS_SWIFT_NAME",
+      "Sources/Sentry/Public/SentryScope.h@2e4f9fb47a94:L27-L29: NS_SWIFT_NAME(Scope) @interface SentryScope : NSObject",
+      "Sources/Swift/SentryClient.swift@2e4f9fb47a94:L120 calls helper._swiftCaptureLog(log, with: scope); SentryTestUtils/Sources/TestClient.swift@2e4f9fb47a94:L276 overrides _swiftCaptureLog(_ log: NSObject, with scope: Scope)",
+      "Sources/Sentry/include/SentryClient+Private.h@51ba1d55eb4e:L81 (parent of the SentryScope-to-Swift conversion #9552) has the same declaration without NS_SWIFT_NAME, and Sources/Swift/SentryClient.swift@51ba1d55eb4e:L120 already calls _swiftCaptureLog(log, with: scope); the PR merge commit ebe26afccabb keeps both lines and its Build, Unit Tests, and Build XCFramework Slices checks pass",
+      "swiftlang/swift-evolution@e5727a8a8f0c proposals/0005-objective-c-name-translation.md:L156,L177,L236-L248: copyWithZone:(NSZone) imports as copy(with:); the pruned type name is the Swift name of the parameter type"
+    ]
+  }
+}

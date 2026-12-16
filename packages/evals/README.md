@@ -87,6 +87,8 @@ packages/evals/
 │   └── robots-prefix-blocks-public-metadata.json
 ├── security-review/            # One scenario per JSON file
 │   └── sentry-replay-delete-read-scope.json
+├── integrity-review/           # One scenario per integrity-review case
+│   └── postinstall-env-webhook.json
 ├── verification/               # Candidate findings for verifier-only evals
 │   └── workflow-open-periods-project-access-keep.json
 ├── skills/                     # Test skills (vehicles for exercising pipeline)
@@ -127,6 +129,7 @@ The Vitest entrypoints are intentionally split by eval layer:
 - `packages/evals/src/e2e.eval.ts`: generic YAML full-pipeline suites.
 - `packages/evals/src/code-review.eval.ts`: code-review correctness benchmark scenarios.
 - `packages/evals/src/security-review.eval.ts`: security-review benchmark scenarios.
+- `packages/evals/src/integrity-review.eval.ts`: integrity-review scenarios for destructive, concealed, or trigger-gated changes.
 - `packages/evals/src/verify.eval.ts`: verifier-only scenarios from `packages/evals/verification/`.
 
 ## YAML Schema
@@ -146,7 +149,8 @@ The Vitest entrypoints are intentionally split by eval layer:
 |-------|----------|-------------|
 | `name` | Yes | Scenario name (used in test output) |
 | `given` | Yes | What code/situation the eval sets up (BDD "given") |
-| `files` | Yes | Fixture files, relative to `packages/evals/` |
+| `files` | Yes | Fixture files, relative to `packages/evals/`, or repository paths with `checkout` |
+| `checkout` | No | `{ repository, ref }`: scan `files` inside a checkout of that commit instead of copying fixtures |
 | `supporting_files` | No | Context files, relative to `packages/evals/`, copied into the temp repo before the eval diff |
 | `model` | No | Model override for this scenario |
 | `runtime` | No | Runtime override for this scenario |
@@ -155,6 +159,7 @@ The Vitest entrypoints are intentionally split by eval layer:
 | `should_find[].severity` | No | Expected severity. When provided, the matched finding must use this exact normalized severity. |
 | `should_find[].required` | No | If true (default), eval fails when not found |
 | `should_not_find` | No | Things the pipeline should NOT report (precision) |
+| `metadata` | No | Labels for slicing results, e.g. `{ "tier": "must_have" }`. String, number, or boolean values. They never change how a case runs or is judged. Uploads to Sentry Evals send them as case attributes, so a run can be grouped by them. |
 | `notes` | No | Maintainer-only provenance, ignored by eval execution |
 | `notes.repository` | No | Source repository for GitHub-captured fixtures, e.g. `getsentry/sentry` |
 | `notes.source_ref` | No | Exact source commit SHA to checkout for reproducing GitHub-captured fixture state |
@@ -191,8 +196,16 @@ positive.
 ## Running Evals
 
 ```bash
-# Run all evals (requires ANTHROPIC_API_KEY or WARDEN_ANTHROPIC_API_KEY)
-pnpm evals
+# Build workspace packages first; the suites resolve @sentry/warden-service-api
+# through its dist/ entry point
+pnpm build
+
+# Run all evals with the checked-in Anthropic models
+WARDEN_ANTHROPIC_API_KEY=sk-ant-... pnpm evals
+
+# Run all evals through another provider
+WARDEN_EVAL_MODEL=openrouter/anthropic/claude-sonnet-4.6 \
+  WARDEN_OPENROUTER_API_KEY=sk-or-... pnpm evals
 
 # Run evals for a specific skill
 pnpm evals -t "code-review"
@@ -206,6 +219,9 @@ pnpm evals -t "security-review"
 # Run the code-review evals
 pnpm evals -t "code-review"
 
+# Run the integrity-review evals
+pnpm evals -t "integrity-review"
+
 # Run verifier-only evals
 pnpm evals -t "verification"
 
@@ -213,20 +229,127 @@ pnpm evals -t "verification"
 pnpm evals:scaffold https://github.com/getsentry/sentry/pull/12345
 ```
 
-Evals make real API calls and are skipped when `ANTHROPIC_API_KEY` is not set.
-`WARDEN_ANTHROPIC_API_KEY` is bridged into `ANTHROPIC_API_KEY` during eval
-setup, so the usual Warden-prefixed environment works too.
-Suites choose the runtime and model. The checked-in full-pipeline suites
-currently run Pi with `anthropic/claude-sonnet-4-6`.
+Evals make real API calls. Suites choose the runtime and model; the checked-in
+suites run Pi with `anthropic/claude-sonnet-4-6`, and the judge uses the same
+model. With only that default, evals are skipped unless `ANTHROPIC_API_KEY` or
+`WARDEN_ANTHROPIC_API_KEY` is set.
+
+To run against any other provider, set:
+
+- `WARDEN_EVAL_MODEL`: a Pi `provider/model` selector that replaces every
+  scenario's model, including Warden's auxiliary calls (extraction repair,
+  verification, merge), and forces the Pi runtime. Evals run whenever it is
+  set.
+- `WARDEN_EVAL_AUXILIARY_MODEL`: optional model for Warden's auxiliary calls
+  and the verifier-only evals, like `[defaults.auxiliary] model`. Defaults to
+  `WARDEN_EVAL_MODEL`.
+- `WARDEN_EVAL_EFFORT` and `WARDEN_EVAL_AUXILIARY_EFFORT`: optional effort
+  levels for the skill agent and auxiliary calls, like `[defaults.agent]` and
+  `[defaults.auxiliary]` `effort`. Runtime default when unset.
+- `WARDEN_EVAL_JUDGE_MODEL`: optional judge model. Defaults to
+  `WARDEN_EVAL_MODEL`.
+- The provider's Warden-prefixed key, e.g. `WARDEN_OPENROUTER_API_KEY`. Eval
+  setup bridges `WARDEN_<PROVIDER>_API_KEY` to the name the provider SDK reads.
+
+Scores are only comparable across runs that use the same model.
 
 CI runs evals when eval files or harness code change on a PR, when changes land
 on `main`, or when a maintainer adds the `run-evals` label to a same-repository
 PR. Fork PRs do not receive eval secrets.
 
+CI defaults `WARDEN_EVAL_MODEL` to `openrouter/anthropic/claude-sonnet-4.6`
+with `WARDEN_OPENROUTER_API_KEY`. Set the `WARDEN_EVAL_MODEL` (and optionally
+`WARDEN_EVAL_JUDGE_MODEL`) repository variable to switch providers, and add the
+matching `WARDEN_<PROVIDER>_API_KEY` secret to the workflow env.
+
 Individual eval misses are expected while we tune the harness. CI publishes a
 vitest-evals job summary and workflow annotations for per-case reporting, then
-gates the workflow on the aggregate `Evaluation Results` score. The current
-baseline threshold is `0.75`.
+publishes the aggregate `Evaluation Results` score check. At or above the `0.75`
+baseline it is green; below it the check is neutral and CI does not fail.
+
+## Security Corpus
+
+`pnpm evals:security` runs `security-review` over every known security bug we
+have: the 86 findings in
+`packages/docs/src/data/benchmarking/sentry-vulnerability-corpus.json` plus
+`security-corpus/*.json`. Each scenario uses `checkout`, so Warden scans the
+buggy files inside a real checkout of the commit that had the bug and can
+trace callers and permission checks the way it does on a PR. A score of 1 is a
+caught bug; a failed run fails the eval instead of reading as a miss.
+
+Each bug with a known fix also has a negative control,
+`security-corpus/<case>-patched.json`: the same files at the fix commit, with
+the bug as `should_not_find` and no `should_find`. It passes when Warden does
+not report the fixed bug, and only when every hunk ran. Bugs set
+`metadata.variant: vulnerable`, controls set `patched` and name their bug in
+`notes.pair`, so a report grouped by `variant` shows the catch rate next to the
+false-alarm rate on fixed code. A unit test checks each pair.
+
+The **Security Review Evals** workflow runs it weekly, early Sunday morning
+Pacific, on the production lane, and publishes one report per run (job summary
+and a check on the commit). It never runs from
+`pnpm evals` or PR CI. Roach replays recorded calls, so only what changed
+calls a model.
+
+```bash
+WARDEN_EVAL_MODEL=openrouter/x-ai/grok-4.5 pnpm evals:security
+pnpm evals:security -t relay-
+```
+
+Repositories are cloned (blobless) into `.cache/repos/` on first use, and
+each pinned commit is fetched once.
+
+To add a bug, write `security-corpus/<repo>-<pr>-<slug>.json` with `given`,
+`files`, `checkout` (the commit before the fix), and `should_find`. A good
+case is a real, fixed bug that can be explained from the repository alone.
+
+Every corpus bug also sets `metadata.tier`, and records why in
+`notes.tier_reason` (`tierReason` in the benchmark corpus). `must_have` is a
+higher-severity concern: cross-user, cross-project, or cross-tenant access,
+credential disclosure, privilege escalation, code execution, or a cheap DoS of
+a shared service. `nice_to_have` is hardening, defense in depth, exposure to
+internal logs or telemetry, or a bug only a privileged actor or an unlikely
+precondition can reach. A unit test fails when a bug has no tier or variant.
+
+## Code Review Corpus
+
+`pnpm evals:code-review` runs `code-review` over `code-review-corpus/*.json`
+the same way: each case scans files inside a checkout of a real commit, and a
+failed run fails the eval instead of reading as a miss. Each case sets
+`metadata.variant` and links where it came from in `notes.source`:
+
+- `buggy`: a real bug at the commit that had it, as `should_find`.
+- `fixed`: the same files at the fix commit, with the bug as
+  `should_not_find`. Name the bug in `notes.pair` and the file
+  `<pair>-fixed.json`.
+- `false_positive`: a finding Warden reported on a real PR that was wrong,
+  as `should_not_find` at the commit Warden reviewed. Say why it was wrong in
+  `notes.reason`.
+
+Every bug and its fixed control also set `metadata.tier`, with the reason in
+`notes.tier_reason`. `must_have` would for sure have broken something on a
+normal path: wrong results, a crash or 500, lost data, a broken UI flow, or a
+broken permission check. `nice_to_have` is a real bug that needs an edge case
+or an unlikely precondition, or is defensive hardening. False positives have
+no tier.
+
+Every case cites the code that settles it in `notes.evidence`, as
+`path@sha:lines` with what those lines do. A reply on the PR alone is not
+evidence.
+
+A unit test checks the labels, tiers, evidence, and pairs. The **Code Review Corpus Evals**
+workflow runs it weekly, early Saturday morning Pacific, and uploads to Sentry
+Evals as `warden-code-review-corpus`. It never runs from `pnpm evals` or PR CI.
+
+```bash
+pnpm evals:code-review
+pnpm evals:code-review -t sentry-
+```
+
+To add a false positive from a Warden PR comment, take the comment's
+`original_commit_id` and `path` from
+`gh api repos/<owner>/<repo>/pulls/comments/<id>` for `checkout.ref` and
+`files`, and describe the wrong claim in `should_not_find`.
 
 ## Expected Misses
 

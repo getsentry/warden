@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: beacon.anonymous has no default and its stored value is cleared, but because the backend marks Bool options FLAG_ALLOW_EMPTY the wizard computes required as false and validates the radio with z.string().optional(), so Continue submits without the Usage Statistics choice and completes setup without saving beacon.anonymous.",
+  "files": [
+    "static/app/views/admin/installWizard/index.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "9ac6c6bbbb4b35c91c57097c96b0c4d2ed68eca9"
+  },
+  "should_not_find": [
+    "beacon.anonymous has no default and its stored value is cleared, but because the backend marks Bool options FLAG_ALLOW_EMPTY the wizard computes required as false and validates the radio with z.string().optional(), so Continue submits without the Usage Statistics choice and completes setup without saving beacon.anonymous."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/9ac6c6bbbb4b35c91c57097c96b0c4d2ed68eca9",
+    "pair": "sentry-132661-beacon-anonymous-skippable",
+    "fix": "getWizardSections marks radio options with requireExplicitChoice as required even when the backend allows empty, so the beacon.anonymous radio fails validation until a choice is made.",
+    "evidence": [
+      "Before: static/app/views/admin/installWizard/index.tsx@4923619e3c57:L93 `required: required && !allowEmpty`",
+      "After: static/app/views/admin/installWizard/index.tsx@9ac6c6bbbb4b:L89-96 `required: (required && !allowEmpty) || requireExplicitChoice`; static/app/views/admin/options.tsx@9ac6c6bbbb4b:L136 `requireExplicitChoice: true` and L262-263 `case 'radio': return required ? z.string({error: requiredMessage}) : ...`"
+    ],
+    "tier_reason": "Clicking Continue without a Usage Statistics choice, a normal setup action, finished setup without recording the required privacy choice."
+  }
+}

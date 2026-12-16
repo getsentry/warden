@@ -1,0 +1,32 @@
+{
+  "given": "In src/sentry/preprod/api/endpoints/preprod_artifact_approve.py, OrganizationPreprodArtifactApproveEndpoint publishes POST as ApiPublishStatus.PUBLIC and its extend_schema maps the 200 and 201 responses to inline_sentry_response_serializer(..., DetailResponse). DetailResponse in src/sentry/apidocs/response_types.py declares detail as a plain str with no ApiDescription, and it is not in tests/apidocs/response-coverage-baseline.txt. The response coverage ratchet walks every public 2xx schema, so this new public success body fails it with a missing-description entry.",
+  "files": [
+    "src/sentry/preprod/api/endpoints/preprod_artifact_approve.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "3ff475ace7ef76cad4d39df4c16d2fd2e1be83b0"
+  },
+  "should_find": [
+    {
+      "finding": "The 200 and 201 responses of the now-public approve endpoint use DetailResponse, whose detail field has no ApiDescription, so the public API response coverage check fails with a new missing-description violation. A local TypedDict with an Annotated ApiDescription on detail is needed."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133444#discussion_r4789477616",
+    "fix": "https://github.com/getsentry/sentry/commit/de4a6a565af5cc378b2f65048285410f4e3bf3bd",
+    "evidence": [
+      "src/sentry/preprod/api/endpoints/preprod_artifact_approve.py@3ff475ace7ef:L95-L99: responses={200: inline_sentry_response_serializer(\"PreprodArtifactAlreadyApproved\", DetailResponse), 201: inline_sentry_response_serializer(\"PreprodArtifactApproved\", DetailResponse), ...}",
+      "src/sentry/preprod/api/endpoints/preprod_artifact_approve.py@3ff475ace7ef:L109-L111: publish_status = {\"POST\": ApiPublishStatus.PUBLIC}",
+      "src/sentry/apidocs/response_types.py@3ff475ace7ef:L28-L37: class DetailResponse(TypedDict): detail: str (no Annotated ApiDescription)",
+      "src/sentry/apidocs/response_coverage.py@3ff475ace7ef:L128-L145: walks every 2xx response schema of the public spec and adds 'missing-description <field>' for undescribed properties",
+      "tests/apidocs/response-coverage-baseline.txt@3ff475ace7ef: no DetailResponse entry, so tests/apidocs/test_response_coverage.py asserts on the new violation; .github/workflows/backend.yml@3ff475ace7ef:L94,L103 runs make validate-api-docs then pytest tests/apidocs",
+      "Fix https://github.com/getsentry/sentry/commit/de4a6a565af5cc378b2f65048285410f4e3bf3bd adds PreprodArtifactApproveResponse with ApiDescription and uses it for 200/201"
+    ],
+    "tier_reason": "Making the endpoint public with an undescribed 2xx field deterministically fails the required tests/apidocs response coverage check, so the PR cannot pass CI as written."
+  }
+}

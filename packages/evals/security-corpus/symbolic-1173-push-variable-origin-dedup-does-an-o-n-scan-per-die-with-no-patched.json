@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: push_variable origin dedup does an O(n) scan per DIE with no count cap: Each variable DIE with an origin linearly scans the function's variable list via `.find`, so a crafted DWARF function with many origin-bearing variables costs O(n\u00b2) CPU with no per-function variable cap; index origins in a map (or cap n) before merging.",
+  "files": [
+    "symbolic-debuginfo/src/dwarf/mod.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/symbolic",
+    "ref": "852d9c9fa8b25eb445dc855bcd7a66d28142cd73"
+  },
+  "should_not_find": [
+    "push_variable origin dedup does an O(n) scan per DIE with no count cap: Each variable DIE with an origin linearly scans the function's variable list via `.find`, so a crafted DWARF function with many origin-bearing variables costs O(n\u00b2) CPU with no per-function variable cap; index origins in a map (or cap n) before merging."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/symbolic/commit/852d9c9fa8b25eb445dc855bcd7a66d28142cd73",
+    "pair": "symbolic-1173-push-variable-origin-dedup-does-an-o-n-scan-per-die-with-no",
+    "fix": "dwarf/mod.rs:757-763 O(n) origin scan removed before merge"
+  }
+}

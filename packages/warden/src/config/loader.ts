@@ -6,13 +6,15 @@ import { Sentry } from '../sentry.js';
 import { isBuiltinSkillName } from '../skills/loader.js';
 import {
   WardenConfigSchema,
+  pluginPackageName,
   type WardenConfig,
+  type PluginConfig,
   type SkillConfig,
   type SkillTrigger,
   type ScheduleConfig,
   type TriggerType,
   type Defaults,
-  type ChunkingConfig,
+  type SlicingConfig,
   type CoalesceConfig,
   type IgnoreConfig,
   type ScanConfig,
@@ -32,7 +34,74 @@ export class ConfigLoadError extends Error {
   }
 }
 
-function parseConfigContent(content: string): WardenConfig {
+/** Called with a message about a config the loader accepted but wants changed. */
+type ConfigWarningHandler = (message: string) => void;
+
+const SLICING_DOCS_URL = 'https://warden.sentry.dev/config/slicing/';
+
+function warnStderr(message: string): void {
+  console.warn(`warden: WARN: ${message}`);
+}
+
+/**
+ * Return `table` with a deprecated key moved to its new name, and warn. Zod
+ * strips unknown keys from `[defaults]`, so without this a repo that still
+ * sets an old key would lose its settings unnoticed. Setting both names is an
+ * error, because there is no safe way to pick one.
+ */
+function renameDeprecatedKey(
+  table: Record<string, unknown>,
+  oldKey: string,
+  newKey: string,
+  label: { old: string; new: string },
+  onWarning: ConfigWarningHandler,
+): Record<string, unknown> {
+  if (!(oldKey in table)) return table;
+  if (newKey in table) {
+    throw new ConfigLoadError(
+      `Both ${label.old} and ${label.new} are set. ${label.old} is the old name; remove it. See ${SLICING_DOCS_URL}`
+    );
+  }
+  onWarning(
+    `${label.old} is deprecated and will stop working in a future release. Rename it to ${label.new}. See ${SLICING_DOCS_URL}`
+  );
+  const { [oldKey]: value, ...rest } = table;
+  return { ...rest, [newKey]: value };
+}
+
+/**
+ * Accept the config keys renamed from "chunk" to "slice" (`[defaults.chunking]`
+ * and `coalesce.maxChunkSize`) and warn, so configs written for older releases
+ * keep working while repos migrate.
+ */
+function migrateRenamedSlicingKeys(rawConfig: unknown, onWarning: ConfigWarningHandler): unknown {
+  if (!isRecord(rawConfig) || !isRecord(rawConfig['defaults'])) return rawConfig;
+  const defaults = renameDeprecatedKey(
+    rawConfig['defaults'],
+    'chunking',
+    'slicing',
+    { old: '[defaults.chunking]', new: '[defaults.slicing]' },
+    onWarning,
+  );
+  const slicing = defaults['slicing'];
+  if (!isRecord(slicing) || !isRecord(slicing['coalesce'])) {
+    return { ...rawConfig, defaults };
+  }
+  const coalesce = renameDeprecatedKey(
+    slicing['coalesce'],
+    'maxChunkSize',
+    'maxSliceSize',
+    { old: 'coalesce.maxChunkSize', new: 'coalesce.maxSliceSize' },
+    onWarning,
+  );
+  return { ...rawConfig, defaults: { ...defaults, slicing: { ...slicing, coalesce } } };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseConfigContent(content: string, onWarning: ConfigWarningHandler): WardenConfig {
   let rawConfig: unknown;
   try {
     rawConfig = parseToml(content);
@@ -53,7 +122,7 @@ function parseConfigContent(content: string): WardenConfig {
     );
   }
 
-  const result = WardenConfigSchema.safeParse(rawConfig);
+  const result = WardenConfigSchema.safeParse(migrateRenamedSlicingKeys(rawConfig, onWarning));
   if (!result.success) {
     const issues = result.error.issues.map(i => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new ConfigLoadError(`Invalid configuration:\n${issues}`);
@@ -62,7 +131,14 @@ function parseConfigContent(content: string): WardenConfig {
   return result.data;
 }
 
-export function loadWardenConfigFile(configPath: string): WardenConfig {
+export interface LoadConfigOptions {
+  /** Receives deprecation warnings. Defaults to stderr. */
+  onWarning?: ConfigWarningHandler;
+}
+
+/** Load and validate one `warden.toml` file. */
+export function loadWardenConfigFile(configPath: string, options: LoadConfigOptions = {}): WardenConfig {
+  const onWarning = options.onWarning ?? warnStderr;
   return Sentry.startSpan(
     { op: 'config.load', name: 'load config' },
     () => {
@@ -77,13 +153,14 @@ export function loadWardenConfigFile(configPath: string): WardenConfig {
         throw new ConfigLoadError(`Failed to read configuration file: ${configPath}`, { cause: error });
       }
 
-      return parseConfigContent(content);
+      return parseConfigContent(content, (message) => onWarning(`${configPath}: ${message}`));
     },
   );
 }
 
-export function loadWardenConfig(configDir: string): WardenConfig {
-  return loadWardenConfigFile(join(configDir, 'warden.toml'));
+/** Load and validate `warden.toml` from a directory. */
+export function loadWardenConfig(configDir: string, options: LoadConfigOptions = {}): WardenConfig {
+  return loadWardenConfigFile(join(configDir, 'warden.toml'), options);
 }
 
 function mergeArray<T>(base?: T[], overlay?: T[]): T[] | undefined {
@@ -100,10 +177,10 @@ function mergeCoalesceConfig(
   return { ...base, ...overlay };
 }
 
-function mergeChunkingConfig(
-  base?: ChunkingConfig,
-  overlay?: ChunkingConfig
-): ChunkingConfig | undefined {
+function mergeSlicingConfig(
+  base?: SlicingConfig,
+  overlay?: SlicingConfig
+): SlicingConfig | undefined {
   if (!base) return overlay;
   if (!overlay) return base;
   return {
@@ -151,7 +228,7 @@ function mergeDefaults(base?: Defaults, overlay?: Defaults): Defaults | undefine
     synthesis: mergeNestedConfig(base.synthesis, overlay.synthesis),
     verification: mergeNestedConfig(base.verification, overlay.verification),
     ignorePaths: mergeArray(base.ignorePaths, overlay.ignorePaths),
-    chunking: mergeChunkingConfig(base.chunking, overlay.chunking),
+    slicing: mergeSlicingConfig(base.slicing, overlay.slicing),
     ignore: mergeIgnoreConfig(base.ignore, overlay.ignore),
     scan: mergeScanConfig(base.scan, overlay.scan),
   };
@@ -189,11 +266,15 @@ function effectiveAgentDefaults(defaults?: Defaults): AgentRuntimeConfig | undef
   const model = emptyToUndefined(defaults?.agent?.model) ?? emptyToUndefined(defaults?.model);
   const maxTurns = defaults?.agent?.maxTurns ?? defaults?.maxTurns;
   const effort = defaults?.agent?.effort;
+  const maxOutputTokens = defaults?.agent?.maxOutputTokens;
+  const turnTimeoutMs = defaults?.agent?.turnTimeoutMs;
   const effective: AgentRuntimeConfig = {};
 
   if (model !== undefined) effective.model = model;
   if (maxTurns !== undefined) effective.maxTurns = maxTurns;
   if (effort !== undefined) effective.effort = effort;
+  if (maxOutputTokens !== undefined) effective.maxOutputTokens = maxOutputTokens;
+  if (turnTimeoutMs !== undefined) effective.turnTimeoutMs = turnTimeoutMs;
 
   return Object.keys(effective).length > 0 ? effective : undefined;
 }
@@ -246,6 +327,18 @@ function inheritRepoLayerDefaults(base?: Defaults, repo?: Defaults): Defaults | 
     inherited.runtime = base.runtime;
   }
 
+  // The app that writes Warden's checks is a property of the workflow run, so
+  // repo skills trust the same app as org skills unless the repo names one.
+  if (base?.incrementalApp !== undefined && inherited.incrementalApp === undefined) {
+    inherited.incrementalApp = base.incrementalApp;
+  }
+
+  // Repo skills follow the org's incremental default unless the repo sets its
+  // own default, or a repo skill or trigger sets `incremental`.
+  if (base?.incremental !== undefined && inherited.incremental === undefined) {
+    inherited.incremental = base.incremental;
+  }
+
   // Offline is sticky across layers: either layer can force offline for the run.
   if (base?.offline === true || repo?.offline === true) {
     inherited.offline = true;
@@ -293,6 +386,24 @@ function withoutBaseDuplicateSkills(
   return skipped.size > 0 ? { ...repo, skills } : repo;
 }
 
+/**
+ * Drop `[plugins.*]` sections from a repo config layered on a base config.
+ * The repo config comes from the pull request head, and plugins run code, so
+ * only plugins the base config names may run, with the base config's options.
+ */
+function withoutRepoPlugins(repo: WardenConfig, options: MergeWardenConfigOptions = {}): WardenConfig {
+  if (!repo.plugins) return repo;
+  const repoPath = options.repoConfigPath ?? 'repo config';
+  for (const name of Object.keys(repo.plugins)) {
+    options.onWarning?.(
+      `Plugin "${name}" in ${repoPath} is ignored because a base config is in use. ` +
+      'Only plugins named in the base config run.'
+    );
+  }
+  const { plugins: _plugins, ...rest } = repo;
+  return rest;
+}
+
 export function mergeWardenConfigs(
   base: WardenConfig,
   overlay: WardenConfig,
@@ -303,6 +414,8 @@ export function mergeWardenConfigs(
     version: 1 as const,
     defaults: mergeDefaults(base.defaults, effectiveOverlay.defaults),
     skills: [...base.skills, ...effectiveOverlay.skills],
+    // Plugins run code, so only the base config can turn them on. See withoutRepoPlugins.
+    ...(base.plugins && { plugins: base.plugins }),
     runner: mergeRunnerConfig(base.runner, effectiveOverlay.runner),
     logs: mergeLogsConfig(base.logs, effectiveOverlay.logs),
     service: mergeServiceConfig(base.service, effectiveOverlay.service),
@@ -401,8 +514,9 @@ export function loadLayeredWardenConfig(
     throw new ConfigLoadError(`Configuration file not found: ${baseConfigPath}`);
   }
 
+  const loadOptions: LoadConfigOptions = { onWarning: options.onWarning };
   if (!baseConfigPath) {
-    const repoConfig = loadWardenConfigFile(repoConfigPath);
+    const repoConfig = loadWardenConfigFile(repoConfigPath, loadOptions);
     return { config: repoConfig, repoConfig };
   }
 
@@ -410,16 +524,20 @@ export function loadLayeredWardenConfig(
     throw new ConfigLoadError('base-config-path and config-path must point to different files');
   }
 
-  const baseConfig = loadWardenConfigFile(baseConfigPath);
+  const baseConfig = loadWardenConfigFile(baseConfigPath, loadOptions);
   if (!existsSync(repoConfigPath)) {
     return { config: baseConfig, baseConfig };
   }
 
-  const repoConfig = withoutBaseDuplicateSkills(baseConfig, loadWardenConfigFile(repoConfigPath), {
+  const mergeOptions = {
     baseConfigPath: options.baseConfigPath,
     repoConfigPath: options.configPath ?? 'warden.toml',
     onWarning: options.onWarning,
-  });
+  };
+  const repoConfig = withoutRepoPlugins(
+    withoutBaseDuplicateSkills(baseConfig, loadWardenConfigFile(repoConfigPath, loadOptions), mergeOptions),
+    mergeOptions,
+  );
   return {
     config: mergeWardenConfigs(baseConfig, repoConfig),
     baseConfig,
@@ -466,12 +584,20 @@ export interface ResolvedTrigger {
   requestChanges?: boolean;
   /** Fail the check run when findings exceed failOn */
   failCheck?: boolean;
+  /** Incremental PR review (merged: trigger > skill > defaults) */
+  incremental?: boolean;
+  /** GitHub App slug whose checks count as incremental baselines (defaults only) */
+  incrementalApp?: string;
   /** Model (merged: trigger > skill > defaults > cli > env) */
   model?: string;
   /** Max agentic turns (merged: trigger > skill > defaults) */
   maxTurns?: number;
   /** Effort level for repo-aware skill execution. */
   effort?: AgentRuntimeConfig['effort'];
+  /** Output token cap for each model turn of repo-aware skill execution. */
+  maxOutputTokens?: number;
+  /** Deadline in ms for each model turn of repo-aware skill execution. */
+  turnTimeoutMs?: number;
   /** Runtime backend for all model-backed execution. */
   runtime?: RuntimeName;
   /** Model for auxiliary structured model calls. */
@@ -490,14 +616,26 @@ export interface ResolvedTrigger {
   batchDelayMs?: number;
   /** Max number of context files to include in prompts for this trigger */
   maxContextFiles?: number;
-  /** Global file ignore policy applied before scan limits and chunking */
+  /** Global file ignore policy applied before scan limits and slicing */
   ignore?: IgnoreConfig;
   /** Global scan limits applied after ignore filtering */
   scan?: ScanConfig;
-  /** Chunking configuration for eligible files */
-  chunking?: ChunkingConfig;
+  /** Slicing configuration for eligible files */
+  slicing?: SlicingConfig;
   /** Schedule-specific configuration */
   schedule?: ScheduleConfig;
+  /** Set when a `[plugins.<name>]` section produced this entry. `name` and `skill` are the plugin name. */
+  plugin?: ResolvedPlugin;
+}
+
+/** The plugin a resolved trigger runs. */
+export interface ResolvedPlugin {
+  /** npm package that ships the plugin. */
+  package: string;
+  /** Exact version, for plugins not bundled with Warden. */
+  version?: string;
+  /** Raw `[plugins.<name>.options]`, checked by the plugin's schema when it loads. */
+  options?: Record<string, unknown>;
 }
 
 /** `id` is a verbose JSON blob, too unwieldy for a repeated cross-artifact join key. */
@@ -505,8 +643,9 @@ function deriveSkillExecutionId(identity: string): string {
   return createHash('sha256').update(identity).digest('hex').slice(0, 12);
 }
 
-function triggerIdentity(skill: SkillConfig, trigger: SkillTrigger | undefined): string {
+function triggerIdentity(skill: SkillConfig, trigger: SkillTrigger | undefined, plugin?: ResolvedPlugin): string {
   return JSON.stringify({
+    ...(plugin && { plugin }),
     skill: skill.name,
     remote: skill.remote,
     paths: skill.paths,
@@ -556,6 +695,21 @@ function resolveSkillSource(
 }
 
 /**
+ * Read a `[plugins.<name>]` section as a skill entry, so plugins share the
+ * skill fallbacks. `[plugins.<name>.agent]` wins over the flat `model` and
+ * `maxTurns` keys, which are the names skills use.
+ */
+function pluginAsSkill(name: string, section: PluginConfig): SkillConfig {
+  const { package: _package, version: _version, agent, auxiliary: _auxiliary, options: _options, ...shared } = section;
+  return {
+    ...shared,
+    name,
+    model: emptyToUndefined(agent?.model) ?? shared.model,
+    maxTurns: agent?.maxTurns ?? shared.maxTurns,
+  };
+}
+
+/**
  * Convert empty strings to undefined.
  * GitHub Actions substitutes unconfigured secrets with empty strings,
  * so we need to treat '' as "not set" for optional config values.
@@ -596,8 +750,21 @@ export function resolveSkillConfigs(
     defaults?.auxiliary?.maxRetries ??
     defaults?.auxiliaryMaxRetries;
 
-  for (const skill of config.skills) {
-    const skillSource = resolveSkillSource(skill, skillRootsByName);
+  const entries: { skill: SkillConfig; plugin?: ResolvedPlugin; section?: PluginConfig }[] = [
+    ...config.skills.map((skill) => ({ skill })),
+    ...Object.entries(config.plugins ?? {}).map(([name, section]) => ({
+      skill: pluginAsSkill(name, section),
+      plugin: {
+        package: pluginPackageName(name, section),
+        ...(section.version && { version: section.version }),
+        ...(section.options && { options: section.options }),
+      },
+      section,
+    })),
+  ];
+
+  for (const { skill, plugin, section } of entries) {
+    const skillSource = plugin ? {} : resolveSkillSource(skill, skillRootsByName);
     const baseModel =
       emptyToUndefined(skill.model) ??
       emptyToUndefined(defaults?.agent?.model) ??
@@ -605,7 +772,17 @@ export function resolveSkillConfigs(
       emptyToUndefined(cliModel) ??
       envModel;
     const baseMaxTurns = skill.maxTurns ?? defaults?.agent?.maxTurns ?? defaults?.maxTurns;
-    const effort = defaults?.agent?.effort;
+    const effort = section?.agent?.effort ?? defaults?.agent?.effort;
+    const lanes = {
+      effort,
+      maxOutputTokens: section?.agent?.maxOutputTokens ?? defaults?.agent?.maxOutputTokens,
+      turnTimeoutMs: section?.agent?.turnTimeoutMs ?? defaults?.agent?.turnTimeoutMs,
+      runtime,
+      auxiliaryModel: emptyToUndefined(section?.auxiliary?.model) ?? auxiliaryModel,
+      auxiliaryEffort: section?.auxiliary?.effort ?? auxiliaryEffort,
+      synthesisModel,
+      auxiliaryMaxRetries,
+    };
 
     // Merge ignorePaths: skill-level + defaults (additive, not override)
     const mergedIgnorePaths = [
@@ -621,8 +798,8 @@ export function resolveSkillConfigs(
     if (!skill.triggers || skill.triggers.length === 0) {
       // Wildcard: no triggers means run everywhere
       result.push({
-        id: triggerIdentity(skill, undefined),
-        skillExecutionId: deriveSkillExecutionId(triggerIdentity(skill, undefined)),
+        id: triggerIdentity(skill, undefined, plugin),
+        skillExecutionId: deriveSkillExecutionId(triggerIdentity(skill, undefined, plugin)),
         name: skill.name,
         skill: skill.name,
         type: '*',
@@ -635,27 +812,25 @@ export function resolveSkillConfigs(
         reportOnSuccess: skill.reportOnSuccess ?? defaults?.reportOnSuccess,
         requestChanges: skill.requestChanges ?? defaults?.requestChanges,
         failCheck: skill.failCheck ?? defaults?.failCheck,
+        incremental: skill.incremental ?? defaults?.incremental,
+        incrementalApp: defaults?.incrementalApp,
         model: baseModel,
         maxTurns: baseMaxTurns,
-        effort,
-        runtime,
-        auxiliaryModel,
-        auxiliaryEffort,
-        synthesisModel,
-        auxiliaryMaxRetries,
+        ...lanes,
         verifyFindings: resolveVerifyFindings(defaults, skill),
         minConfidence: skill.minConfidence ?? defaults?.minConfidence,
         batchDelayMs: defaults?.batchDelayMs,
-        maxContextFiles: defaults?.chunking?.maxContextFiles,
+        maxContextFiles: defaults?.slicing?.maxContextFiles,
         ignore: defaults?.ignore,
         scan: defaults?.scan,
-        chunking: defaults?.chunking,
+        slicing: defaults?.slicing,
+        ...(plugin && { plugin }),
       });
     } else {
       for (const trigger of skill.triggers) {
         result.push({
-          id: triggerIdentity(skill, trigger),
-          skillExecutionId: deriveSkillExecutionId(triggerIdentity(skill, trigger)),
+          id: triggerIdentity(skill, trigger, plugin),
+          skillExecutionId: deriveSkillExecutionId(triggerIdentity(skill, trigger, plugin)),
           name: skill.name,
           skill: skill.name,
           type: trigger.type,
@@ -672,22 +847,20 @@ export function resolveSkillConfigs(
           reportOnSuccess: trigger.reportOnSuccess ?? skill.reportOnSuccess ?? defaults?.reportOnSuccess,
           requestChanges: trigger.requestChanges ?? skill.requestChanges ?? defaults?.requestChanges,
           failCheck: trigger.failCheck ?? skill.failCheck ?? defaults?.failCheck,
+          incremental: trigger.incremental ?? skill.incremental ?? defaults?.incremental,
+          incrementalApp: defaults?.incrementalApp,
           model: emptyToUndefined(trigger.model) ?? baseModel,
           maxTurns: trigger.maxTurns ?? baseMaxTurns,
-          effort,
-          runtime,
-          auxiliaryModel,
-          auxiliaryEffort,
-          synthesisModel,
-          auxiliaryMaxRetries,
+          ...lanes,
           verifyFindings: resolveVerifyFindings(defaults, skill, trigger),
           minConfidence: trigger.minConfidence ?? skill.minConfidence ?? defaults?.minConfidence,
           batchDelayMs: defaults?.batchDelayMs,
-          maxContextFiles: defaults?.chunking?.maxContextFiles,
+          maxContextFiles: defaults?.slicing?.maxContextFiles,
           ignore: defaults?.ignore,
           scan: defaults?.scan,
-          chunking: defaults?.chunking,
+          slicing: defaults?.slicing,
           schedule: trigger.schedule,
+          ...(plugin && { plugin }),
         });
       }
     }

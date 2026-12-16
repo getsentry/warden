@@ -1,0 +1,32 @@
+{
+  "given": "getOptionSchema in static/app/views/admin/options.tsx validates a required text option with z.string().min(1), so a whitespace-only value passes. The install wizard uses it for required options such as mail.host and mail.port, which are FLAG_REQUIRED without FLAG_ALLOW_EMPTY. SystemOptionsEndpoint.put strips string values and deletes an option whose stripped value is empty, then returns success, so the wizard reports success while the SMTP setting silently falls back to its default.",
+  "files": [
+    "static/app/views/admin/options.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "990337da0fd8ca2181029f2c38089c8a7ef9d1df"
+  },
+  "should_find": [
+    {
+      "finding": "Required text options are validated with .min(1) without trimming, so a whitespace-only value such as '   ' for mail.host passes the install wizard, and the options API strips it to empty and deletes the option instead of saving it."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132661#discussion_r4768574558",
+    "fix": "https://github.com/getsentry/sentry/commit/6fa740a58567f715b0fabb074cd7a31ad7d484b2",
+    "tier_reason": "It needs an admin to enter only whitespace in a required install-wizard field, and the result is that the option falls back to its default.",
+    "evidence": [
+      "static/app/views/admin/options.tsx@990337da0fd8:L269-L272: required text uses `z.string({error: requiredMessage}).min(1, requiredMessage)` with no trim",
+      "static/app/views/admin/options.tsx@990337da0fd8:L176-L187,L225: mail.host and mail.port are 'text' definitions; required = definition.required || (field.required && !field.allowEmpty)",
+      "src/sentry/options/defaults.py@990337da0fd8:L94-L102: mail.host and mail.port are FLAG_REQUIRED | FLAG_PRIORITIZE_DISK, without FLAG_ALLOW_EMPTY",
+      "static/app/views/admin/installWizard/index.tsx@990337da0fd8:L158-L161,L115-L119: the field validator is getOptionSchema(definition, required), the form PUTs /internal/options/, and onSuccess calls onConfigured",
+      "src/sentry/api/endpoints/system_options.py@990337da0fd8:L117-L137: `v = v.strip()`, then `if not (option.flags & options.FLAG_ALLOW_EMPTY) and not v: options.delete(k)`",
+      "Fix static/app/views/admin/options.tsx@6fa740a58567:L282: `z.string({error: requiredMessage}).trim().min(1, requiredMessage).pipe(format)`"
+    ]
+  }
+}

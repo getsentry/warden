@@ -1,0 +1,23 @@
+{
+  "given": "This commit fixes a bug the code used to have: Forged bot reviews on legacy GitHub Enterprise can bypass write-access gate: The write-access gate is skipped for `author_is_bot`, but on GitHub Enterprise legacy hosts that skip webhook signature verification an attacker can forge a `user.type: Bot` payload to bypass the authorization check and drive Autofix iterations.",
+  "files": [
+    "src/sentry/tasks/seer/pr_iteration.py",
+    "src/sentry/seer/autofix/pr_iteration/listeners/review.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "82b8058d00a0fae5e4381dcca08d838bd492ab11"
+  },
+  "should_not_find": [
+    "Forged bot reviews on legacy GitHub Enterprise can bypass write-access gate: The write-access gate is skipped for `author_is_bot`, but on GitHub Enterprise legacy hosts that skip webhook signature verification an attacker can forge a `user.type: Bot` payload to bypass the authorization check and drive Autofix iterations."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/82b8058d00a0fae5e4381dcca08d838bd492ab11",
+    "pair": "sentry-121845-forged-bot-reviews-on-legacy-github-enterprise-can-bypass-wr",
+    "fix": "pr_iteration.py:945 requires delivery_authenticated; review.py:71 derives it"
+  }
+}

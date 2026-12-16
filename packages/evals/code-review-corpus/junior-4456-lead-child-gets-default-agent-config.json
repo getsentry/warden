@@ -1,0 +1,27 @@
+{
+  "given": "The childResult() fixture input makes sendChildResult call getConversationStore().createChild for a Thread whose parent is the web Lead. createChild writes the row through upsertConversation, whose insert sets agent_config to '{}'::jsonb whenever the parent conversation's kind is 'lead', so the Thread passes the isNotNull(agentConfig) filters used by listChildAgents and child lookup.",
+  "files": [
+    "packages/junior-evals/src/fixture/inputs.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "c326ca40df32406077a3352947d58c6419c9a709"
+  },
+  "should_not_find": [
+    "childResult() creates its Thread through createChild without a non-null agentConfig, so the Lead's listAgents and messageAgent cannot find or address it as a child agent."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/4456#discussion_r4705940164",
+    "reason": "upsertConversation gives every child of a Lead a non-null '{}' agent_config at insert, so fixture Threads are listed and addressable.",
+    "evidence": [
+      "packages/junior-evals/src/fixture/child-result.ts@c326ca40df32:L42-L48: createChild({ childConversationId, kind: \"thread\", parentConversationId: leadConversationId, ... })",
+      "packages/junior/src/chat/conversations/sql/store.ts@c326ca40df32:L361-L369: createChild calls this.upsertConversation for the new child",
+      "packages/junior/src/chat/conversations/sql/store.ts@c326ca40df32:L817-L823,L878: agentConfig = (select case when parent.kind = 'lead' then '{}'::jsonb end ...) is written in the insert values",
+      "packages/junior/src/chat/child-agents/list.ts@c326ca40df32:L73-L78: listChildAgents filters parentConversationId and isNotNull(agentConfig)",
+      "packages/junior-evals/src/fixture/agent.ts@c326ca40df32:L384-L395: child_result requires the web surface and passes the Lead's conversationId as leadConversationId"
+    ]
+  }
+}

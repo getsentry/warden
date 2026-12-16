@@ -1,0 +1,28 @@
+{
+  "given": "This commit fixes a bug the code used to have: The Picture-in-Picture window copies only document.body.className from the main document, not the data-color-scheme and data-theme-dark attributes on <html>, so the body.theme-dark rule in GlobalStyles reads Scraps variables that resolve to their light :root values and the PiP body renders light behind dark content.",
+  "files": [
+    "static/app/styles/global.tsx",
+    "static/app/scrapsProviders/pictureInPicture.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "5d8d849d44a8b2f16b55f5cbf250af29e92f3b9b"
+  },
+  "should_not_find": [
+    "The Picture-in-Picture window copies only document.body.className from the main document, not the data-color-scheme and data-theme-dark attributes on <html>, so the body.theme-dark rule in GlobalStyles reads Scraps variables that resolve to their light :root values and the PiP body renders light behind dark content."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/5d8d849d44a8b2f16b55f5cbf250af29e92f3b9b",
+    "pair": "sentry-131865-pip-missing-color-scheme",
+    "fix": "syncWindowTheme copies data-color-scheme and data-theme-dark from the main <html> into the PiP document on open, and a MutationObserver keeps them in sync.",
+    "evidence": [
+      "Before: pictureInPicture.tsx@e279978cfb7a:L9-10 `pipWindow.document.body.className = document.body.className;` only",
+      "After: pictureInPicture.tsx@5d8d849d44a8:L10-22 syncWindowTheme sets or removes each of ['data-color-scheme', 'data-theme-dark'] on the PiP documentElement; L44-50 also observes document.documentElement with `attributeFilter: ROOT_THEME_ATTRIBUTES`; global.tsx@5d8d849d44a8:L178-182 rule unchanged"
+    ],
+    "tier_reason": "It only affected the Picture-in-Picture window under a dark color scheme."
+  }
+}

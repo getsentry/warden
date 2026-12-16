@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: SAML2AcceptACSView and SAML2ACSView are csrf_exempt and pass the IdP's POST straight into the pipeline, and handle_unknown_identity reads `op` from that same POST. A cross-site auto-submitted IdP-initiated SAMLResponse with op=confirm, sent with the victim's session cookie, links the attacker's IdP identity to the victim's account.",
+  "files": [
+    "src/sentry/auth/providers/saml2/provider.py",
+    "src/sentry/auth/helper.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "ec963de4ec8c7f340f286c6f613e55458a9e5ddf"
+  },
+  "should_not_find": [
+    "SAML2AcceptACSView and SAML2ACSView are csrf_exempt and pass the IdP's POST straight into the pipeline, and handle_unknown_identity reads `op` from that same POST. A cross-site auto-submitted IdP-initiated SAMLResponse with op=confirm, sent with the victim's session cookie, links the attacker's IdP identity to the victim's account."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/ec963de4ec8c7f340f286c6f613e55458a9e5ddf",
+    "pair": "sentry-120467-saml-acs-honors-op-from-idp-post"
+  }
+}

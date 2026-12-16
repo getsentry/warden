@@ -1,0 +1,24 @@
+{
+  "given": "LocalFsBackend::path joins ObjectId::as_storage_path(), which writes the raw client-supplied {*key} from the URL, onto the storage root with no validation. A client authorized for one usecase/scope can use a key like ../../other-scope/... to read, overwrite or delete files outside its scope or the storage root.",
+  "files": [
+    "objectstore-service/src/backend/local_fs.rs",
+    "objectstore-service/src/id.rs"
+  ],
+  "checkout": {
+    "repository": "getsentry/objectstore",
+    "ref": "0aecae4aacf9b73a9a60c894e4ac4d0ca8da4073"
+  },
+  "should_find": [
+    {
+      "finding": "LocalFsBackend::path joins ObjectId::as_storage_path(), which writes the raw client-supplied {*key} from the URL, onto the storage root with no validation. A client authorized for one usecase/scope can use a key like ../../other-scope/... to read, overwrite or delete files outside its scope or the storage root."
+    }
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/objectstore/pull/750",
+    "tier_reason": "Filesystem backend is for dev/single-server use; keys come from internal service clients."
+  }
+}

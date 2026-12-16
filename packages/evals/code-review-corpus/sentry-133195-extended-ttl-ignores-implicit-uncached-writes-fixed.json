@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: for implicit providers, extended TTL cost ignored uncached tokens while uncached rewrites counted as benefit, overstating savings.",
+  "files": [
+    "src/sentry/ai_monitoring/prompt_cache.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "6d86c9f2176350f184fc45815da88cc5a741df4f"
+  },
+  "should_not_find": [
+    "extended_ttl_cost only charges the extended write premium on cache_write_tokens, so for implicit providers like OpenAI, whose prefix tokens are uncached_tokens, the extended lifetime's higher write price is never charged while uncached rewrites still count as benefit, overstating extended TTL savings."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/6d86c9f2176350f184fc45815da88cc5a741df4f",
+    "pair": "sentry-133195-extended-ttl-ignores-implicit-uncached-writes",
+    "fix": "For implicit policies, extended_ttl_cost now also adds (uncached_tokens - avoided_uncached) * (input * multiplier - input), and score() returns avoided uncached tokens.",
+    "tier_reason": "For every OpenAI-family group the extended-TTL premium is never charged on the prefix, so extendedTtlSavingsUsd is overstated on the normal path.",
+    "evidence": [
+      "Fix src/sentry/ai_monitoring/prompt_cache.py@6d86c9f21763:L305-L307: `if policy.implicit: group.extended_ttl_cost += (call.uncached_tokens - avoided_uncached) * (extended_write - prices.input)`",
+      "Buggy version: see sentry-133195-extended-ttl-ignores-implicit-uncached-writes.json evidence"
+    ]
+  }
+}

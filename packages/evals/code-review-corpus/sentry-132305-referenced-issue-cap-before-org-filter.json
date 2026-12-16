@@ -1,0 +1,30 @@
+{
+  "given": "build_referenced_issues_context in src/sentry/seer/entrypoints/slack/mention.py takes alert issue IDs gathered from a Slack thread and linked messages and lists the ones that belong to the connected organization. It truncates the list to _MAX_REFERENCED_ISSUES (3) first and only then queries Group with project__organization_id=organization.id, skipping IDs that do not match. If the first three IDs are from another organization the same Slack app posts for, or are deleted issues, an in-org issue later in the list is dropped and the context can come out empty.",
+  "files": [
+    "src/sentry/seer/entrypoints/slack/mention.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "ebb5fe22ec55424070724dfacf0e2fb9f7918c04"
+  },
+  "should_find": [
+    {
+      "finding": "build_referenced_issues_context caps issue_ids at _MAX_REFERENCED_ISSUES before the organization-scoped Group query, so other-org or deleted issue IDs can take every slot and in-org issues are left out."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132305#discussion_r4677545158",
+    "fix": "https://github.com/getsentry/sentry/commit/a2ed88b2553491a7f95c5550bcc53a54a3ee7e8d",
+    "evidence": [
+      "src/sentry/seer/entrypoints/slack/mention.py@ebb5fe22ec55:L50: `_MAX_REFERENCED_ISSUES = 3`",
+      "src/sentry/seer/entrypoints/slack/mention.py@ebb5fe22ec55:L412: `issue_ids = list(issue_ids)[:_MAX_REFERENCED_ISSUES]` runs before L416-L420 `Group.objects.filter(id__in=issue_ids, project__organization_id=organization.id)`; L424-L426 skips missing groups with `continue` and does not backfill",
+      "src/sentry/seer/entrypoints/slack/tasks.py@ebb5fe22ec55:L214-L229 (caller): issue_ids = alert IDs from the whole thread history (`extract_alert_issue_ids(messages, ...)`) plus `linked_result.issue_ids` from linked messages in any channel; nothing filters by org before the cap",
+      "Fix a2ed88b25534 mention.py:L51 `_MAX_ISSUE_IDS_TO_LOOK_UP = 50`, L414 caps lookups at 50, L429 `if len(lines) == _MAX_REFERENCED_ISSUES: break` caps after the org filter"
+    ],
+    "tier_reason": "It needs other-org or deleted alert IDs to fill the first three slots, an edge case that only removes extra context passed to Seer."
+  }
+}

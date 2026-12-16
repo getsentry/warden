@@ -1,0 +1,26 @@
+{
+  "given": "In the metrics branch of useTransactionWebVitalsScoresQuery, rows are first filtered to those whose score count for the vital is above 0, then p75 is mapped with Number(row[p75Field] ?? 0). The score count and the p75 aggregate the same trace metric browser.web_vital.<vital>, and every trace metric datapoint carries a required value, so a kept row always has a non-null p75.",
+  "files": [
+    "static/app/views/insights/browser/webVitals/queries/storedScoreQueries/useTransactionWebVitalsScoresQuery.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "6648b39f3d8d565365331a11a518e7ec3772217d"
+  },
+  "should_not_find": [
+    "In the metrics path, a null p75 for a page is coerced to 0 by Number(row[p75Field] ?? 0), so missing vitals render as 0 or 0.00 in the pages table."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132685#discussion_r4715006290",
+    "reason": "Only rows with a positive count of browser.web_vital.<vital> datapoints survive the filter, and p75 over at least one datapoint of that metric is never null, so the ?? 0 fallback is not reached.",
+    "evidence": [
+      "static/app/views/insights/browser/webVitals/queries/storedScoreQueries/useTransactionWebVitalsScoresQuery.tsx@6648b39f3d8d:L181-L192: .filter(row => Number(row[scoreCountField] ?? 0) > 0) before mapping p75 with Number(row[p75Field] ?? 0)",
+      "static/app/views/dashboards/utils/webVitalTraceMetricFields.tsx@6648b39f3d8d:L22-L37,L43-L66: p75 field is p75(value, browser.web_vital.<vital>, distribution, unit); score count field is count(tags[score.ratio.<vital>,number], browser.web_vital.<vital>, distribution, unit), the same metric",
+      "static/app/views/dashboards/utils/prebuiltConfigs/utils/traceMetricField.ts@6648b39f3d8d:L7-L16: field format aggregation(attribute,metric_name,metric_type,unit)",
+      "getsentry/relay@af8637336ae6 relay-event-schema/src/protocol/trace_metric/mod.rs:L43-L46: TraceMetric.value is #[metastructure(required = true)], so every stored datapoint has a numeric value"
+    ]
+  }
+}

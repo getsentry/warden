@@ -1,0 +1,33 @@
+{
+  "given": "analyze() in src/sentry/ai_monitoring/prompt_cache.py replays calls grouped by (conversation_id, provider, model, agent), but totals each call into analysis.group(call.key), where GroupKey also includes code_file_path and code_function. In score(), the extended-TTL benefit of an avoided rewrite is added to the later call's group, while the extended write premium for the earlier call's write is added to the earlier call's group. When consecutive calls in one conversation come from different call sites, the later call site gets the benefit with little matching cost, so its extended TTL savings are overstated.",
+  "files": [
+    "src/sentry/ai_monitoring/prompt_cache.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "84eabf6159dd0dec9caa04bf526f20e9163cbea2"
+  },
+  "should_find": [
+    {
+      "finding": "Sequences span call sites but totals are per GroupKey including call site, and score() adds extended_ttl_benefit to the later call's group while extended_ttl_cost for the establishing write goes to the earlier call's group, so the later call site's extended TTL savings are overstated."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133195#discussion_r4772497765",
+    "fix": "https://github.com/getsentry/sentry/commit/6d86c9f2176350f184fc45815da88cc5a741df4f",
+    "tier_reason": "Only per-row attribution is wrong, and only when one conversation's consecutive calls come from different call sites; the totals across groups are unchanged.",
+    "evidence": [
+      "src/sentry/ai_monitoring/prompt_cache.py@84eabf6159dd:L98-L106: GroupKey includes code_file_path and code_function",
+      "src/sentry/ai_monitoring/prompt_cache.py@84eabf6159dd:L309-L310: sequences are keyed by (conversation_id, provider, model, agent) only, so one replay spans call sites",
+      "src/sentry/ai_monitoring/prompt_cache.py@84eabf6159dd:L278-L286: each call uses `group = analysis.group(call.key)` and passes that group to score()",
+      "src/sentry/ai_monitoring/prompt_cache.py@84eabf6159dd:L275: `group.extended_ttl_benefit += cost` goes to the later (rewriting) call's group",
+      "src/sentry/ai_monitoring/prompt_cache.py@84eabf6159dd:L287-L291: the establishing call's extended write premium goes to that earlier call's group",
+      "Trigger (test added in the fix): Anthropic calls at t=0 from agents/plan.py and t=600 from agents/reply.py with write=100_000 each; the reader group gets the benefit",
+      "Fix src/sentry/ai_monitoring/prompt_cache.py@6d86c9f21763:L282: `prev_group.extended_ttl_benefit += cost`"
+    ]
+  }
+}

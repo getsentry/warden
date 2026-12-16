@@ -4,20 +4,25 @@
   "type": "module",
   "scripts": {
     "evals": "vitest run --config vitest.config.ts",
+    "evals:security": "WARDEN_EVALS_CORPUS=security-corpus vitest run --config vitest.config.ts",
+    "evals:code-review": "WARDEN_EVALS_CORPUS=code-review-corpus vitest run --config vitest.config.ts",
     "scaffold": "tsx scripts/scaffold-eval.ts",
     "test": "vitest run --config vitest.unit.config.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.98.0",
     "@octokit/rest": "^22.0.1",
     "@sentry/warden": "workspace:*",
+    "@sentry/warden-plugin-api": "workspace:*",
+    "@sentry/warden-plugin-code-review": "workspace:*",
+    "@sentry/warden-plugin-security-review": "workspace:*",
     "dotenv": "^17.4.2",
     "vitest-evals": "0.11.0",
     "yaml": "^2.9.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@sentry/roach": "^0.4.0",
     "@types/node": "^25.9.1",
     "tsx": "^4.23.12",
     "typescript": "^6.0.3",

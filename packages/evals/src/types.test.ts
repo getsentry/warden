@@ -22,6 +22,7 @@ function makeJudgeResponse(overrides: Partial<JudgeResponse> = {}): JudgeRespons
   return {
     expectations: [{ met: true, matchedFindingIndex: 0, reasoning: 'Found it' }],
     antiExpectations: [],
+    findings: [],
     ...overrides,
   };
 }

@@ -1,0 +1,30 @@
+{
+  "given": "TraceTree.ExpandAll in static/app/views/performance/traceDetails/traceModels/traceTree.tsx calls setAllExpanded(tree, true), which for a parent autogroup node only queues node.tail.children and continues, so the spans in the head-to-tail chain are never visited or set expanded. A user can collapse a visible chain span through the row toggle (onNodeExpand calls node.expand(false)). After that, Expand All leaves it collapsed, rows under it stay hidden, and Expand All can return false when nothing else changed.",
+  "files": [
+    "static/app/views/performance/traceDetails/traceModels/traceTree.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "a5dd4f2230d500c62f8c10023031560ebd7fb146"
+  },
+  "should_find": [
+    {
+      "finding": "setAllExpanded skips the head-to-tail chain of a parent autogroup (it only queues node.tail.children), so a chain span the user collapsed stays collapsed after Expand All and its rows remain hidden."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133189#discussion_r4785642673",
+    "fix": "https://github.com/getsentry/sentry/commit/0b9f3a36dde681f89129894513f0bc82e4e0afba",
+    "tier_reason": "The user has to collapse a span inside an expanded parent autogroup by hand before pressing Expand All.",
+    "evidence": [
+      "static/app/views/performance/traceDetails/traceModels/traceTree.tsx@a5dd4f2230d5:L1072-L1074: `static ExpandAll(tree) { return setAllExpanded(tree, true); }`",
+      "static/app/views/performance/traceDetails/traceModels/traceTree.tsx@a5dd4f2230d5:L1482-L1489: for isParentAutogroupedNode(node) it pushes only node.tail.children and `continue`s; head-to-tail chain nodes are never setExpanded",
+      "static/app/views/performance/traceDetails/trace.tsx@a5dd4f2230d5:L249-L256: onNodeExpand calls `node.expand(value, treeRef.current)` from a row toggle, so a visible chain span can be collapsed (the trigger)",
+      "Fix: static/app/views/performance/traceDetails/traceModels/traceTree.tsx@0b9f3a36dde6:L1486-L1489: walks `chainNode` from node.head to node.tail calling `chainNode.setExpanded(true)`"
+    ]
+  }
+}

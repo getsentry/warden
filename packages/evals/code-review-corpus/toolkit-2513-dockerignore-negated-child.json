@@ -1,0 +1,26 @@
+{
+  "given": "packages/cli/.dockerignore is '**' followed by !dist-bin/sentry-linux-amd64 and !dist-bin/sentry-linux-arm64. BuildKit's context walker still descends into an excluded directory when an exception pattern starts with that directory's path, so the two negated binaries are sent in the build context.",
+  "files": [
+    "packages/cli/.dockerignore"
+  ],
+  "checkout": {
+    "repository": "getsentry/toolkit",
+    "ref": "6b375ad68d01bda68c684f4ac80449caec6ce6b6"
+  },
+  "should_not_find": [
+    "Because '**' also ignores the dist-bin/ parent directory, BuildKit never re-includes dist-bin/sentry-linux-amd64 or dist-bin/sentry-linux-arm64, so COPY dist-bin/sentry-linux-$TARGETARCH fails for every image build."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/toolkit/pull/2513#discussion_r4707446455",
+    "reason": "BuildKit walks into an excluded directory when an exclusion exception targets a path inside it, so the negated dist-bin binaries stay in the context, and the image built and passed its smoke test on the merge commit with this exact file.",
+    "evidence": [
+      "packages/cli/.dockerignore@6b375ad68d01:L1-L3: '**', '!dist-bin/sentry-linux-amd64', '!dist-bin/sentry-linux-arm64'",
+      "packages/cli/Dockerfile@6b375ad68d01:L20-L21: ARG TARGETARCH; COPY --chmod=555 dist-bin/sentry-linux-$TARGETARCH /usr/local/bin/sentry",
+      "tonistiigi/fsutil@e075fd9305eb filter.go:L268-L291: for an excluded directory, if any exclusion-exception pattern has the directory path as prefix, the walker continues into it instead of returning SkipDir",
+      "getsentry/toolkit actions job 142897435297 ('Build Docker Image') on merge commit 948c174d0e04, whose packages/cli/.dockerignore is identical: 'Build and push' and 'Smoke test' steps concluded success"
+    ]
+  }
+}

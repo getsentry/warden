@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: Raw GitHub sender_login surfaced in durable analytics payload: `_fold_open_head` and `_fold_sync_chain` now store raw `sender_login` in the activity document so it can be included in the `ci_head_results` JSON sent to BigQuery via `PrCloseMetricsEvent`.",
+  "files": [
+    "src/sentry/pr_metrics/activity_doc.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "5ca10bda1dbaa73a1849ab8533788f666502da45"
+  },
+  "should_not_find": [
+    "Raw GitHub sender_login surfaced in durable analytics payload: `_fold_open_head` and `_fold_sync_chain` now store raw `sender_login` in the activity document so it can be included in the `ci_head_results` JSON sent to BigQuery via `PrCloseMetricsEvent`."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/5ca10bda1dbaa73a1849ab8533788f666502da45",
+    "pair": "sentry-121310-raw-github-sender-login-surfaced-in-durable-analytics-payloa",
+    "fix": "activity_doc.py:884-909 CiHeadResult has no sender_login; ci_head_results rows ~978-990 emit only actor."
+  }
+}

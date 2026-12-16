@@ -1,0 +1,26 @@
+{
+  "given": "apps/ios/fastlane/Fastfile calls upload_to_testflight with changelog: beta[\"notes\"], skip_waiting_for_build_processing: true, and skip_submission: true, and apps/ios/Gemfile.lock pins fastlane 2.242.0. In that version pilot returns right after upload only when no changelog is set; with a changelog it waits until the build appears and sets What to Test before the skip_submission return.",
+  "files": [
+    "apps/ios/fastlane/Fastfile"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "101c3e28c284689f056ecbfe11dae85b1b115aed"
+  },
+  "should_not_find": [
+    "upload_to_testflight never sets the changelog (What to Test) because skip_waiting_for_build_processing: true makes fastlane pilot exit immediately after the binary upload."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/3929#discussion_r4674936980",
+    "reason": "fastlane 2.242.0 pilot skips waiting only when changelog is nil; with a changelog it waits for the build to appear and update_beta_app_meta sets whats_new before honoring skip_submission.",
+    "evidence": [
+      "apps/ios/fastlane/Fastfile@101c3e28c284:L93-L99: upload_to_testflight(api_key:, changelog: beta[\"notes\"], skip_waiting_for_build_processing: true, skip_submission: true)",
+      "apps/ios/Gemfile.lock@101c3e28c284:L65: fastlane (2.242.0)",
+      "fastlane/fastlane@2.242.0 pilot/lib/pilot/build_manager.rb:L66-L77,L87-L88: with skip_waiting_for_build_processing, returns early only if config[:changelog].nil?; otherwise sets return_when_build_appears = true, waits for the build, then calls distribute",
+      "fastlane/fastlane@2.242.0 pilot/lib/pilot/build_manager.rb:L191-L193,L278-L283: distribute calls update_beta_app_meta before `return if config[:skip_submission]`, and update_beta_app_meta calls update_localized_build_review with whats_new: options[:changelog] when the changelog is non-empty"
+    ]
+  }
+}

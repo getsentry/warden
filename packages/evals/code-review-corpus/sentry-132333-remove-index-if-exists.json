@@ -1,0 +1,26 @@
+{
+  "given": "Migration src/sentry/seer/migrations/0051_remove_seerrun_referrer_index.py drops seer_seerru_organiz_186fda_idx with a plain migrations.RemoveIndex, even though the index may not exist in some databases. Sentry's schema editor (SafePostgresDatabaseSchemaEditor in src/sentry/db/postgres/schema.py) mixes in django-pg-zero-downtime-migrations' DatabaseSchemaEditorMixin, whose sql_delete_index is always \"DROP INDEX CONCURRENTLY IF EXISTS %(name)s\". That template does not depend on ZERO_DOWNTIME_MIGRATIONS_IDEMPOTENT_SQL, so the drop is a no-op where the index is missing.",
+  "files": [
+    "src/sentry/seer/migrations/0051_remove_seerrun_referrer_index.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "dfa0792aa9024719abf5002bc9cd0da082783b57"
+  },
+  "should_not_find": [
+    "migrations.RemoveIndex does not emit IF EXISTS because ZERO_DOWNTIME_MIGRATIONS_IDEMPOTENT_SQL is False, so the migration fails in databases where the referrer index was never created."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132333#discussion_r4680908456",
+    "reason": "django-pg-zero-downtime-migrations 0.18 defines sql_delete_index = \"DROP INDEX CONCURRENTLY IF EXISTS %(name)s\" unconditionally, and Sentry's schema editor uses that mixin, so RemoveIndex already emits IF EXISTS.",
+    "evidence": [
+      "src/sentry/seer/migrations/0051_remove_seerrun_referrer_index.py@dfa0792aa902:L28-L31: `migrations.RemoveIndex(model_name=\"seerrun\", name=\"seer_seerru_organiz_186fda_idx\")`",
+      "src/sentry/db/postgres/base.py@dfa0792aa902:L144 `SchemaEditorClass = DatabaseSchemaEditorProxy`; src/sentry/db/postgres/schema.py@dfa0792aa902:L87 `class SafePostgresDatabaseSchemaEditor(DatabaseSchemaEditorMixin, PostgresDatabaseSchemaEditor)` and the proxy picks it (or MakeBtreeGistSchemaEditor) at about L230-L238",
+      "django-pg-zero-downtime-migrations@0.18 (uv.lock) backends/postgres/schema.py:L439: `sql_delete_index = PGShareUpdateExclusive(\"DROP INDEX CONCURRENTLY IF EXISTS %(name)s\")` in DatabaseSchemaEditorMixin (L208), not gated by IDEMPOTENT_SQL",
+      "Django 5.2.17 (uv.lock) django/db/backends/postgresql/schema.py:L25-L26 `sql_delete_index = \"DROP INDEX IF EXISTS %(name)s\"`, L324-L330 _delete_index_sql uses it; Index.remove_sql calls _delete_index_sql. So both editors emit IF EXISTS"
+    ]
+  }
+}

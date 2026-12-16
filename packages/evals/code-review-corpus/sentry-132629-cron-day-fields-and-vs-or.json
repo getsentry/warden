@@ -1,0 +1,27 @@
+{
+  "given": "In static/app/views/seerWorkflows/utils.ts, parseCrontab sets matchesEitherDay only when neither the day-of-month nor the day-of-week field starts with '*', and getNextCronFiring ANDs the two day fields otherwise. This deliberately mirrors the backend scheduler in src/sentry/cadence/schedule.py, which runs schedules with CronSim; CronSim (like Vixie cron) ANDs the day fields when either starts with '*', including step values like */3. So for '0 0 */3 * 1' after Friday, October 23, 2026, the real next firing is November 16, 2026, which is what the UI shows.",
+  "files": [
+    "static/app/views/seerWorkflows/utils.ts",
+    "src/sentry/cadence/schedule.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "6ebc509fb320d141c6693e755815c4ef7ef1ef88"
+  },
+  "should_not_find": [
+    "Step-based day fields such as */3 disable OR matching because of the startsWith('*') check, so for '0 0 */3 * 1' the displayed next run skips the valid Monday, October 26, 2026 firing and shows November 16."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132629#discussion_r4702196667",
+    "reason": "The backend scheduler uses CronSim 2.6, which ANDs the day fields when either starts with '*' and yields 2026-11-16 as the next firing for '0 0 */3 * 1' after 2026-10-23, so October 26 is not a real firing and the UI matches.",
+    "evidence": [
+      "static/app/views/seerWorkflows/utils.ts@6ebc509fb320:L146: `matchesEitherDay: !dayOfMonth.startsWith('*') && !dayOfWeek.startsWith('*')`.",
+      "static/app/views/seerWorkflows/utils.ts@6ebc509fb320:L168-L170: getNextCronFiring ORs the day matches only when matchesEitherDay is true, and ANDs them otherwise.",
+      "src/sentry/cadence/schedule.py@6ebc509fb320:L10 and L81: the backend scheduler fires schedules with `CronSim(expression, ...)`. uv.lock@6ebc509fb320:L246-L247 pins cronsim 2.6.",
+      "Running CronSim 2.6 on `CronSim('0 0 */3 * 1', datetime(2026,10,23,12))` returns 2026-11-16, 2026-12-07, 2026-12-28. October 26 is not a real firing, and Nov 16 matches what utils.ts computes."
+    ]
+  }
+}

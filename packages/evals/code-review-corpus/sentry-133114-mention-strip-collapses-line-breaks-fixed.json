@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: segment.strip() removed newlines around mentions, collapsing multiline comments into one line once blocks were joined with spaces.",
+  "files": [
+    "src/sentry/notifications/platform/templates/activity/note.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "bf95f24893e6f57af1a0bcf5593b5249904f666b"
+  },
+  "should_not_find": [
+    "get_comment_text_blocks calls segment.strip(), which removes the newlines around a **mention**, and the renderers join blocks with spaces, so a multiline comment with a mention on its own line collapses into a single line."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/bf95f24893e6f57af1a0bcf5593b5249904f666b",
+    "pair": "sentry-133114-mention-strip-collapses-line-breaks",
+    "fix": "segment.strip() became segment.strip(\" \"), so only edge spaces are dropped and newlines around a mention are kept.",
+    "tier_reason": "It only changes formatting, flattening line breaks in comments that put a mention on its own line, and no content is lost.",
+    "evidence": [
+      "Fix src/sentry/notifications/platform/templates/activity/note.py@bf95f24893e6:L47: `segment = segment.strip(\" \")`",
+      "Buggy version: see sentry-133114-mention-strip-collapses-line-breaks.json evidence"
+    ]
+  }
+}

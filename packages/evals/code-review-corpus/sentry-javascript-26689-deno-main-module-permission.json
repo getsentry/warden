@@ -1,0 +1,26 @@
+{
+  "given": "collectModules in packages/deno/src/integrations/modules.ts reads Deno.mainModule before any permission-guarded read. The SDK's minimum supported Deno is 2.8.3, and in Deno 2.x the mainModule getter returns the main module URL with no permission check, so reading it without --allow-read does not throw.",
+  "files": [
+    "packages/deno/src/integrations/modules.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-javascript",
+    "ref": "44875b36e8cfc854fff709e082f632204298dbda"
+  },
+  "should_not_find": [
+    "Accessing Deno.mainModule without --allow-read throws a permission error inside processEvent, so the modules event processor drops the event."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-javascript/pull/26689#discussion_r4691886279",
+    "reason": "Deno removed the read-permission check from op_main_module before 2.0, and the SDK requires Deno 2.8.3 or later, so Deno.mainModule never throws for lack of read permission.",
+    "evidence": [
+      "packages/deno/src/integrations/modules.ts@44875b36e8cf:L43-L46: collectModules reads Deno.mainModule.startsWith('file:') before the querySync-guarded readFile",
+      "MIGRATION.md@44875b36e8cf:L38: 'The minimum supported Deno version is now 2.8.3'; .github/workflows/build.yml@44875b36e8cf:L536-L538 runs Deno v2.8.3",
+      "denoland/deno@v2.8.3 (ba699088698c) runtime/ops/runtime.rs:L18-L21: op_main_module returns state.borrow::<ModuleSpecifier>().to_string() with no permission check; runtime/js/99_main.js:L691 exposes mainModule as a getter over op_main_module",
+      "denoland/deno@v1.46.0 runtime/ops/runtime.rs:L20-L30 still called check_read_blind for file: main modules; v2.0.0 L19-L23 already had no check, so the vendored lib.deno.d.ts 'requires read permission' comment is stale"
+    ]
+  }
+}

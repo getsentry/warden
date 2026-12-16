@@ -1,4 +1,278 @@
 # Changelog
+## 0.58.0
+
+### Bug Fixes 🐛
+
+- (incremental) Keep review baselines across pushes, rebases and releases by @dcramer with @sentry-junior in [#643](https://github.com/getsentry/warden/pull/643)
+
+## 0.57.0
+
+### Breaking Changes 🛠
+
+- (plugins) Add the Warden plugin API and rename chunking to slicing by @sentry-junior, @claude and @getsantry in [#617](https://github.com/getsentry/warden/pull/617)
+
+### New Features ✨
+
+#### Evals
+
+- Record agent turns for each eval finding by @dcramer with @sentry-junior in [#623](https://github.com/getsentry/warden/pull/623)
+- Add code-review corpus bench by @dcramer with @sentry-junior in [#614](https://github.com/getsentry/warden/pull/614)
+- Add 37 security corpus bugs and fixed-code controls by @dcramer with @sentry-junior in [#613](https://github.com/getsentry/warden/pull/613)
+- Report scenario metadata as Sentry Evals case attributes by @dcramer with @sentry-junior in [#612](https://github.com/getsentry/warden/pull/612)
+- Add vetted security corpus bugs and severity tiers by @dcramer with @sentry-junior in [#611](https://github.com/getsentry/warden/pull/611)
+- Send eval traces to Sentry and link them from Sentry Evals by @dcramer with @sentry-junior and @getsantry in [#608](https://github.com/getsentry/warden/pull/608)
+
+#### Plugins
+
+- Add warden.decide for typed decisions by @dcramer with @sentry-junior and @claude in [#634](https://github.com/getsentry/warden/pull/634)
+- Load plugins from warden.toml and bundle first-party plugins by @sentry-junior, @claude and @getsantry in [#624](https://github.com/getsentry/warden/pull/624)
+- Add the security-review and code-review plugins by @sentry-junior and @claude in [#628](https://github.com/getsentry/warden/pull/628)
+- Run skills and plugins through one reviewer entry point by @sentry-junior, @claude and @getsantry in [#619](https://github.com/getsentry/warden/pull/619)
+
+#### Other
+
+- (code-review) Structure the code-review skill like security-review by @dcramer with @sentry-junior in [#639](https://github.com/getsentry/warden/pull/639)
+- (sdk) Let agents wrap up within their turn budget by @dcramer with @sentry-junior and @getsantry in [#625](https://github.com/getsentry/warden/pull/625)
+- (telemetry) Record hunk turns and verifier verdicts on spans by @dcramer with @sentry-junior and @getsantry in [#622](https://github.com/getsentry/warden/pull/622)
+
+### Bug Fixes 🐛
+
+- (config) Accept the old chunking config keys with a warning by @dcramer with @sentry-junior and @getsantry in [#656](https://github.com/getsentry/warden/pull/656)
+- (pi) Cap output and time on skill model turns by @dcramer with @sentry-junior and @getsantry in [#654](https://github.com/getsentry/warden/pull/654)
+- (sdk) Keep the hunk system prompt fixed per skill by @dcramer with @sentry-junior and @getsantry in [#626](https://github.com/getsentry/warden/pull/626)
+
+### Documentation 📚
+
+- (benchmarking) Add November 2026 model swap report by @gricha in [#631](https://github.com/getsentry/warden/pull/631)
+- (plugins) Add a page on how plugins work by @sentry-junior in [#629](https://github.com/getsentry/warden/pull/629)
+
+### Internal Changes 🔧
+
+- Relicense from FSL-1.1-ALv2 to Apache-2.0 by @dcramer with @sentry-junior and @getsantry in [#616](https://github.com/getsentry/warden/pull/616)
+
+## 0.56.0
+
+### New Features ✨
+
+#### Evals
+
+- Report finding precision next to catches by @dcramer with @sentry-junior in [#609](https://github.com/getsentry/warden/pull/609)
+- Record per-hunk traces in every eval report by @dcramer with @sentry-junior and @getsantry in [#604](https://github.com/getsentry/warden/pull/604)
+- Upload eval results to Sentry Evals by @dcramer with @sentry-junior in [#602](https://github.com/getsentry/warden/pull/602)
+- Continuously eval security-review against known security bugs by @dcramer with @sentry-junior in [#568](https://github.com/getsentry/warden/pull/568)
+
+### Bug Fixes 🐛
+
+#### Evals
+
+- Report LLM calls and duration to Sentry Evals by @dcramer with @sentry-junior and @getsantry in [#607](https://github.com/getsentry/warden/pull/607)
+- Upload security corpus misses as failed to Sentry Evals by @dcramer with @sentry-junior in [#606](https://github.com/getsentry/warden/pull/606)
+- Stop leaking the case name and record traces on every case by @sentry-junior and @getsantry in [#605](https://github.com/getsentry/warden/pull/605)
+- Count a found security corpus bug as caught by @dcramer with @sentry-junior in [#603](https://github.com/getsentry/warden/pull/603)
+- Run the security corpus with the action's defaults by @dcramer with @sentry-junior in [#600](https://github.com/getsentry/warden/pull/600)
+- Report why security corpus hunks failed by @dcramer with @sentry-junior in [#596](https://github.com/getsentry/warden/pull/596)
+- Let pi download rg and fd past Roach by @dcramer with @sentry-junior in [#594](https://github.com/getsentry/warden/pull/594)
+- Shard security-review evals by scenario by @dcramer with @sentry-junior in [#589](https://github.com/getsentry/warden/pull/589)
+
+#### Other
+
+- (sdk) Retry hunks when the runtime reports a provider error by @dcramer with @sentry-junior and @getsantry in [#601](https://github.com/getsentry/warden/pull/601)
+
+### Internal Changes 🔧
+
+#### Evals
+
+- Report a score below baseline as neutral by @sentry-junior and @claude in [#598](https://github.com/getsentry/warden/pull/598)
+- Don't fail security-review eval shards on scenario errors by @dcramer with @sentry-junior in [#593](https://github.com/getsentry/warden/pull/593)
+- Run security-review evals in 8 shards by @dcramer with @sentry-junior in [#592](https://github.com/getsentry/warden/pull/592)
+- Bump @sentry/roach to 0.4.0 by @dcramer with @sentry-junior in [#591](https://github.com/getsentry/warden/pull/591)
+
+#### Other
+
+- (service) Drop vercel CLI devDependency by @dcramer with @sentry-junior in [#597](https://github.com/getsentry/warden/pull/597)
+
+## 0.55.0
+
+### New Features ✨
+
+- (config) Inherit base incremental default in repo skills by @Jeffreyhung with @sentry-junior and @getsantry in [#578](https://github.com/getsentry/warden/pull/578)
+- (evals) Add auxiliary model and effort overrides by @gricha in [#581](https://github.com/getsentry/warden/pull/581)
+
+### Bug Fixes 🐛
+
+- (action) Keep open findings when no trigger matches the event by @lcian with @sentry-junior and @getsantry in [#576](https://github.com/getsentry/warden/pull/576)
+- (telemetry) Hash gen_ai input messages instead of sending content by @dcramer with @sentry-junior and @getsantry in [#579](https://github.com/getsentry/warden/pull/579)
+
+### Internal Changes 🔧
+
+- (deps) Upgrade every package to Sentry JS SDK v11 by @dcramer with @sentry-junior and @getsantry in [#580](https://github.com/getsentry/warden/pull/580)
+- (mcp) Use the Sentry CLI stdio server for Sentry MCP by @dcramer with @sentry-junior in [#571](https://github.com/getsentry/warden/pull/571)
+
+## 0.54.0
+
+### New Features ✨
+
+- (integrity-review) Scope the gate from the last covered run by @Jeffreyhung with @sentry-junior and @sentry-release-bot in [#574](https://github.com/getsentry/warden/pull/574)
+
+### Bug Fixes 🐛
+
+- (service) Count only filtered skill findings in outcome totals by @Jeffreyhung with @sentry-junior in [#572](https://github.com/getsentry/warden/pull/572)
+
+### Internal Changes 🔧
+
+- (action) Use internal app token to commit action bundle by @Jeffreyhung with @sentry-junior in [#575](https://github.com/getsentry/warden/pull/575)
+
+## 0.53.0
+
+### Internal Changes 🔧
+
+#### Release
+
+- Move to Craft auto versioning by @BYK with @sentry-junior in [#567](https://github.com/getsentry/warden/pull/567)
+
+#### Other
+
+- (warden) Enable incremental review by @Jeffreyhung with @sentry-junior in [#566](https://github.com/getsentry/warden/pull/566)
+
+## 0.52.0
+
+### New Features ✨
+
+#### Dashboard
+
+- Show a dedicated finding Evidence section by @gricha and @claude in [#545](https://github.com/getsentry/warden/pull/545)
+- Redesign findings workspace and add automatic themes by @gricha and @claude in [#533](https://github.com/getsentry/warden/pull/533)
+
+#### Pi
+
+- Configure provider headers by @PaulM5406, @ppsmilesi and @dcramer with @sentry-junior in [#516](https://github.com/getsentry/warden/pull/516)
+- Configure provider base URLs by @PaulM5406 and @ppsmilesi in [#512](https://github.com/getsentry/warden/pull/512)
+
+#### Service
+
+- Add short finding URLs by @gricha in [#546](https://github.com/getsentry/warden/pull/546)
+- Show primary model for findings by @gricha with @sentry-junior in [#515](https://github.com/getsentry/warden/pull/515)
+- Show first observed on findings by @gricha with @sentry-junior in [#503](https://github.com/getsentry/warden/pull/503)
+- Add database tracing and typed reads by @gricha and @claude in [#499](https://github.com/getsentry/warden/pull/499)
+- Enable hosted memory and source context by @gricha and @claude in [#487](https://github.com/getsentry/warden/pull/487)
+
+#### Skills
+
+- New `integrity-review` skill by @Jeffreyhung in [#553](https://github.com/getsentry/warden/pull/553)
+- Add Warden Service API skill by @gricha and @claude in [#476](https://github.com/getsentry/warden/pull/476)
+
+#### Other
+
+- (action) Add incremental PR review by @claude and @Jeffreyhung with @sentry-junior in [#561](https://github.com/getsentry/warden/pull/561)
+- (config) Add postChecks toggle to disable GitHub Check-run posting by @CalebKAston and @claude in [#458](https://github.com/getsentry/warden/pull/458)
+- (evals) Record and replay model calls with Roach by @dcramer and @claude with @sentry-junior in [#564](https://github.com/getsentry/warden/pull/564)
+- (reporting) Add configuredSkills roster to findings output by @CalebKAston in [#473](https://github.com/getsentry/warden/pull/473)
+- (sdk) Surface verifierRejections across reports, CLI output, and findings-file export by @CalebKAston in [#474](https://github.com/getsentry/warden/pull/474)
+
+### Bug Fixes 🐛
+
+#### Dedup
+
+- Allow reasoning tokens and report output limits by @gricha and @claude in [#540](https://github.com/getsentry/warden/pull/540)
+- Group findings by semantic bug identity by @gricha with @sentry-junior in [#536](https://github.com/getsentry/warden/pull/536)
+
+#### Deps
+
+- Bump zod to 4.6.7 for GHSA-mrhx-c7xc-m3w5 by @Jeffreyhung with @sentry-junior in [#562](https://github.com/getsentry/warden/pull/562)
+- Patch vulnerable dependencies by @gricha and @claude in [#550](https://github.com/getsentry/warden/pull/550)
+
+#### Service
+
+- Make short finding URLs the default by @gricha and @claude in [#549](https://github.com/getsentry/warden/pull/549)
+- Explain findings skipped after PR changes by @gricha and @claude in [#507](https://github.com/getsentry/warden/pull/507)
+- Preserve finding timestamps in database reads by @gricha and @claude in [#505](https://github.com/getsentry/warden/pull/505)
+- Clarify finding detail context by @gricha and @claude in [#496](https://github.com/getsentry/warden/pull/496)
+- Skip ineligible memory jobs by @gricha and @claude in [#494](https://github.com/getsentry/warden/pull/494)
+- Record extraction calls once by @gricha and @claude in [#493](https://github.com/getsentry/warden/pull/493)
+- Apportion memory extraction usage by @gricha and @claude in [#492](https://github.com/getsentry/warden/pull/492)
+- Give memory evidence stable identities by @gricha and @claude in [#491](https://github.com/getsentry/warden/pull/491)
+- Release migration locks on timeout by @gricha and @claude in [#490](https://github.com/getsentry/warden/pull/490)
+- Allow bounded AI jobs to finish by @gricha and @claude in [#489](https://github.com/getsentry/warden/pull/489)
+- Run migrations against Vercel database by @gricha and @claude in [#488](https://github.com/getsentry/warden/pull/488)
+- Address production dashboard feedback by @gricha and @claude in [#486](https://github.com/getsentry/warden/pull/486)
+- Make ingest credentials write-only by @gricha and @claude in [#485](https://github.com/getsentry/warden/pull/485)
+- Preserve Vercel request bodies by @gricha and @claude in [#484](https://github.com/getsentry/warden/pull/484)
+- Buffer API bodies before authentication by @gricha and @claude in [#483](https://github.com/getsentry/warden/pull/483)
+- Keep OAuth redirects on the current origin by @gricha and @claude in [#482](https://github.com/getsentry/warden/pull/482)
+- Protect dashboard assets with OAuth by @gricha and @claude in [#481](https://github.com/getsentry/warden/pull/481)
+- Stop Vercel rewrite from polluting queries by @gricha and @claude in [#480](https://github.com/getsentry/warden/pull/480)
+- Rewrite nested Vercel API paths by @gricha and @claude in [#479](https://github.com/getsentry/warden/pull/479)
+- Route nested Vercel API paths by @gricha and @claude in [#478](https://github.com/getsentry/warden/pull/478)
+- Use Vercel Node request adapter by @gricha and @claude in [#477](https://github.com/getsentry/warden/pull/477)
+
+#### Other
+
+- (action) Do not record incremental baselines for runs that request changes by @Jeffreyhung with @sentry-junior in [#565](https://github.com/getsentry/warden/pull/565)
+- (ci) Load org config for Warden self-review by @gricha with @sentry-junior in [#537](https://github.com/getsentry/warden/pull/537)
+- (cli) Ship findings schema outside npm-ignored action dist by @NinjaLikesCheez with @sentry-junior in [#508](https://github.com/getsentry/warden/pull/508)
+- (config) Inherit org execution defaults for repo skills by @gricha and @claude in [#514](https://github.com/getsentry/warden/pull/514)
+- (dashboard) Open Usage first and make tab changes immediate by @gricha and @claude in [#534](https://github.com/getsentry/warden/pull/534)
+- (evals) Support any provider key, default CI to OpenRouter by @Jeffreyhung and @claude with @sentry-junior in [#563](https://github.com/getsentry/warden/pull/563)
+- (pi) Confine file tools to checkout by @gricha and @claude in [#513](https://github.com/getsentry/warden/pull/513)
+- (reporting) Resolve SkillReport.model from the actual API response by @CalebKAston and @claude in [#472](https://github.com/getsentry/warden/pull/472)
+- (warden) Avoid nested Pi provider retries by @gricha and @claude in [#511](https://github.com/getsentry/warden/pull/511)
+- Correct finding merging, skill access, and runtime limits by @gricha and @claude in [#531](https://github.com/getsentry/warden/pull/531)
+
+### Documentation 📚
+
+#### Benchmarks
+
+- Remove duplicate row and metadata labels by @gricha and @claude in [#532](https://github.com/getsentry/warden/pull/532)
+- Publish Gemini 3.8 Flash result by @gricha and @claude in [#527](https://github.com/getsentry/warden/pull/527)
+- Publish controlled Grok 4.5 and 4.6 rerun by @gricha and @claude in [#518](https://github.com/getsentry/warden/pull/518)
+- Add production and Kimi results by @gricha and @claude in [#517](https://github.com/getsentry/warden/pull/517)
+
+### Internal Changes 🔧
+
+#### Deps
+
+- Bump better-auth from 1.6.27 to 1.7.7 by @dependabot in [#557](https://github.com/getsentry/warden/pull/557)
+- Bump astro from 7.2.9 to 7.3.3 by @dependabot in [#253](https://github.com/getsentry/warden/pull/253)
+- Bump hono from 4.13.7 to 4.13.11 by @dependabot in [#552](https://github.com/getsentry/warden/pull/552)
+- Bump hono from 4.13.1 to 4.13.5 by @dependabot in [#529](https://github.com/getsentry/warden/pull/529)
+- Bump qs from 6.15.3 to 6.16.0 by @dependabot in [#528](https://github.com/getsentry/warden/pull/528)
+- Patch Dependabot vulnerabilities by @gricha and @claude in [#522](https://github.com/getsentry/warden/pull/522)
+- Bump smol-toml from 1.6.1 to 1.7.0 by @dependabot in [#252](https://github.com/getsentry/warden/pull/252)
+
+#### Deps Dev
+
+- Bump vite from 8.2.2 to 8.2.4 by @dependabot in [#551](https://github.com/getsentry/warden/pull/551)
+- Bump happy-dom from 20.14.5 to 21.0.4 by @dependabot in [#554](https://github.com/getsentry/warden/pull/554)
+
+#### Service
+
+- Reduce dashboard cost query work by @gricha and @claude in [#506](https://github.com/getsentry/warden/pull/506)
+- Simplify dashboard database queries by @gricha and @claude in [#502](https://github.com/getsentry/warden/pull/502)
+- Render dashboard filters immediately by @gricha and @claude in [#501](https://github.com/getsentry/warden/pull/501)
+- Flatten dashboard data loading by @gricha and @claude in [#500](https://github.com/getsentry/warden/pull/500)
+- Speed up dashboard findings feed by @dcramer, @gricha and @claude with @sentry-junior in [#498](https://github.com/getsentry/warden/pull/498)
+- Default findings to last 30 days by @gricha and @claude in [#497](https://github.com/getsentry/warden/pull/497)
+
+#### Other
+
+- (dashboard) Adopt strict TypeScript, React, and Effect by @gricha and @claude in [#547](https://github.com/getsentry/warden/pull/547)
+- (dev) Add .worktreeinclude for local env files by @gricha in [#556](https://github.com/getsentry/warden/pull/556)
+- (release) Build service API before Action bundle by @gricha and @claude in [#475](https://github.com/getsentry/warden/pull/475)
+- (runner) Parallelize hunk analysis by @gricha and @claude in [#519](https://github.com/getsentry/warden/pull/519)
+- Pin GitHub Actions to full-length commit SHAs by @joshuarli and @claude in [#251](https://github.com/getsentry/warden/pull/251)
+
+### Other
+
+- release: 0.51.1 by @getsentry-bot in [01045122](https://github.com/getsentry/warden/commit/010451228c843e28d8a71dd64a7e7001c5e89da4)
+- Prevent wrongly-rejected findings: keep the finding's own file in verifier changed_files by @babyalexford and @claude in [#539](https://github.com/getsentry/warden/pull/539)
+- release: 0.51.0 by @getsentry-bot in [c5e318c0](https://github.com/getsentry/warden/commit/c5e318c07d791a7e11eccd416baf3694f2101c66)
+- release: 0.50.0 by @getsentry-bot in [d2fc66db](https://github.com/getsentry/warden/commit/d2fc66dbaebf93aa8a52677ea1b6955e22b40c23)
+- release: 0.49.0 by @getsentry-bot in [ad93b080](https://github.com/getsentry/warden/commit/ad93b0805949f4432f62c1f16250109c05a726ee)
+- release: 0.48.0 by @getsentry-bot in [c4214110](https://github.com/getsentry/warden/commit/c421411016232fdd044139a065c38a4bbaed904a)
+- release: 0.47.0 by @getsentry-bot in [872ccb47](https://github.com/getsentry/warden/commit/872ccb4756804ee629e1f78e469302b611bf3197)
+- release: 0.46.2 by @getsentry-bot in [da5a6b8e](https://github.com/getsentry/warden/commit/da5a6b8e1aadc5c29da63804f5d93f01f2f8e872)
+- release: 0.46.1 by @getsentry-bot in [eba9c7a9](https://github.com/getsentry/warden/commit/eba9c7a9539c44ca77903f1f65459279a6be30be)
+
 ## 0.51.1
 
 - Prevent wrongly-rejected findings: keep the finding's own file in verifier changed_files by @babyalexford in [#539](https://github.com/getsentry/warden/pull/539)

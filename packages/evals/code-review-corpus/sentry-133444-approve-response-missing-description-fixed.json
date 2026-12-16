@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: The public POST approve endpoint documents its 200 and 201 responses with the shared DetailResponse TypedDict, whose detail field has no ApiDescription, so tests/apidocs/test_response_coverage.py reports a new missing-description violation for DetailResponse.detail and fails.",
+  "files": [
+    "src/sentry/preprod/api/endpoints/preprod_artifact_approve.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "de4a6a565af5cc378b2f65048285410f4e3bf3bd"
+  },
+  "should_not_find": [
+    "The public POST approve endpoint documents its 200 and 201 responses with the shared DetailResponse TypedDict, whose detail field has no ApiDescription, so tests/apidocs/test_response_coverage.py reports a new missing-description violation for DetailResponse.detail and fails."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/de4a6a565af5cc378b2f65048285410f4e3bf3bd",
+    "pair": "sentry-133444-approve-response-missing-description",
+    "fix": "The 200 and 201 responses now use a local PreprodArtifactApproveResponse TypedDict whose detail field is Annotated with an ApiDescription.",
+    "evidence": [
+      "src/sentry/preprod/api/endpoints/preprod_artifact_approve.py@de4a6a565af5:L68-L71: class PreprodArtifactApproveResponse(TypedDict): detail: Annotated[str, ApiDescription(\"`Approved` when the approval is created, or `Already approved`\")]",
+      "src/sentry/preprod/api/endpoints/preprod_artifact_approve.py@de4a6a565af5:L103-L108: 200 and 201 now use inline_sentry_response_serializer(..., PreprodArtifactApproveResponse)"
+    ],
+    "tier_reason": "Making the endpoint public with an undescribed 2xx field deterministically fails the required tests/apidocs response coverage check, so the PR cannot pass CI as written."
+  }
+}

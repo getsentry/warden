@@ -3,8 +3,9 @@ import { APIError } from '@anthropic-ai/sdk';
 import type { SkillDefinition } from '../config/schema.js';
 import type { HunkWithContext } from '../diff/index.js';
 import type { EventContext, Finding, UsageStats } from '../types/index.js';
-import { analyzeFile, buildSourceSnippet, filterOutOfRangeFindings, runSkill } from './analyze.js';
-import type { PreparedFile } from './types.js';
+import { buildSourceSnippet, filterOutOfRangeFindings } from './analyze.js';
+import { reviewSkill, runSkill } from './reviewer/skill.js';
+import type { PreparedFile, SkillRunnerCallbacks, SkillRunnerOptions } from './types.js';
 import { getRuntime, type Runtime, type SkillRunRequest } from './runtimes/index.js';
 import { ProviderFailureCircuitBreaker } from './circuit-breaker.js';
 import { SkillRunnerError, WardenAuthenticationError } from './errors.js';
@@ -85,6 +86,59 @@ function makePreparedFile(hunkCount = 1): PreparedFile {
   return {
     filename: 'src/example.ts',
     hunks,
+  };
+}
+
+/**
+ * Review one prepared file through the skill reviewer, one chunk per hunk,
+ * and return its per-file results.
+ */
+async function reviewPreparedFile(
+  skill: SkillDefinition,
+  prepared: PreparedFile,
+  repoPath: string,
+  options: SkillRunnerOptions = {},
+  callbacks?: SkillRunnerCallbacks,
+  _prContext?: unknown,
+  analysisQueue?: AsyncWorkQueue,
+) {
+  const context: EventContext = {
+    eventType: 'pull_request',
+    action: 'opened',
+    repository: { owner: 'o', name: 'r', fullName: 'o/r', defaultBranch: 'main' },
+    repoPath,
+    pullRequest: {
+      number: 1,
+      title: 'Test PR',
+      body: '',
+      author: 'test',
+      baseBranch: 'main',
+      headBranch: 'feature',
+      headSha: 'head',
+      baseSha: 'base',
+      files: [{
+        filename: prepared.filename,
+        status: 'modified',
+        additions: prepared.hunks.length,
+        deletions: prepared.hunks.length,
+        patch: prepared.hunks.map((hunk) => hunk.hunk.content).join('\n'),
+        chunks: prepared.hunks.length,
+      }],
+    },
+  };
+  const { report, failure } = await reviewSkill(skill, context, {
+    ...options,
+    callbacks: { ...options.callbacks, ...callbacks },
+    analysisQueue,
+    slicing: { coalesce: { enabled: false, maxGapLines: 30, maxSliceSize: 8000 } },
+  });
+  return {
+    findings: report.findings,
+    failedHunks: report.failedHunks ?? 0,
+    failedExtractions: report.failedExtractions ?? 0,
+    hunkFailures: report.hunkFailures ?? failure?.hunkFailures ?? [],
+    traces: report.traces ?? failure?.traces,
+    model: report.model,
   };
 }
 
@@ -316,7 +370,7 @@ describe('buildSourceSnippet', () => {
   });
 });
 
-describe('analyzeFile', () => {
+describe('reviewing one file', () => {
   it('passes the advertised built-in skill root to the analysis runtime', async () => {
     const skill = await resolveSkillAsync('security-review', '/tmp/repo');
     const run = vi.fn().mockResolvedValue({ result: {
@@ -324,7 +378,7 @@ describe('analyzeFile', () => {
     } });
     vi.mocked(getRuntime).mockReturnValue({ name: 'pi', runSkill: run } as unknown as Runtime);
 
-    await analyzeFile(skill, makePreparedFile(), '/tmp/repo', { runtime: 'pi' });
+    await reviewPreparedFile(skill, makePreparedFile(), '/tmp/repo', { runtime: 'pi' });
 
     expect(run).toHaveBeenCalledWith(expect.objectContaining({
       repoPath: '/tmp/repo',
@@ -375,20 +429,20 @@ describe('analyzeFile', () => {
       prompt: 'Return findings as JSON.',
     };
 
-    const firstFile = analyzeFile(
+    const firstFile = reviewPreparedFile(
       skill,
       makePreparedFile(3),
       '/tmp/repo',
-      { runtime: 'pi' },
-      { onHunkComplete: (hunkNum) => completionOrder.push(hunkNum) },
+      { runtime: 'pi', postProcessFindings: false },
+      { onHunkComplete: (_filename, hunkNum) => completionOrder.push(hunkNum) },
       undefined,
       queue,
     );
-    const secondFile = analyzeFile(
+    const secondFile = reviewPreparedFile(
       skill,
       makePreparedFile(),
       '/tmp/repo',
-      { runtime: 'pi' },
+      { runtime: 'pi', postProcessFindings: false },
       undefined,
       undefined,
       queue,
@@ -426,7 +480,7 @@ describe('analyzeFile', () => {
       runSynthesis: vi.fn(),
     } as unknown as Runtime);
 
-    const result = await analyzeFile(
+    const result = await reviewPreparedFile(
       { name: 'security-review', description: 'Security review.', prompt: 'Return findings as JSON.' },
       makePreparedFile(),
       '/tmp/repo',
@@ -460,7 +514,7 @@ describe('analyzeFile', () => {
       prompt: 'Return findings as JSON.',
     };
 
-    const result = await analyzeFile(
+    const result = await reviewPreparedFile(
       skill,
       makePreparedFile(),
       '/tmp/repo',
@@ -482,7 +536,7 @@ describe('analyzeFile', () => {
 
     expect(runSkill).toHaveBeenCalledTimes(1);
     expect(onRetry).not.toHaveBeenCalled();
-    expect(onHunkFailed).toHaveBeenCalledWith('1', 'Analysis aborted');
+    expect(onHunkFailed).toHaveBeenCalledWith('src/example.ts', '1', 'Analysis aborted');
     expect(onChunkComplete).toHaveBeenCalledWith(expect.objectContaining({
       failed: false,
       failureCode: 'aborted',
@@ -492,6 +546,122 @@ describe('analyzeFile', () => {
     expect(result.hunkFailures).toEqual([]);
     expect(consoleSpy).not.toHaveBeenCalledWith(expect.stringContaining('All retry attempts failed'));
     consoleSpy.mockRestore();
+  });
+
+  it('counts an abort the run did not ask for as a failed hunk, after retrying', async () => {
+    // Regression: any error named AbortError or TimeoutError, or whose message
+    // said "aborted", was treated as the run stopping. The hunk was dropped
+    // without a failure, so incremental review recorded it as reviewed.
+    const timeout = new Error('The operation was aborted due to timeout');
+    timeout.name = 'TimeoutError';
+    const runSkill = vi.fn(async () => {
+      throw timeout;
+    });
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'claude',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const controller = new AbortController();
+    const skill: SkillDefinition = {
+      name: 'security-review',
+      description: 'Security review.',
+      prompt: 'Return findings as JSON.',
+    };
+
+    const result = await reviewPreparedFile(skill, makePreparedFile(), '/tmp/repo', {
+      abortController: controller,
+      retry: { maxRetries: 1, initialDelayMs: 1, backoffMultiplier: 1, maxDelayMs: 1 },
+    });
+
+    expect(controller.signal.aborted).toBe(false);
+    expect(result.failedHunks).toBe(1);
+    expect(result.hunkFailures).toEqual([expect.objectContaining({ filename: 'src/example.ts', code: 'aborted' })]);
+    consoleSpy.mockRestore();
+  });
+
+  it('retries a hunk when the runtime reports a provider error', async () => {
+    const runSkill = vi.fn()
+      .mockResolvedValueOnce({
+        result: {
+          status: 'provider_error',
+          text: '',
+          errors: ['Internal error during token generation'],
+          usage: makeUsage(),
+        },
+      })
+      .mockResolvedValueOnce({
+        result: { status: 'success', text: '{"findings":[]}', errors: [], usage: makeUsage() },
+      });
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    const onRetry = vi.fn();
+
+    const result = await reviewPreparedFile(
+      {
+        name: 'security-review',
+        description: 'Security review.',
+        prompt: 'Return findings as JSON.',
+      },
+      makePreparedFile(1),
+      '/tmp/repo',
+      {
+        concurrency: 1,
+        retry: { maxRetries: 2, initialDelayMs: 1, backoffMultiplier: 1, maxDelayMs: 1 },
+      },
+      { onRetry },
+    );
+
+    expect(runSkill).toHaveBeenCalledTimes(2);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(result.failedHunks).toBe(0);
+    expect(result.hunkFailures).toEqual([]);
+  });
+
+  it.each([
+    { second: 'success' as const, failedHunks: 0 },
+    { second: 'output_limit' as const, failedHunks: 1 },
+  ])('resamples a hunk once when the response hits the output cap, then gets $second', async ({ second, failedHunks }) => {
+    const outputLimit = {
+      result: { status: 'output_limit', text: '', errors: ['Pi response reached the output token limit'], usage: makeUsage() },
+    };
+    const runSkill = vi.fn()
+      .mockResolvedValueOnce(outputLimit)
+      .mockResolvedValueOnce(second === 'success'
+        ? { result: { status: 'success', text: '{"findings":[]}', errors: [], usage: makeUsage() } }
+        : outputLimit);
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    const onRetry = vi.fn();
+
+    const result = await reviewPreparedFile(
+      {
+        name: 'security-review',
+        description: 'Security review.',
+        prompt: 'Return findings as JSON.',
+      },
+      makePreparedFile(1),
+      '/tmp/repo',
+      {
+        concurrency: 1,
+        retry: { maxRetries: 3, initialDelayMs: 1, backoffMultiplier: 1, maxDelayMs: 1 },
+      },
+      { onRetry },
+    );
+
+    expect(runSkill).toHaveBeenCalledTimes(2);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(result.failedHunks).toBe(failedHunks);
   });
 
   it('preserves the response model when the circuit opens on an SDK-reported provider error', async () => {
@@ -516,7 +686,7 @@ describe('analyzeFile', () => {
       runSynthesis: vi.fn(),
     } as unknown as Runtime);
 
-    const result = await analyzeFile(
+    const result = await reviewPreparedFile(
       {
         name: 'security-review',
         description: 'Security review.',
@@ -539,7 +709,7 @@ describe('analyzeFile', () => {
 
     expect(circuitBreaker.reason?.code).toBe('provider_unavailable');
     expect(result.failedHunks).toBe(1);
-    expect(result.responseModels).toEqual(['claude-sonnet-4-5-20260929']);
+    expect(result.model).toBe('claude-sonnet-4-5-20260929');
   });
 
   it('opens the shared circuit after consecutive provider failures', async () => {
@@ -565,7 +735,7 @@ describe('analyzeFile', () => {
       prompt: 'Return findings as JSON.',
     };
 
-    const result = await analyzeFile(
+    const result = await reviewPreparedFile(
       skill,
       makePreparedFile(3),
       '/tmp/repo',
@@ -644,7 +814,7 @@ describe('analyzeFile', () => {
       prompt: 'Return findings as JSON.',
     };
 
-    const result = await analyzeFile(
+    const result = await reviewPreparedFile(
       skill,
       makePreparedFile(),
       '/tmp/repo',
@@ -733,7 +903,7 @@ describe('analyzeFile', () => {
       runSynthesis: vi.fn(),
     } as unknown as Runtime);
 
-    const result = await analyzeFile(
+    const result = await reviewPreparedFile(
       {
         name: 'security-review',
         description: 'Security review.',
@@ -786,7 +956,7 @@ describe('analyzeFile', () => {
       prompt: 'Return findings as JSON.',
     };
 
-    const result = await analyzeFile(
+    const result = await reviewPreparedFile(
       skill,
       makePreparedFile(),
       '/tmp/repo',
@@ -840,7 +1010,7 @@ describe('analyzeFile', () => {
       prompt: 'Return findings as JSON.',
     };
 
-    const result = await analyzeFile(
+    const result = await reviewPreparedFile(
       skill,
       makePreparedFile(),
       '/tmp/repo',
@@ -861,6 +1031,60 @@ describe('analyzeFile', () => {
     expect(result.hunkFailures[0]?.code).toBe('max_turns');
     expect(result.hunkFailures[0]?.message).toContain('max turns reached');
     consoleSpy.mockRestore();
+  });
+
+  describe('wrap-up at limits', () => {
+    const skill: SkillDefinition = {
+      name: 'code-review',
+      description: 'Code review.',
+      prompt: 'Return findings as JSON.',
+    };
+
+    function mockFinalTurn(text: string, extraction: { success: false; error: string }) {
+      const runSkill = vi.fn(async () => ({
+        result: {
+          status: 'success',
+          text,
+          errors: [],
+          usage: makeUsage(),
+          numTurns: 31,
+          wrapUp: { stage: 'final_turn', limit: 'turns' },
+        },
+      }));
+      vi.mocked(getRuntime).mockReturnValue({
+        name: 'pi',
+        runSkill,
+        runAuxiliary: vi.fn().mockResolvedValue(extraction),
+        runSynthesis: vi.fn(),
+      } as unknown as Runtime);
+      return runSkill;
+    }
+
+    it('keeps findings returned in the final turn after the limit', async () => {
+      mockFinalTurn(
+        JSON.stringify({ findings: [{ ...makeFinding(1), location: { path: 'src/example.ts', startLine: 1 } }] }),
+        { success: false, error: 'unused' },
+      );
+
+      const result = await reviewPreparedFile(skill, makePreparedFile(), '/tmp/repo', { maxTurns: 30 });
+
+      expect(result.failedHunks).toBe(0);
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0]?.location?.startLine).toBe(1);
+    });
+
+    it('fails the hunk with max_turns when the final turn returns nothing usable', async () => {
+      mockFinalTurn('I ran out of turns before I could finish.', { success: false, error: 'no findings JSON' });
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const result = await reviewPreparedFile(skill, makePreparedFile(), '/tmp/repo', { maxTurns: 30 });
+
+      expect(result.findings).toEqual([]);
+      expect(result.failedHunks).toBe(1);
+      expect(result.failedExtractions).toBe(0);
+      expect(result.hunkFailures[0]?.code).toBe('max_turns');
+      consoleSpy.mockRestore();
+    });
   });
 });
 
@@ -912,6 +1136,38 @@ describe('runSkill', () => {
     expect(runSkillMock).toHaveBeenCalledTimes(2);
     expect(controllers.size).toBe(1);
     expect([...controllers][0]!.signal.aborted).toBe(true);
+  });
+
+  it('sends the same system prompt for every hunk and run of a skill', async () => {
+    const runSkillMock = vi.fn(async (_request: SkillRunRequest) => ({
+      result: { status: 'success', text: '{"findings":[]}', errors: [], usage: makeUsage() },
+    }));
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill: runSkillMock,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+    const skill = {
+      name: 'code-review',
+      description: 'Code review.',
+      prompt: 'Return findings as JSON.',
+    };
+
+    for (const historicalEvidence of ['<memory>First PR.</memory>', '<memory>Second PR.</memory>']) {
+      await runSkill(skill, makeContextWithThreeHunks(), {
+        runtime: 'pi',
+        verifyFindings: false,
+        historicalEvidence,
+      });
+    }
+
+    const requests = runSkillMock.mock.calls.map(([request]) => request);
+    expect(requests).toHaveLength(6);
+    expect(new Set(requests.map((request) => request.systemPrompt)).size).toBe(1);
+    expect(requests[0]!.systemPrompt).not.toContain('<memory>');
+    expect(requests[0]!.userPrompt).toContain('<memory>First PR.</memory>');
+    expect(requests[5]!.userPrompt).toContain('<memory>Second PR.</memory>');
   });
 
   it('reports all-extraction failures without authentication guidance', async () => {
@@ -1495,6 +1751,67 @@ describe('runSkill', () => {
       ]),
     }));
     expect(trace?.spans?.[0]?.traceId).toBe(trace?.traceId);
+  });
+
+  it('keeps captured traces on the error when every hunk hits the turn limit', async () => {
+    const runSkillMock = vi.fn(async () => startTracedSpan(
+      {
+        op: 'gen_ai.invoke_agent',
+        name: 'invoke_agent security-review',
+        attributes: { 'gen_ai.operation.name': 'invoke_agent' },
+      },
+      () => {
+        startTracedSpan(
+          {
+            op: 'gen_ai.execute_tool',
+            name: 'execute_tool read',
+            attributes: { 'gen_ai.tool.name': 'read', 'gen_ai.tool.call.arguments': '{"path":"src/example.ts"}' },
+          },
+          () => undefined,
+        );
+        return {
+          result: {
+            status: 'turn_limit',
+            text: '',
+            errors: ['This operation was aborted'],
+            usage: makeUsage(),
+            numTurns: 50,
+          },
+        };
+      },
+    ));
+    vi.mocked(getRuntime).mockReturnValue({
+      name: 'pi',
+      runSkill: runSkillMock,
+      runAuxiliary: vi.fn(),
+      runSynthesis: vi.fn(),
+    } as unknown as Runtime);
+
+    const error = await runSkill(
+      {
+        name: 'security-review',
+        description: 'Security review.',
+        prompt: 'Return findings as JSON.',
+      },
+      makeContextWithOneHunk(),
+      { runtime: 'pi', captureTraces: true, postProcessFindings: false },
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(SkillRunnerError);
+    const traces = (error as SkillRunnerError).traces;
+    expect(traces).toEqual([
+      expect.objectContaining({
+        filename: 'src/example.ts',
+        status: 'turn_limit',
+        numTurns: 50,
+        spans: expect.arrayContaining([
+          expect.objectContaining({
+            op: 'gen_ai.execute_tool',
+            attributes: expect.objectContaining({ 'gen_ai.tool.name': 'read' }),
+          }),
+        ]),
+      }),
+    ]);
   });
 
   it('classifies mixed provider and extraction failures as provider unavailable', async () => {

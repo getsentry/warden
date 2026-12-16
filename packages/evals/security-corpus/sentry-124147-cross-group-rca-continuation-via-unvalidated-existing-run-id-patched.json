@@ -1,0 +1,23 @@
+{
+  "given": "This commit fixes a bug the code used to have: Cross-group RCA continuation via unvalidated existing_run_id: With the RCA-in-Seer feature enabled, a caller authorized for one issue can submit another same-organization autofix run ID without `insert_index`; the endpoint's organization-scoped resolver accepts it, and the RCA feature dispatch forwards it as `existing_run_id` without verifying that the run belongs to the target group, allowing the other group's run to be continued or modified.",
+  "files": [
+    "src/sentry/seer/autofix/feature/dispatch.py",
+    "src/sentry/seer/autofix/autofix_agent.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "ae2e6d57c468be50783b4aca3964c337d477ac49"
+  },
+  "should_not_find": [
+    "Cross-group RCA continuation via unvalidated existing_run_id: With the RCA-in-Seer feature enabled, a caller authorized for one issue can submit another same-organization autofix run ID without `insert_index`; the endpoint's organization-scoped resolver accepts it, and the RCA feature dispatch forwards it as `existing_run_id` without verifying that the run belongs to the target group, allowing the other group's run to be continued or modified."
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/ae2e6d57c468be50783b4aca3964c337d477ac49",
+    "pair": "sentry-124147-cross-group-rca-continuation-via-unvalidated-existing-run-id",
+    "fix": "autofix_agent.py:482-490 asserts existing run belongs to group (fix outside dispatch.py)"
+  }
+}

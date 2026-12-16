@@ -1,0 +1,34 @@
+{
+  "given": "Size approvals save a result built by size_approval_result with get_status_check_rules(project) in src/sentry/preprod/approvals.py; that result includes base_size_analysis only when the rules contain a diff measurement. evaluate_size_and_format_messages in src/sentry/preprod/vcs/status_checks/size/tasks.py rebuilds the result with the caller's rules and requires exact equality via approval_matches. The PR comment task in src/sentry/preprod/vcs/pr_comments/size_tasks.py passes rules from the separate sentry:preprod_size_pr_comments_rules option, so when only one rule set has a diff rule the results differ and a still-valid approval is dropped from approvals_map.",
+  "files": [
+    "src/sentry/preprod/vcs/status_checks/size/tasks.py",
+    "src/sentry/preprod/approvals.py",
+    "src/sentry/preprod/vcs/pr_comments/size_tasks.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "953eccb24bed17ec3c365866e22e4e41025c68d7"
+  },
+  "should_find": [
+    {
+      "finding": "evaluate_size_and_format_messages matches approvals with size_approval_result built from the caller's rules, but approvals were saved with the status-check rules; PR comments pass the separate PR-comment rules, so base_size_analysis can differ and valid size approvals are ignored in PR comments."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133319#discussion_r4778554706",
+    "fix": "https://github.com/getsentry/sentry/commit/a803703bdd4963cc795231cf8c0dda8f32a26bbc",
+    "tier_reason": "The approval is dropped only when the PR-comment rules and the status-check rules disagree on having a diff rule.",
+    "evidence": [
+      "src/sentry/preprod/approvals.py@953eccb24bed:L53-L66: size_approval_result includes base_size_analysis only if any rule is absolute_diff/relative_diff",
+      "src/sentry/preprod/approvals.py@953eccb24bed:L80-L90: the saved approval result is always built with get_status_check_rules(artifact.project)",
+      "src/sentry/preprod/approvals.py@953eccb24bed:L95-L97: approval_matches requires saved_result == result exactly",
+      "src/sentry/preprod/vcs/status_checks/size/tasks.py@953eccb24bed:L198-L207: approvals_map is built from size_approval_result(..., rules) using the caller's rules",
+      "src/sentry/preprod/vcs/pr_comments/size_tasks.py@953eccb24bed:L29, L67-L68: the PR comment caller passes rules from option sentry:preprod_size_pr_comments_rules",
+      "Fix: src/sentry/preprod/vcs/status_checks/size/tasks.py@a803703bdd49:L198, L205: `approval_rules = get_status_check_rules(project)` is used for matching"
+    ]
+  }
+}

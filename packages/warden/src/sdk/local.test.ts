@@ -3,7 +3,7 @@ import type { SkillDefinition } from '../config/schema.js';
 import type { EventContext, Finding, SkillReport } from '../types/index.js';
 import { buildLocalEventContext } from '../cli/context.js';
 import { resolveSkillAsync } from '../skills/loader.js';
-import { runSkill } from './analyze.js';
+import { runSkill } from './reviewer/skill.js';
 import { SkillRunnerError } from './errors.js';
 import { verifyFindings } from './verify.js';
 import { runLocalSkill, verifyLocalFindings } from './local.js';
@@ -16,7 +16,7 @@ vi.mock('../skills/loader.js', () => ({
   resolveSkillAsync: vi.fn(),
 }));
 
-vi.mock('./analyze.js', () => ({
+vi.mock('./reviewer/skill.js', () => ({
   runSkill: vi.fn(),
 }));
 

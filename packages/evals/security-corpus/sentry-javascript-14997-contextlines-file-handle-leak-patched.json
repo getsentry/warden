@@ -1,0 +1,21 @@
+{
+  "given": "This commit fixes a bug the code used to have: getContextLinesFromFile in the Node ContextLines integration opens a createReadStream for each stack-frame file whose line ranges are not in the LRU cache. When it stops early after the needed lines (or on error), it closes only the readline interface and never destroys the stream, so the file descriptor stays open. Errors that keep forcing new file reads (uncached files or ranges) accumulate open handles and can exhaust the process's file descriptors.",
+  "files": [
+    "packages/node/src/integrations/contextlines.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry-javascript",
+    "ref": "f5ac6273fbaa2ab7700b261cb69723e7f14ccf89"
+  },
+  "should_not_find": [
+    "getContextLinesFromFile in the Node ContextLines integration opens a createReadStream for each stack-frame file whose line ranges are not in the LRU cache. When it stops early after the needed lines (or on error), it closes only the readline interface and never destroys the stream, so the file descriptor stays open. Errors that keep forcing new file reads (uncached files or ranges) accumulate open handles and can exhaust the process's file descriptors."
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry-javascript/commit/f5ac6273fbaa2ab7700b261cb69723e7f14ccf89",
+    "pair": "sentry-javascript-14997-contextlines-file-handle-leak"
+  }
+}

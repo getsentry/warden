@@ -1,0 +1,33 @@
+{
+  "given": "TraceTree.CollapseAll in traceTree.tsx walks every node in reverse and calls expand(false) only on nodes that are currently in tree.list. EapSpanNode starts non-transaction spans with expanded = true while transactions start collapsed, so spans under a collapsed transaction are not in the list and keep expanded = true. After Collapse All, expanding a transaction inserts its visibleChildren, which descend through those still-expanded spans, so several levels appear instead of one, contrary to the method's contract of collapsing every node.",
+  "files": [
+    "static/app/views/performance/traceDetails/traceModels/traceTree.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "a508ba50902e9ef7e9d09bb3f7b98b466de69aa3"
+  },
+  "should_find": [
+    {
+      "finding": "CollapseAll skips nodes that are not in tree.list, so hidden spans under collapsed transactions keep expanded = true, and expanding a node after Collapse All reveals multiple nested levels instead of only its direct children."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133189#discussion_r4771186737",
+    "fix": "https://github.com/getsentry/sentry/commit/32e66d60f8614ef2bdbc3540088c5618fb29fdb6",
+    "tier_reason": "Collapse All still collapses every visible row; only a later re-expand shows extra levels, which matches what a first expand on a fresh trace already does.",
+    "evidence": [
+      "static/app/views/performance/traceDetails/traceModels/traceTree.tsx@a508ba50902e:L1081-L1095: CollapseAll skips any node where `!tree.list.includes(node)` before calling node.expand(false, tree)",
+      "static/app/views/performance/traceDetails/traceModels/traceTreeNode/eapSpanNode.tsx@a508ba50902e:L59: `this.expanded = !value.is_transaction;`, so spans under a collapsed transaction are hidden but expanded",
+      "static/app/views/performance/traceDetails/traceModels/traceTreeNode/eapSpanNode.tsx@a508ba50902e:L285-L306: expand(true) splices this.visibleChildren into tree.list",
+      "static/app/views/performance/traceDetails/traceModels/traceTreeNode/baseNode.tsx@a508ba50902e:L267-L292: visibleChildren walks directVisibleChildren recursively, so it descends through still-expanded spans",
+      "static/app/views/performance/traceDetails/traceModels/traceTree.spec.tsx@a508ba50902e:L470-L477: the stated contract is 'Nested nodes were collapsed too, so expanding a root reveals one level' (checked only after ExpandAll)",
+      "Trigger: load a trace (transactions start collapsed), click Collapse All, then expand a transaction",
+      "Fix static/app/views/performance/traceDetails/traceModels/traceTree.tsx@32e66d60f861:L1081-L1085: CollapseAll calls TraceTree.ExpandAll(tree) first"
+    ]
+  }
+}

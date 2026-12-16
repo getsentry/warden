@@ -6,14 +6,25 @@ import { getVersion } from './utils/index.js';
 import { genAiProviderName } from './sdk/otel.js';
 import { estimateUsageCostBreakdown } from './sdk/pricing.js';
 
-export type SentryContext = 'cli' | 'action';
+export type SentryContext = 'cli' | 'action' | 'evals';
 
 type SentryInitOptions = Pick<
   NodeOptions,
-  'beforeSend' | 'beforeSendTransaction' | 'transport'
+  'beforeSend' | 'transport'
 >;
 
+const SENTRY_SOURCES: Record<SentryContext, string> = {
+  cli: 'cli',
+  action: 'github-action',
+  evals: 'evals',
+};
+
 let initialized = false;
+
+/** Whether production telemetry was initialized with a DSN. */
+export function isSentryEnabled(): boolean {
+  return initialized;
+}
 
 type TelemetryAttributes = Record<string, string | number | boolean>;
 
@@ -49,9 +60,8 @@ export function initSentry(context: SentryContext, options: SentryInitOptions = 
   Sentry.init({
     dsn,
     release: `warden@${getVersion()}`,
-    environment: context === 'action' ? 'github-action' : 'cli',
+    environment: SENTRY_SOURCES[context],
     tracesSampleRate: 1.0,
-    enableLogs: true,
     ...options,
     integrations: [
       Sentry.consoleLoggingIntegration({ levels: ['warn', 'error'] }),
@@ -62,7 +72,7 @@ export function initSentry(context: SentryContext, options: SentryInitOptions = 
 
   Sentry.setTag('service.version', getVersion());
   Sentry.getGlobalScope().setAttributes({
-    'warden.source': context === 'action' ? 'github-action' : 'cli',
+    'warden.source': SENTRY_SOURCES[context],
   });
 }
 
@@ -80,7 +90,7 @@ export function ensureLocalTracing(): void {
 }
 
 export { Sentry };
-export const { logger } = Sentry;
+export const logger: typeof Sentry.logger = Sentry.logger;
 
 /**
  * Set attributes on the global Sentry scope.

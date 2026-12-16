@@ -1,0 +1,30 @@
+{
+  "given": "OrganizationEventsFacetsEndpoint.get in src/sentry/api/endpoints/organization_events_facets.py now reads query through OrganizationEventsFacetsQuerySerializer, whose query field is a DRF CharField with allow_blank=True and the default trim_whitespace=True. DRF strips the value, so a whitespace-only query such as four newlines becomes an empty string and get_facets returns unfiltered facets with 200. Before, the raw request.GET value reached the query parser and returned a 400 parse error, which test_malformed_query asserts.",
+  "files": [
+    "src/sentry/api/endpoints/organization_events_facets.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "3430a5c69fa7ae3cfc6b6ede588739649297e682"
+  },
+  "should_find": [
+    {
+      "finding": "The query CharField keeps DRF's default trim_whitespace=True, so a whitespace-only query like '\\n\\n\\n\\n' is trimmed to an empty string and returns unfiltered facets instead of the 400 parse error the endpoint returned before."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133413#discussion_r4786683708",
+    "fix": "https://github.com/getsentry/sentry/commit/1eff779b278789eca53640492ba5415931f9d381",
+    "tier_reason": "Only whitespace-only or whitespace-padded query values behave differently, and a whitespace-only query now returns unfiltered facets instead of a 400.",
+    "evidence": [
+      "src/sentry/api/endpoints/organization_events_facets.py@3430a5c69fa7:L40-L44: `query = serializers.CharField(required=False, allow_blank=True, ...)`; DRF's CharField default trim_whitespace=True",
+      "src/sentry/api/endpoints/organization_events_facets.py@3430a5c69fa7:L68-L70, L94-L95: validated_data is used and `query=params.get(\"query\")` is passed to get_facets",
+      "tests/snuba/api/endpoints/test_organization_events_facets.py@3430a5c69fa7:L520-L529: test_malformed_query sends query \"\\n\\n\\n\\n\" and asserts a 400 parse error (the trigger input; trimmed to \"\" it becomes a valid empty filter)",
+      "Fix: src/sentry/api/endpoints/organization_events_facets.py@1eff779b2787:L44, L51: `trim_whitespace=False` on query and includeAll"
+    ]
+  }
+}

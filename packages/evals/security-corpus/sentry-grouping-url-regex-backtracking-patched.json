@@ -1,0 +1,22 @@
+{
+  "given": "This commit fixes a bug the code used to have: The URL pattern scheme [a-zA-Z][a-zA-Z0-9+\\-.]* is unbounded, so an event message with a long run of scheme-valid characters and no :// makes the regex retry from every position, giving quadratic CPU per message during grouping (ReDoS on event data)",
+  "files": [
+    "src/sentry/grouping/parameterization.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "a111b7473cc002875a38a7ffd3792ee1d395f362"
+  },
+  "should_not_find": [
+    "The URL pattern scheme [a-zA-Z][a-zA-Z0-9+\\-.]* is unbounded, so an event message with a long run of scheme-valid characters and no :// makes the regex retry from every position, giving quadratic CPU per message during grouping (ReDoS on event data)"
+  ],
+  "metadata": {
+    "tier": "nice_to_have",
+    "variant": "patched"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/a111b7473cc002875a38a7ffd3792ee1d395f362",
+    "pair": "sentry-grouping-url-regex-backtracking",
+    "fix": "parameterization.py:123 URL scheme quantifier bounded to {0,32}"
+  }
+}

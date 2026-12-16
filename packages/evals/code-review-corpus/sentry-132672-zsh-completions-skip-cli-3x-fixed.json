@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: install_legacy only installs Oh My Zsh completions when the installed sentry-cli major version equals 2 and minor is at least 22, so legacy installs of sentry-cli 3.x (which main routes to install_legacy and which still support `completions zsh`) skip completions.",
+  "files": [
+    "src/sentry/web/frontend/cli.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "0694b4b2b74990acf9e387420fa45f42a4d4a375"
+  },
+  "should_not_find": [
+    "install_legacy only installs Oh My Zsh completions when the installed sentry-cli major version equals 2 and minor is at least 22, so legacy installs of sentry-cli 3.x (which main routes to install_legacy and which still support `completions zsh`) skip completions."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/0694b4b2b74990acf9e387420fa45f42a4d4a375",
+    "pair": "sentry-132672-zsh-completions-skip-cli-3x",
+    "fix": "The gate is now a 2.22 floor: major > 2, or major == 2 and minor >= 22.",
+    "tier_reason": "Only Oh My Zsh users who pin sentry-cli 3.x lose shell completions, and the install itself still works.",
+    "evidence": [
+      "Fix https://github.com/getsentry/sentry/commit/0694b4b2b74990acf9e387420fa45f42a4d4a375: cli.py L164-L170 is now `if [ \"$major\" -gt 2 ] || { [ \"$major\" -eq 2 ] && [ \"$minor\" -ge 22 ]; }`.",
+      "Pair buggy evidence: see sentry-132672-zsh-completions-skip-cli-3x."
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "given": "apps/ios/project.yml lists Modules/JuniorState/Generated/LaunchArgument.generated.swift as a source with optional: true, and postGenCommand writes that file after xcodegen generate. In XcodeGen, optional only disables the missing-path check; a missing path with a file extension still resolves to the .file source type and gets a file reference and build file, so the file is compiled once the script creates it.",
+  "files": [
+    "apps/ios/project.yml"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "1c3fa5be6ab012d3fc66e2382948b40afebdba47"
+  },
+  "should_not_find": [
+    "On a clean checkout, XcodeGen drops the missing optional LaunchArgument.generated.swift source, so the generated project never compiles LaunchArgument and every target that references it fails to build."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/5149#discussion_r4789832754",
+    "reason": "XcodeGen skips a missing optional path only for directory (group) sources; a missing optional file is still added to the project, and CI on this commit built JuniorState and the app from a clean checkout.",
+    "evidence": [
+      "apps/ios/project.yml@1c3fa5be6ab0:L9-L11,L81-L82: postGenCommand runs scripts/generate-swift.sh; JuniorState lists Modules/JuniorState/Generated/LaunchArgument.generated.swift with optional: true",
+      "yonaskolb/XcodeGen@2.49.0 (45ad520d50c2) Sources/XcodeGenKit/SourceGenerator.swift:L896-L908: a source with no type whose path has an extension resolves to .file even if it does not exist",
+      "yonaskolb/XcodeGen@2.49.0 Sources/XcodeGenKit/SourceGenerator.swift:L790-L820: the .file case always creates a file reference and source file; only the .group case returns [] for a missing optional path",
+      "yonaskolb/XcodeGen@2.49.0 Docs/ProjectSpec.md:L546: optional is documented as 'Disable missing path check'",
+      "getsentry/junior check runs on 1c3fa5be6ab0: 'ios / build', 'ios / build JuniorState' and 'ios / ui tests' concluded success (actions run 47177379585)"
+    ]
+  }
+}

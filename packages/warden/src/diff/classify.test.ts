@@ -9,7 +9,7 @@ describe('classifyFile', () => {
       'pnpm-lock.yaml',
       'dist/index.js',
       'generated/api.ts',
-    ])('processes files per hunk unless chunking config matches: %s', (filename) => {
+    ])('processes files per hunk unless slicing config matches: %s', (filename) => {
       expect(classifyFile(filename)).toBe('per-hunk');
     });
   });

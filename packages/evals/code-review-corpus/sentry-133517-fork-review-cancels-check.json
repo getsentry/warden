@@ -1,0 +1,32 @@
+{
+  "given": "In .github/workflows/heimdall-risk-classifier.yml, the classify job runs on pull_request_target and pull_request_review, with concurrency group heimdall-risk-classifier-${{ github.event.pull_request.number }} and cancel-in-progress: true. classifyPullRequest in .github/workflows/scripts/heimdall-risk-classifier.ts first creates the Heimdall PR risk check as in_progress and completes it only at the end. On a fork PR, a pull_request_review run gets no secrets, so it cancels the in-flight pull_request_target run and then fails at actions/create-github-app-token, leaving the cancelled run's check stuck in_progress with no replacement.",
+  "files": [
+    ".github/workflows/heimdall-risk-classifier.yml"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "23f18024a93d61fb189511a8d35b1dcdbff9bbf4"
+  },
+  "should_find": [
+    {
+      "finding": "On fork PRs, a pull_request_review run shares the per-PR concurrency group with cancel-in-progress, so it cancels an in-flight pull_request_target classify run whose check is already in_progress, then fails for lack of secrets, leaving the Heimdall PR risk check unfinished until a later push."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/133517#discussion_r4792910964",
+    "fix": "https://github.com/getsentry/sentry/commit/76b76413cba8200645f6c39a745b977342553dd8",
+    "evidence": [
+      ".github/workflows/heimdall-risk-classifier.yml@23f18024a93d:L29-L35: on: pull_request_target [...] and pull_request_review [submitted, dismissed]; L31-L33 comment: fork PRs don't get secrets on pull_request_review",
+      ".github/workflows/heimdall-risk-classifier.yml@23f18024a93d:L47-L49: concurrency group heimdall-risk-classifier-${{ github.event.pull_request.number }}, cancel-in-progress: true (shared by both events)",
+      ".github/workflows/heimdall-risk-classifier.yml@23f18024a93d:L62-L67: Heimdall token step needs private-key: ${{ secrets.HEIMDALL_PRIVATE_KEY }}, empty on a fork review run",
+      ".github/workflows/scripts/heimdall-risk-classifier.ts@23f18024a93d:L833-L842: classifyPullRequest first calls checks.create({name: CHECK_NAME, head_sha: pr.head.sha, status: 'in_progress'}) and completes it only at the end",
+      "Trigger: a review on a fork PR while a pull_request_target classify run is in flight; the review run cancels it and then fails before classifyPullRequest, so no run completes the check",
+      "Fix https://github.com/getsentry/sentry/commit/76b76413cba8200645f6c39a745b977342553dd8 drops pull_request_review in favour of workflow_run"
+    ],
+    "tier_reason": "Needs a fork PR review to land while a classify run is in flight, a narrow race that clears on the next push."
+  }
+}

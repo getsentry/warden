@@ -1,0 +1,31 @@
+{
+  "given": "useAnnotationItems.tsx keeps a timeseries annotation only when isTimeseriesAnnotationTypeEnabled returns true, and that helper in timeseriesAnnotation.tsx checks organization.features for 'timeseries-annotations-usecase-filter-change' for inbound_filter_change annotations. That flag is registered in src/sentry/features/temporary.py with api_expose=False, and the organization serializer only sends features registered with api_expose, so the flag never reaches the frontend and inbound filter change annotations are always dropped.",
+  "files": [
+    "static/app/components/charts/annotations/useAnnotationItems.tsx",
+    "static/app/components/charts/annotations/timeseriesAnnotation.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "b2f936224d0e891275140c84af657860ccf3a5ed"
+  },
+  "should_find": [
+    {
+      "finding": "The frontend gates inbound_filter_change annotations on organization.features including 'timeseries-annotations-usecase-filter-change', but organizations:timeseries-annotations-usecase-filter-change is registered with api_expose=False, so it is never in the serialized organization features and these annotations can never be shown."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132790#discussion_r4722984962",
+    "evidence": [
+      "static/app/components/charts/annotations/useAnnotationItems.tsx@b2f936224d0e:L47-50: timeseries annotations are filtered by `isTimeseriesAnnotationTypeEnabled(annotation.annotationType, organization)`",
+      "static/app/components/charts/annotations/timeseriesAnnotation.tsx@b2f936224d0e:L21-35: `{inbound_filter_change: 'timeseries-annotations-usecase-filter-change'}` and the check is `organization.features.includes(feature)`",
+      "src/sentry/features/temporary.py@b2f936224d0e:L474: `manager.add(\"organizations:timeseries-annotations-usecase-filter-change\", ..., api_expose=False)`",
+      "Trigger: src/sentry/api/serializers/models/organization.py@b2f936224d0e:L497-503: org features come from `features.all(feature_type=features.OrganizationFeature, api_expose_only=True)`; src/sentry/features/manager.py@b2f936224d0e:L227-232 keeps only names in `self.exposed_features` when api_expose_only is set",
+      "Current master src/sentry/features/temporary.py registers this flag with `api_expose=True`, fixed outside the case files, so there is no fixed control"
+    ],
+    "tier_reason": "The gate can never pass for any organization, so inbound filter change annotations are always dropped even with the flag on."
+  }
+}

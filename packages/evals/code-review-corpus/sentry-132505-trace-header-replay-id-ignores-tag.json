@@ -1,0 +1,30 @@
+{
+  "given": "In static/app/views/performance/traceDetails/traceHeader/traceEntityHeaderItems.tsx, getReplayId returns the replay id shown as the trace header's Replay item. For EAP trace item responses it reads the replay id attribute; for legacy root events it reads only contexts.replay.replay_id. The app's getReplayIdFromEvent helper also falls back to the replayId tag, so root events that carry the replay id only as a tag lose the Replay link here.",
+  "files": [
+    "static/app/views/performance/traceDetails/traceHeader/traceEntityHeaderItems.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "d304405dcc9b227d994f40d9a6f86681748a692b"
+  },
+  "should_find": [
+    {
+      "finding": "getReplayId reads only rootEvent.contexts.replay.replay_id for non-EAP root events and ignores the legacy replayId tag, so a transaction that carries its replay id only as a replayId tag gets no Replay link in the trace header."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132505#discussion_r4706353779",
+    "fix": "https://github.com/getsentry/sentry/commit/a79533fc1b1021396915e6f2a73c6039a8f34982",
+    "tier_reason": "Only affects legacy root events that carry the replay id solely as a replayId tag, and only hides the Replay link.",
+    "evidence": [
+      "static/app/views/performance/traceDetails/traceHeader/traceEntityHeaderItems.tsx@d304405dcc9b:L147-L157: the non-EAP branch is `rootEvent.contexts.replay?.[ReplayContextKey.REPLAY_ID]` only.",
+      "static/app/utils/replays/getReplayIdFromEvent.tsx@d304405dcc9b:L3-L8: the app-wide helper returns `replayContextId ?? replayTagId`, where replayTagId comes from `tags.find(({key}) => key === 'replayId')`.",
+      "Trigger: static/app/views/performance/traceDetails/traceHeader/index.tsx@d304405dcc9b:L155: `replayId: getReplayId(props.rootEventResults.data)` feeds the header's Replay item.",
+      "Fix https://github.com/getsentry/sentry/commit/a79533fc1b1021396915e6f2a73c6039a8f34982: traceEntityHeaderItems.tsx L154 is now `: getReplayIdFromEvent(rootEvent);`."
+    ]
+  }
+}

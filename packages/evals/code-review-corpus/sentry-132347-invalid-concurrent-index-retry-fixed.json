@@ -1,0 +1,28 @@
+{
+  "given": "This commit fixes a bug the code used to have: Migration 1270_releasefile_release_dist_index.py builds the (release_id, dist_id) index with CREATE INDEX CONCURRENTLY IF NOT EXISTS and then drops the single-column release_id index. If the concurrent build is interrupted, PostgreSQL leaves an INVALID index with that name; on retry IF NOT EXISTS skips the rebuild and the migration still drops the release_id index, leaving no usable index.",
+  "files": [
+    "src/sentry/migrations/1270_releasefile_release_dist_index.py",
+    "src/sentry/models/releasefile.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "20f4a2de87f69bf781d829b8b23fbce3379a74e1"
+  },
+  "should_not_find": [
+    "Migration 1270_releasefile_release_dist_index.py builds the (release_id, dist_id) index with CREATE INDEX CONCURRENTLY IF NOT EXISTS and then drops the single-column release_id index. If the concurrent build is interrupted, PostgreSQL leaves an INVALID index with that name; on retry IF NOT EXISTS skips the rebuild and the migration still drops the release_id index, leaving no usable index."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/20f4a2de87f69bf781d829b8b23fbce3379a74e1",
+    "pair": "sentry-132347-invalid-concurrent-index-retry",
+    "fix": "A RunPython step drops the index when pg_index.indisvalid is false before the CREATE INDEX CONCURRENTLY IF NOT EXISTS.",
+    "evidence": [
+      "src/sentry/migrations/1270_releasefile_release_dist_index.py@20f4a2de87f6:L20-L30: drop_invalid_index runs `SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(%s)` and does `DROP INDEX CONCURRENTLY IF EXISTS` when it is false",
+      "src/sentry/migrations/1270_releasefile_release_dist_index.py@20f4a2de87f6:L62-L66: `migrations.RunPython(drop_invalid_index, ...)` sits before the CREATE INDEX CONCURRENTLY IF NOT EXISTS and the release_id drop"
+    ],
+    "tier_reason": "It needs a concurrent index build that was interrupted and then retried, a defensive-hardening edge case in a manually run post-deployment migration."
+  }
+}

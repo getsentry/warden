@@ -8,6 +8,11 @@
 | Local `architecture-review` and `code-simplifier` skills | Local prior art | Medium | Use boundaries to avoid overlap with style and architecture feedback. | Make exclusions explicit so code review reports only bugs. |
 | Common production correctness review failure modes | Engineering practice | Medium | Keep examples generic, transformed, and evidence-gated. | Cover logic, state, async, error handling, contracts, persistence, UI, build, and workflow bugs. |
 | Warden package skill loader and packaging tests | Repository behavior | High | Use for validation scope only. | Add tests that the new built-in skill resolves and is included in the npm package. |
+| Anthropic `/code-review` plugin ([code-review.md](https://github.com/anthropics/claude-plugins-official/blob/main/plugins/code-review/commands/code-review.md)) and [claude-code-security-review](https://github.com/anthropics/claude-code-security-review) | External prior art | High | Use the evidence bar and exclusions; do not copy multi-agent orchestration. | Report only issues introduced by the change; exclude pre-existing issues, linter-caught issues, nitpicks, and input-dependent speculation. |
+| Pullfrog reviewer ([modes.ts](https://github.com/pullfrog/pullfrog)) | External prior art | Medium | Use the in-scope test only. | A finding is in scope when its root cause is in lines the change added or modified. |
+| Qodo PR-Agent ([pr_reviewer_prompts.toml](https://github.com/qodo-ai/pr-agent/blob/main/pr_agent/settings/pr_reviewer_prompts.toml)) | External prior art | High | Use the trigger requirement and exclusions. | Require a realistic trigger; do not speculate that other code breaks unless the code path is named; do not flag intentional design. |
+| Cursor [BugBot](https://cursor.com/docs/bugbot), [CodeRabbit](https://docs.coderabbit.ai/pr-reviews/review-style.md), [Greptile](https://www.greptile.com/blog/make-llms-shut-up) | External prior art | Medium | Product docs only; no public prompts. | Leave style to linters; deduplicate comments; self-rated severity is unreliable, so severity stays tied to impact. |
+| [Google eng-practices](https://google.github.io/eng-practices/review/reviewer/looking-for.html) | Engineering practice | High | Use functionality guidance only; design and complexity review stay out of scope. | Edge cases, concurrency, and tests that would fail when the code is broken. |
 | GitHub issue #317 severity feedback | Maintainer issue feedback | High | Use only the generalized severity lesson; do not encode repo-specific private context. | Score tests, golden files, and config bugs by production blast radius when they hide or authorize shipped breakage. |
 
 ## Coverage Matrix
@@ -37,6 +42,13 @@
 5. Tests and golden files inherit severity from the shipped behavior they protect.
    - Reason: a changed test can lock in broken output for a public route or config surface while looking like a low-impact test-only edit.
    - Decision: do not automatically classify test/tooling findings as low when they mask or authorize high-impact production breakage.
+
+6. Shape the skill like `security-review`, with a bounded investigation.
+   - Reason: `code-review` used about twice the agent turns per hunk of `security-review`. Its "extremely adversarial, every reachable angle" framing had no stop point, and long runs often ended on bugs unrelated to the change.
+   - Decision: start from what the change does differently, check the code that depends on it, and stop once a bug is shown or the direct dependents check out.
+7. Use the exclusions external reviewers share.
+   - Reason: the Anthropic, Qodo, Pullfrog, and CodeRabbit prompts and docs agree on excluding pre-existing issues, intended behavior, speculation, linter output, and duplicates.
+   - Decision: list each in "What Not To Report", and add "incomplete changes" as its own category, since a contract updated on one side only is a common missed-bug shape.
 
 ## Open Gaps
 

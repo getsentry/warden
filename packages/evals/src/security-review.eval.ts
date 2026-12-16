@@ -7,11 +7,14 @@ import {
 } from './harness.js';
 import { discoverEvalScenarios } from './index.js';
 import { formatEvalId, formatEvalTestName } from './names.js';
+import { skillArm } from './plugins.js';
+import { resolveEvalProvider } from './provider.js';
 
-const apiKey = process.env['ANTHROPIC_API_KEY'] ?? '';
+const provider = resolveEvalProvider();
+const arm = skillArm('security-review', provider.plugins);
 const evals = discoverEvalScenarios({
   category: 'security-review',
-  skill: '../warden/src/builtin-skills/security-review/SKILL.md',
+  skill: arm.skill,
   runtime: 'pi',
   model: 'anthropic/claude-sonnet-4-6',
 });
@@ -20,12 +23,18 @@ describeEval(
   'security-review',
   {
     harness: createWardenEvalHarness({
-      apiKey,
+      apiKey: provider.apiKey,
+      model: provider.model,
+      runtime: provider.runtime,
+      auxiliaryModel: provider.auxiliaryModel,
+      effort: provider.effort,
+      auxiliaryEffort: provider.auxiliaryEffort,
+      plugin: arm.plugin,
       verbose: true,
     }),
-    judges: [createWardenEvalJudge(apiKey)],
+    judges: [createWardenEvalJudge({ apiKey: provider.apiKey, model: provider.judgeModel })],
     judgeThreshold: 1,
-    skipIf: () => !apiKey,
+    skipIf: () => !provider.enabled,
   },
   (it) => {
     for (const meta of evals) {

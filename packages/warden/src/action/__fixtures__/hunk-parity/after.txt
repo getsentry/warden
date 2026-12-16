@@ -1,0 +1,52 @@
+      && extractionFailures.every((failure) => isExtractionErrorCode(failure.code))
+    ) {
+      const extractionCodes = [...new Set(extractionFailures.map((failure) => failure.code))];
+      const primaryCode = extractionCodes[0];
+      if (primaryCode) {
+        throw new SkillRunnerError(
+          `Findings extraction failed for all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} (${extractionCodes.join(', ')}).`,
+          { code: primaryCode, hunkFailures: allHunkFailures },
+        );
+      }
+    }
+
+    const analysisFailures = allHunkFailures.filter((failure) => failure.type === 'analysis');
+    const traces = allTraces.length > 0 ? allTraces : undefined;
+    if (
+      analysisFailures.length > 0
+      && analysisFailures.every((failure) => failure.code === 'invalid_model_selector')
+    ) {
+      throw new SkillRunnerError(
+        analysisFailures[0]?.message ?? 'Invalid Pi model selector.',
+        { code: 'invalid_model_selector' },
+      );
+    }
+    if (
+      analysisFailures.length > 0
+      && analysisFailures.every((failure) => failure.code === 'provider_unavailable')
+    ) {
+      throw new SkillRunnerError(
+        `Provider unavailable: all ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze. Warden stopped early.`,
+        { code: 'provider_unavailable', traces },
+      );
+    }
+    const reasons = [...new Set(analysisFailures.map((failure) => `${failure.code}: ${failure.message}`))];
+    throw new SkillRunnerError(
+      `All ${totalHunks} chunk${totalHunks === 1 ? '' : 's'} failed to analyze` +
+      `${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}. ` +
+      `This usually indicates an authentication problem. ${allHunksFailedGuidance(options.runtime)}`,
+      { code: 'all_hunks_failed', traces },
+    );
+  }
+
+  let finalFindings = allFindings;
+  let verifierRejections: VerifierRejections | undefined;
+  if (options.postProcessFindings !== false) {
+    const processed = await postProcessFindings(allFindings, {
+      skill,
+      repoPath: context.repoPath,
+      apiKey: options.apiKey,
+      runtime: options.runtime,
+      auxiliaryModel: options.auxiliaryModel,
+      auxiliaryEffort: options.auxiliaryEffort,
+      synthesisModel: options.synthesisModel,

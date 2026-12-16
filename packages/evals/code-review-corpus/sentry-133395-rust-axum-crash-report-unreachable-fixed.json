@@ -1,0 +1,28 @@
+{
+  "given": "This commit fixes a bug the code used to have: rust-axum exported crashReportOnboarding but was missing from feedbackOnboardingPlatforms, so its crash report onboarding was unreachable.",
+  "files": [
+    "static/app/gettingStartedDocs/rust-axum/index.tsx",
+    "static/app/data/platformCategories.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "a69441d0c6e125e78106b2c0f7258d775565fc2f"
+  },
+  "should_not_find": [
+    "rust-axum exported crashReportOnboarding but was missing from feedbackOnboardingPlatforms, so its crash report onboarding was unreachable."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/a69441d0c6e125e78106b2c0f7258d775565fc2f",
+    "pair": "sentry-133395-rust-axum-crash-report-unreachable",
+    "fix": "Added 'rust-axum' after 'rust' in feedbackWebApiPlatforms.",
+    "tier_reason": "Every rust-axum project opening User Feedback setup hits the unsupported-platform state, so the crash report onboarding this PR adds is never shown.",
+    "evidence": [
+      "Fix: static/app/data/platformCategories.tsx@a69441d0c6e1:L813: 'rust-axum' added to feedbackWebApiPlatforms",
+      "Buggy pair evidence: see sentry-133395-rust-axum-crash-report-unreachable.json"
+    ]
+  }
+}

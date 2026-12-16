@@ -1,0 +1,26 @@
+{
+  "given": "MCPMessage in JuniorKit adds public var event: Bool? with no explicit initializer and no custom init. An optional var with no initial value is implicitly initialized to nil, so the synthesized memberwise initializer gives event a default argument and existing call sites that omit event still compile.",
+  "files": [
+    "apps/ios/Packages/JuniorKit/Sources/JuniorKit/Models/MCPMessage.swift"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "6d4a745a914a8dfa7d850ad1dc19e77e59cff1cb"
+  },
+  "should_not_find": [
+    "Adding event: Bool? without a default makes the synthesized memberwise initializer require event:, so FixtureTests.mergesPagesAndDropsReadPending, which omits event, no longer compiles."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/5255#discussion_r4807891965",
+    "reason": "An optional stored var defaults to nil, and Swift's memberwise initializer lets callers omit any property that has a default value, so the call site without event compiles.",
+    "evidence": [
+      "apps/ios/Packages/JuniorKit/Sources/JuniorKit/Models/MCPMessage.swift@6d4a745a914a:L5-L19: struct MCPMessage with var properties including public var event: Bool? and no explicit init",
+      "apps/ios/Packages/JuniorKit/Tests/JuniorKitTests/FixtureTests.swift@6d4a745a914a:L107-L109: MCPMessage(seq:messageId:createdAt:role:author:text:attachments:) without event",
+      "swiftlang/swift-book TSPL.docc/LanguageGuide/Initialization.md@3dd5801e5e82:L423 (an optional property is automatically assigned a default value of nil) and L640-L642 (a memberwise initializer call can omit values for any properties that have default values)",
+      "CI on 6d4a745a914a: ios / JuniorKit tests (swift test, .github/workflows/ios.yml:L91) succeeded, https://github.com/getsentry/junior/actions/runs/47460061933/job/145483233448"
+    ]
+  }
+}

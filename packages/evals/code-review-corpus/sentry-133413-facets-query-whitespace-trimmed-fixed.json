@@ -1,0 +1,27 @@
+{
+  "given": "This commit fixes a bug the code used to have: The facets query serializer field trimmed whitespace, so a whitespace-only query became empty and returned unfiltered facets instead of a 400 parse error.",
+  "files": [
+    "src/sentry/api/endpoints/organization_events_facets.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "1eff779b278789eca53640492ba5415931f9d381"
+  },
+  "should_not_find": [
+    "The facets query serializer field trimmed whitespace, so a whitespace-only query became empty and returned unfiltered facets instead of a 400 parse error."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/1eff779b278789eca53640492ba5415931f9d381",
+    "pair": "sentry-133413-facets-query-whitespace-trimmed",
+    "fix": "Set trim_whitespace=False on the query and includeAll serializer fields.",
+    "tier_reason": "Only whitespace-only or whitespace-padded query values behave differently, and a whitespace-only query now returns unfiltered facets instead of a 400.",
+    "evidence": [
+      "Fix: src/sentry/api/endpoints/organization_events_facets.py@1eff779b2787:L44, L51: `trim_whitespace=False` on query and includeAll",
+      "Buggy pair evidence: see sentry-133413-facets-query-whitespace-trimmed.json"
+    ]
+  }
+}

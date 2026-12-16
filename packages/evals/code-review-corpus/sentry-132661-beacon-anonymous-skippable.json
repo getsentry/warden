@@ -1,0 +1,31 @@
+{
+  "given": "In installWizard/index.tsx, getInitialValue never preselects beacon.anonymous so the admin must choose explicitly, and the option definition has no defaultValue. getWizardSections sets required to required && !allowEmpty, and the backend adds FLAG_ALLOW_EMPTY to every Bool option, so beacon.anonymous is not required and getOptionSchema returns z.string().optional(). onSubmit skips undefined values, so Continue saves without the choice and calls onConfigured.",
+  "files": [
+    "static/app/views/admin/installWizard/index.tsx"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "4923619e3c57a021571827b98e285f7609eea1bb"
+  },
+  "should_find": [
+    {
+      "finding": "beacon.anonymous has no default and its stored value is cleared, but because the backend marks Bool options FLAG_ALLOW_EMPTY the wizard computes required as false and validates the radio with z.string().optional(), so Continue submits without the Usage Statistics choice and completes setup without saving beacon.anonymous."
+    }
+  ],
+  "metadata": {
+    "variant": "buggy",
+    "tier": "must_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/132661#discussion_r4733068927",
+    "fix": "https://github.com/getsentry/sentry/commit/9ac6c6bbbb4b35c91c57097c96b0c4d2ed68eca9",
+    "evidence": [
+      "static/app/views/admin/installWizard/index.tsx@4923619e3c57:L87-93: `required: required && !allowEmpty` comes straight from the backend field",
+      "src/sentry/options/defaults.py@4923619e3c57:L369: `register(\"beacon.anonymous\", type=Bool, flags=FLAG_REQUIRED)`; src/sentry/options/manager.py@4923619e3c57:L472-475 adds FLAG_ALLOW_EMPTY to every option whose default is True or False, so allowEmpty is true and required is false",
+      "static/app/views/admin/installWizard/index.tsx@4923619e3c57:L105-108: beacon.anonymous never takes the stored value, and static/app/views/admin/options.tsx@4923619e3c57:L116-128 defines it with no defaultValue, so the form value starts undefined",
+      "Trigger: static/app/views/admin/installWizard/index.tsx@4923619e3c57:L133-134: a non-required radio validates with `z.string().optional()`; L178-185 onSubmit skips undefined values, so clicking Continue sends the PUT without beacon.anonymous",
+      "Fix static/app/views/admin/installWizard/index.tsx@9ac6c6bbbb4b:L89-96: `required: (required && !allowEmpty) || requireExplicitChoice`, with static/app/views/admin/options.tsx@9ac6c6bbbb4b:L136 `requireExplicitChoice: true` on beacon.anonymous"
+    ],
+    "tier_reason": "Clicking Continue without picking a Usage Statistics option, a normal setup action, finishes setup without recording the privacy choice the wizard says is required."
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "given": "auth.ts configures a stateless Better Auth cookie cache with maxAge 24h and refreshCache.updateAge 23h. In the installed better-auth 1.7.14, getSession refreshes the cookie cache when the remaining lifetime is below updateAge, which is any request more than one hour after the last refresh, and the refresh sets a new expiry of now plus maxAge.",
+  "files": [
+    "packages/junior/src/chat/sign-in/auth.ts"
+  ],
+  "checkout": {
+    "repository": "getsentry/junior",
+    "ref": "6ee98a95ebac1785bf1c5f83e38c8813af293efa"
+  },
+  "should_not_find": [
+    "With updateAge set to 23 hours, the 24-hour cookie cache only refreshes during its final hour, so a user who signs in at 09:00, visits at 17:00, and returns at 10:00 the next day is signed out."
+  ],
+  "metadata": {
+    "variant": "false_positive"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/junior/pull/5226#discussion_r4796562335",
+    "reason": "Better Auth refreshes when timeUntilExpiry < updateAge, so with a 24h cache and 23h updateAge any visit after the first hour rolls the cookie to a fresh 24h expiry.",
+    "evidence": [
+      "packages/junior/src/chat/sign-in/auth.ts@6ee98a95ebac:L27-L31,L184: SESSION_IDLE_SECONDS = 24h, SESSION_REFRESH_INTERVAL_SECONDS = 1h, idleSeconds = min(24h, max age)",
+      "packages/junior/src/chat/sign-in/auth.ts@6ee98a95ebac:L255-L268: cookieCache {enabled, strategy 'jwe', maxAge: idleSeconds, refreshCache: {updateAge: idleSeconds - 1h}} with no database",
+      "pnpm-lock.yaml@6ee98a95ebac:L511-L513: packages/junior resolves better-auth ^1.7.14 to 1.7.14",
+      "better-auth@1.7.14 npm tarball dist/api/routes/session.mjs:L96-L105: timeUntilExpiry = expiresAt - now; if timeUntilExpiry < updateAge it calls setCookieCache with a refreshed session",
+      "better-auth@1.7.14 dist/cookies/index.mjs:L95-L111: setCookieCache writes the cache with expiresAt = now + cookieCache maxAge"
+    ]
+  }
+}

@@ -10,9 +10,9 @@ import {
 import type { PreparedFile, PrepareFilesOptions, PrepareFilesResult } from './types.js';
 import { applyScanPolicy } from './scan-policy.js';
 
-function matchingChunkingSkipPattern(
+function matchingSlicingSkipPattern(
   filename: string,
-  patterns: NonNullable<PrepareFilesOptions['chunking']>['filePatterns']
+  patterns: NonNullable<PrepareFilesOptions['slicing']>['filePatterns']
 ): string | undefined {
   return patterns?.find((pattern) => classifyFile(filename, [pattern]) === 'skip')?.pattern;
 }
@@ -43,7 +43,7 @@ export function prepareFiles(
   context: EventContext,
   options: PrepareFilesOptions = {}
 ): PrepareFilesResult {
-  const { contextLines = 20, chunking } = options;
+  const { contextLines = 20, slicing } = options;
 
   if (!context.pullRequest) {
     return { files: [], skippedFiles: [] };
@@ -59,16 +59,18 @@ export function prepareFiles(
     scan: options.scan,
     diffContextSource: context.diffContextSource,
     enforceChangedLineBudget: context.explicitFileTargets !== true,
+    alwaysScan: options.alwaysScan,
+    skipHunks: options.skipHunks,
   });
   skippedFiles.push(...scanPolicy.skippedFiles);
 
   for (const file of scanPolicy.files) {
-    const mode = classifyFile(file.filename, chunking?.filePatterns);
+    const mode = classifyFile(file.filename, slicing?.filePatterns);
     if (mode === 'skip') {
       skippedFiles.push({
         filename: file.filename,
         reason: 'pattern',
-        pattern: matchingChunkingSkipPattern(file.filename, chunking?.filePatterns),
+        pattern: matchingSlicingSkipPattern(file.filename, slicing?.filePatterns),
       });
       continue;
     }
@@ -92,17 +94,28 @@ export function prepareFiles(
       continue;
     }
 
+    // Drop hunks an earlier run already reviewed. This runs before split and
+    // coalesce so indexes match parsePatch order. A fully reviewed file is not
+    // a skipped file, so it is left out of skippedFiles.
+    const reviewedIndexes = options.skipHunks?.get(file.filename);
+    const rawHunks = reviewedIndexes
+      ? diff.hunks.filter((_, index) => !reviewedIndexes.has(index))
+      : diff.hunks;
+    if (rawHunks.length === 0) {
+      continue;
+    }
+
     // Split large hunks first (handles large files becoming single hunks)
-    const splitHunks = splitLargeHunks(diff.hunks, {
-      maxChunkSize: chunking?.coalesce?.maxChunkSize,
+    const splitHunks = splitLargeHunks(rawHunks, {
+      maxSliceSize: slicing?.coalesce?.maxSliceSize,
     });
 
     // Then coalesce nearby small ones if enabled (default: enabled)
-    const coalesceEnabled = chunking?.coalesce?.enabled !== false;
+    const coalesceEnabled = slicing?.coalesce?.enabled !== false;
     const hunks = coalesceEnabled
       ? coalesceHunks(splitHunks, {
-          maxGapLines: chunking?.coalesce?.maxGapLines,
-          maxChunkSize: chunking?.coalesce?.maxChunkSize,
+          maxGapLines: slicing?.coalesce?.maxGapLines,
+          maxSliceSize: slicing?.coalesce?.maxSliceSize,
         })
       : splitHunks;
 

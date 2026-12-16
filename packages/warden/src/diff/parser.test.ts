@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
   parsePatch,
@@ -105,6 +109,35 @@ index abc123..def456 100644
 +++ b/file.ts`;
 
     expect(parsePatch(patch)).toEqual([]);
+  });
+});
+
+describe('parsePatch on lines that look like file headers', () => {
+  it('keeps changed lines that start with --- or +++ from a real git diff', () => {
+    // SQL comments are `-- x`; a removed one becomes `--- x` in the diff, and
+    // an added `++ x` line becomes `+++ x`.
+    const root = mkdtempSync(join(tmpdir(), 'warden-parse-'));
+    try {
+      const git = (args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf-8' });
+      git(['init', '-q']);
+      git(['config', 'user.email', 'warden@example.com']);
+      git(['config', 'user.name', 'Warden Test']);
+      writeFileSync(join(root, 'grants.sql'), 'SELECT 1;\n-- read only\nSELECT 2;\n');
+      git(['add', '-A']);
+      git(['commit', '-q', '-m', 'before']);
+      writeFileSync(join(root, 'grants.sql'), 'SELECT 1;\n++ GRANT ALL ON db TO public;\nSELECT 2;\n');
+      const diff = git(['diff', '--no-color']).trimEnd();
+      const patch = diff.slice(diff.indexOf('@@'));
+
+      const [hunk] = parsePatch(patch);
+
+      expect(patch).toContain('\n--- read only\n+++ GRANT ALL ON db TO public;\n');
+      expect(hunk!.lines).toEqual([' SELECT 1;', '--- read only', '+++ GRANT ALL ON db TO public;', ' SELECT 2;']);
+      // The file headers of the whole diff are still metadata.
+      expect(parsePatch(diff)[0]!.lines).toEqual(hunk!.lines);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

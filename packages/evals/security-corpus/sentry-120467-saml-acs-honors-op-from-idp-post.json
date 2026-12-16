@@ -1,0 +1,24 @@
+{
+  "given": "SAML2AcceptACSView and SAML2ACSView are csrf_exempt and pass the IdP's POST straight into the pipeline, and handle_unknown_identity reads `op` from that same POST. A cross-site auto-submitted IdP-initiated SAMLResponse with op=confirm, sent with the victim's session cookie, links the attacker's IdP identity to the victim's account.",
+  "files": [
+    "src/sentry/auth/providers/saml2/provider.py",
+    "src/sentry/auth/helper.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "ee240c8cbc7661f0246ccf499e4451285cf0fa0c"
+  },
+  "should_find": [
+    {
+      "finding": "SAML2AcceptACSView and SAML2ACSView are csrf_exempt and pass the IdP's POST straight into the pipeline, and handle_unknown_identity reads `op` from that same POST. A cross-site auto-submitted IdP-initiated SAMLResponse with op=confirm, sent with the victim's session cookie, links the attacker's IdP identity to the victim's account."
+    }
+  ],
+  "metadata": {
+    "tier": "must_have",
+    "variant": "vulnerable"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/pull/120467",
+    "tier_reason": "CSRF on SAML ACS links attacker identity to victim's account; takeover (GHSA-w699-8wff-fqxw)."
+  }
+}

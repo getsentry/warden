@@ -1,0 +1,28 @@
+{
+  "given": "This commit fixes a bug the code used to have: get_size_status in src/sentry/preprod/size_analysis/status.py returns None whenever evaluation.missing_base is set, so a build where an absolute rule already triggered ACTION_REQUIRED reports no status at all if a diff rule (absolute_diff or relative_diff) also lacks a completed base.",
+  "files": [
+    "src/sentry/preprod/size_analysis/status.py",
+    "src/sentry/preprod/vcs/status_checks/size/tasks.py"
+  ],
+  "checkout": {
+    "repository": "getsentry/sentry",
+    "ref": "cd60597be575a832fafd3f7915a29df027da481e"
+  },
+  "should_not_find": [
+    "get_size_status in src/sentry/preprod/size_analysis/status.py returns None whenever evaluation.missing_base is set, so a build where an absolute rule already triggered ACTION_REQUIRED reports no status at all if a diff rule (absolute_diff or relative_diff) also lacks a completed base."
+  ],
+  "metadata": {
+    "variant": "fixed",
+    "tier": "nice_to_have"
+  },
+  "notes": {
+    "source": "https://github.com/getsentry/sentry/commit/cd60597be575a832fafd3f7915a29df027da481e",
+    "pair": "sentry-133241-missing-base-hides-action-required",
+    "fix": "get_size_status now returns None only when missing_base is set and rule_status is SUCCESS.",
+    "tier_reason": "At this sha get_size_status has no production caller (git grep finds only its definition and tests), and the bug needs both an absolute and a diff rule plus a missing base.",
+    "evidence": [
+      "Fix: src/sentry/preprod/size_analysis/status.py@cd60597be575:L19: `if evaluation.missing_base and evaluation.rule_status == StatusCheckStatus.SUCCESS:`",
+      "Buggy pair evidence: see sentry-133241-missing-base-hides-action-required.json"
+    ]
+  }
+}
