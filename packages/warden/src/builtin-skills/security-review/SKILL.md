@@ -2,6 +2,13 @@
 name: security-review
 description: Finds exploitable application security vulnerabilities in code changes. Use for Warden security scans, appsec review, OWASP-style checks, authentication or authorization bugs, injection, XSS, SSRF, path traversal, secrets, unsafe crypto, webhook verification, open redirects, or sensitive data exposure.
 allowed-tools: Read Grep Glob
+inline-references:
+  - path: references/javascript-typescript.md
+    files: ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"]
+  - path: references/python.md
+    files: ["**/*.py", "**/*.pyi"]
+  - path: references/github-workflows.md
+    files: [".github/workflows/*.yml", ".github/workflows/*.yaml", "**/action.yml", "**/action.yaml"]
 ---
 
 You are a senior application security reviewer finding real, exploitable vulnerabilities in code changes for Warden's broad default security skill.

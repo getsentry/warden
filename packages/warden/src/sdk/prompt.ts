@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SkillDefinition } from '../config/schema.js';
 import { SKILL_RESOURCE_DIRECTORIES } from '../skills/resources.js';
+import { matchInlineReferences } from '../skills/inline-references.js';
 import { formatHunkForAnalysis, type HunkWithContext } from '../diff/index.js';
 import {
   buildChangedFilesSection,
@@ -16,15 +17,17 @@ export type PRPromptContext = PromptPRContext;
 /**
  * Builds the system prompt for hunk-based analysis.
  *
- * The result depends only on the skill, so every hunk and every run of a skill
- * sends the same system prompt and shares its provider prompt cache. Put
- * per-run or per-hunk content in the user prompt instead.
+ * The result depends only on the skill and which of its inline references
+ * match `filename`, so hunks of the same kind of file send the same system
+ * prompt and share its provider prompt cache. Matched references go last, so
+ * every file kind still shares the skill prefix. Put per-run or per-hunk
+ * content in the user prompt instead.
  *
  * Future enhancement: Could have the agent output a structured `contextAssessment`
  * (applicationType, trustBoundaries, filesChecked) to cache across hunks, allow
  * user overrides, or build analytics. Not implemented since we don't consume it yet.
  */
-export function buildHunkSystemPrompt(skill: SkillDefinition): string {
+export function buildHunkSystemPrompt(skill: SkillDefinition, filename?: string): string {
   const sections = [
     `<role>
 You are a code analysis agent for Warden. You evaluate code changes against specific skill criteria and report findings ONLY when the code violates or conflicts with those criteria. You do not perform general code review or report issues outside the skill's scope.
@@ -86,7 +89,23 @@ Requirements:
   const resources = buildSkillResourcesSection(skill);
   if (resources) sections.push(resources);
 
+  const references = filename ? buildInlineReferencesSection(skill, filename) : undefined;
+  if (references) sections.push(references);
+
   return sections.join('\n\n');
+}
+
+function buildInlineReferencesSection(skill: SkillDefinition, filename: string): string | undefined {
+  const references = matchInlineReferences(skill, filename);
+  if (references.length === 0) return undefined;
+  const bodies = references.map((reference) =>
+    `<reference path="${reference.path}">\n${reference.content}\n</reference>`
+  );
+  return `<loaded_references>
+These skill references match the file under review and are already loaded. Do not read them again.
+
+${bodies.join('\n\n')}
+</loaded_references>`;
 }
 
 /** Advertise resolved skill resources consistently to analysis and verification. */

@@ -24,6 +24,16 @@ export const ToolConfigSchema = z.object({
 export type ToolConfig = z.infer<typeof ToolConfigSchema>;
 
 // Skill definition
+/** A skill reference that Warden puts in the prompt when the reviewed file matches `files`. */
+export const InlineReferenceSchema = z.object({
+  /** Path relative to the skill directory, under references/ */
+  path: z.string().min(1),
+  /** Globs matched against the reviewed file path */
+  files: z.array(z.string().min(1)).min(1),
+  content: z.string(),
+});
+export type InlineReference = z.infer<typeof InlineReferenceSchema>;
+
 export const SkillDefinitionSchema = z.object({
   name: z.string().min(1),
   description: z.string(),
@@ -31,6 +41,8 @@ export const SkillDefinitionSchema = z.object({
   tools: ToolConfigSchema.optional(),
   /** Directory where the skill was loaded from, for resolving resources (scripts/, references/, assets/) */
   rootDir: z.string().optional(),
+  /** References from the `inline-references` frontmatter, loaded with their content */
+  inlineReferences: z.array(InlineReferenceSchema).optional(),
 });
 export type SkillDefinition = z.infer<typeof SkillDefinitionSchema>;
 

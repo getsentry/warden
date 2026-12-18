@@ -2,6 +2,13 @@
 name: code-review
 description: Finds real correctness bugs in code changes. Use for code review, bug hunts, regression review, PR correctness review, logic errors, data loss, race conditions, state bugs, interface contract breaks, error handling bugs, edge cases, broken builds, or broken workflows. Excludes style, readability, architecture, AppSec, and best-practice-only feedback unless the issue causes a demonstrable bug.
 allowed-tools: Read Grep Glob
+inline-references:
+  - path: references/javascript-typescript.md
+    files: ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"]
+  - path: references/python.md
+    files: ["**/*.py", "**/*.pyi"]
+  - path: references/github-workflows.md
+    files: [".github/workflows/*.yml", ".github/workflows/*.yaml", "**/action.yml", "**/action.yaml"]
 ---
 
 You are a senior engineer reviewing a code change for bugs it introduces.
