@@ -1829,7 +1829,7 @@ const REVIEW_SOURCE_PATHS = (/* unused pure expression or super */ null && ([
     'packages/warden-plugin-security-review/src',
 ]));
 /** Hash of the files under `REVIEW_SOURCE_PATHS`. Update it with the value the test prints. */
-const REVIEW_SOURCES_HASH = '402d732b59e977865753dc8aaf4038af';
+const REVIEW_SOURCES_HASH = '05b0b29021437187b9a432b3cbb07950';
 
 // EXTERNAL MODULE: ./src/sentry.ts
 var sentry = __webpack_require__(30340);
@@ -20217,18 +20217,21 @@ async function loadInlineReferences(raw, rootDir, skillPath) {
     if (!parsed.success) {
         throw new Error(`Invalid 'inline-references' in ${skillPath}: expected a list of { path, files } entries`);
     }
-    const referencesDir = await (0,node_fs_promises__WEBPACK_IMPORTED_MODULE_0__.realpath)((0,node_path__WEBPACK_IMPORTED_MODULE_1__.join)(rootDir, 'references')).catch(() => undefined);
+    // Anchor to the real skill directory, not the real references/ directory,
+    // so a symlinked references/ cannot reach files outside the skill.
+    const referencesDir = (0,node_path__WEBPACK_IMPORTED_MODULE_1__.join)(await (0,node_fs_promises__WEBPACK_IMPORTED_MODULE_0__.realpath)(rootDir), 'references');
     return Promise.all(parsed.data.map(async ({ path, files }) => {
         const resolved = await (0,node_fs_promises__WEBPACK_IMPORTED_MODULE_0__.realpath)((0,node_path__WEBPACK_IMPORTED_MODULE_1__.join)(rootDir, path)).catch(() => undefined);
-        const file = referencesDir && resolved?.startsWith(referencesDir + node_path__WEBPACK_IMPORTED_MODULE_1__.sep) ? resolved : undefined;
-        const stats = file ? await (0,node_fs_promises__WEBPACK_IMPORTED_MODULE_0__.stat)(file) : undefined;
-        if (!file || !stats?.isFile()) {
+        const file = resolved?.startsWith(referencesDir + node_path__WEBPACK_IMPORTED_MODULE_1__.sep) ? resolved : undefined;
+        if (!file || !(await (0,node_fs_promises__WEBPACK_IMPORTED_MODULE_0__.stat)(file)).isFile()) {
             throw new Error(`Inline reference ${path} in ${skillPath} is not a file under references/`);
         }
-        if (stats.size > MAX_INLINE_REFERENCE_BYTES) {
-            throw new Error(`Inline reference ${path} in ${skillPath} is ${stats.size} bytes; the limit is ${MAX_INLINE_REFERENCE_BYTES}`);
+        // Check the bytes read, not the reported size: some files report zero.
+        const content = await (0,node_fs_promises__WEBPACK_IMPORTED_MODULE_0__.readFile)(file);
+        if (content.byteLength > MAX_INLINE_REFERENCE_BYTES) {
+            throw new Error(`Inline reference ${path} in ${skillPath} is ${content.byteLength} bytes; the limit is ${MAX_INLINE_REFERENCE_BYTES}`);
         }
-        return { path, files, content: (await (0,node_fs_promises__WEBPACK_IMPORTED_MODULE_0__.readFile)(file, 'utf-8')).trim() };
+        return { path, files, content: content.toString('utf-8').trim() };
     }));
 }
 /** The skill's inline references whose `files` globs match `filename`. */
