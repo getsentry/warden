@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -50,6 +50,22 @@ describe('inline references', () => {
     const skillPath = writeSkill('inline-references:\n  - path: SKILL.md\n    files: ["**"]\n');
 
     await expect(loadSkillFromMarkdown(skillPath)).rejects.toThrow(SkillLoaderError);
+    await expect(loadSkillFromMarkdown(skillPath)).rejects.toThrow('is not a file under references/');
+  });
+
+  it('rejects a references/ symlink that leaves the skill directory', async () => {
+    const outside = join(tempDir, 'outside');
+    const skillDir = join(tempDir, 'skill');
+    mkdirSync(outside);
+    mkdirSync(skillDir);
+    writeFileSync(join(outside, 'secret'), 'TOKEN=abc');
+    symlinkSync(outside, join(skillDir, 'references'));
+    const skillPath = join(skillDir, 'SKILL.md');
+    writeFileSync(
+      skillPath,
+      '---\nname: test-skill\ndescription: Test skill\ninline-references:\n  - path: references/secret\n    files: ["**"]\n---\n\nFind bugs.\n'
+    );
+
     await expect(loadSkillFromMarkdown(skillPath)).rejects.toThrow('is not a file under references/');
   });
 

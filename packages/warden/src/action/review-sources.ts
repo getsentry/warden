@@ -25,4 +25,4 @@ export const REVIEW_SOURCE_PATHS = [
 ] as const;
 
 /** Hash of the files under `REVIEW_SOURCE_PATHS`. Update it with the value the test prints. */
-export const REVIEW_SOURCES_HASH = '402d732b59e977865753dc8aaf4038af';
+export const REVIEW_SOURCES_HASH = '05b0b29021437187b9a432b3cbb07950';

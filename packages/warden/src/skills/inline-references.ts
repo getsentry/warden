@@ -32,21 +32,24 @@ export async function loadInlineReferences(
     );
   }
 
-  const referencesDir = await realpath(join(rootDir, 'references')).catch(() => undefined);
+  // Anchor to the real skill directory, not the real references/ directory,
+  // so a symlinked references/ cannot reach files outside the skill.
+  const referencesDir = join(await realpath(rootDir), 'references');
 
   return Promise.all(parsed.data.map(async ({ path, files }) => {
     const resolved = await realpath(join(rootDir, path)).catch(() => undefined);
-    const file = referencesDir && resolved?.startsWith(referencesDir + sep) ? resolved : undefined;
-    const stats = file ? await stat(file) : undefined;
-    if (!file || !stats?.isFile()) {
+    const file = resolved?.startsWith(referencesDir + sep) ? resolved : undefined;
+    if (!file || !(await stat(file)).isFile()) {
       throw new Error(`Inline reference ${path} in ${skillPath} is not a file under references/`);
     }
-    if (stats.size > MAX_INLINE_REFERENCE_BYTES) {
+    // Check the bytes read, not the reported size: some files report zero.
+    const content = await readFile(file);
+    if (content.byteLength > MAX_INLINE_REFERENCE_BYTES) {
       throw new Error(
-        `Inline reference ${path} in ${skillPath} is ${stats.size} bytes; the limit is ${MAX_INLINE_REFERENCE_BYTES}`
+        `Inline reference ${path} in ${skillPath} is ${content.byteLength} bytes; the limit is ${MAX_INLINE_REFERENCE_BYTES}`
       );
     }
-    return { path, files, content: (await readFile(file, 'utf-8')).trim() };
+    return { path, files, content: content.toString('utf-8').trim() };
   }));
 }
 
