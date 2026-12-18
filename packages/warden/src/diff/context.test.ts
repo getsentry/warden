@@ -95,6 +95,41 @@ describe('expandHunkContext', () => {
     expect(result.contextBefore).toEqual([]);
     expect(result.contextStartLine).toBe(1);
   });
+
+  function hunkAt(line: number): DiffHunk {
+    return {
+      oldStart: line,
+      oldCount: 1,
+      newStart: line,
+      newCount: 2,
+      content: `@@ -${line},1 +${line},2 @@\n line ${line}\n+added`,
+      lines: [` line ${line}`, '+added'],
+    };
+  }
+
+  it('sends a small file whole, before anything hunk-specific', () => {
+    const fileLines = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`);
+    writeFileSync(join(tempDir, 'small.ts'), `${fileLines.join('\n')}\n`);
+
+    const first = formatHunkForAnalysis(expandHunkContext(tempDir, 'small.ts', hunkAt(10), 5));
+    const second = formatHunkForAnalysis(expandHunkContext(tempDir, 'small.ts', hunkAt(80), 5));
+
+    expect(first).toContain(`### Full File (lines 1-100`);
+    expect(first).toContain(fileLines.join('\n'));
+    expect(first).not.toContain('### Context Before');
+    const sharedPrefix = first.slice(0, first.indexOf('## Hunk:'));
+    expect(second.startsWith(sharedPrefix)).toBe(true);
+  });
+
+  it('keeps the context window for a large file', () => {
+    const fileLines = Array.from({ length: 2000 }, (_, i) => `const value${i + 1} = ${i + 1};`);
+    writeFileSync(join(tempDir, 'large.ts'), fileLines.join('\n'));
+
+    const result = expandHunkContext(tempDir, 'large.ts', hunkAt(1000), 5);
+
+    expect(result.fullFile).toBeUndefined();
+    expect(formatHunkForAnalysis(result)).toContain('### Context Before (lines 995-999)');
+  });
 });
 
 describe('expandDiffContext', () => {

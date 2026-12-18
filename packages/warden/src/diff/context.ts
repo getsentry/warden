@@ -6,6 +6,12 @@ import { getExpandedLineRange } from './parser.js';
 import type { DiffContextSource } from '../types/index.js';
 import { GIT_NON_INTERACTIVE_ENV } from '../utils/exec.js';
 
+/**
+ * Largest file, in bytes, sent whole with each of its hunks. Smaller files go
+ * in the first prompt so the agent does not spend turns reading them.
+ */
+const MAX_FULL_FILE_BYTES = 24 * 1024;
+
 /** Cache for file contents to avoid repeated reads */
 const fileCache = new Map<string, string[] | null>();
 
@@ -139,6 +145,11 @@ export interface HunkWithContext {
   contextStartLine: number;
   /** Detected language from file extension */
   language: string;
+  /**
+   * Every line of the file after the change, when it fits
+   * `MAX_FULL_FILE_BYTES` and has lines outside the context window.
+   */
+  fullFile?: string[];
 }
 
 /**
@@ -217,6 +228,7 @@ export function expandHunkContext(
   }
 
   const expandedRange = getExpandedLineRange(hunk, contextLines);
+  const fullFile = readFullFile(repoPath, filename, contentSource, expandedRange);
 
   // Read context before the hunk
   const contextBefore = readFileLines(
@@ -243,7 +255,22 @@ export function expandHunkContext(
     contextAfter,
     contextStartLine: expandedRange.start,
     language: detectLanguage(filename),
+    ...(fullFile && { fullFile }),
   };
+}
+
+function readFullFile(
+  repoPath: string,
+  filename: string,
+  source: DiffContextSource,
+  window: { start: number; end: number }
+): string[] | undefined {
+  const lines = getCachedFileLines(repoPath, filename, source);
+  if (!lines) return undefined;
+  const content = lines.at(-1) === '' ? lines.slice(0, -1) : lines;
+  const outsideWindow = window.start > 1 || window.end < content.length;
+  const bytes = Buffer.byteLength(content.join('\n'));
+  return outsideWindow && bytes <= MAX_FULL_FILE_BYTES ? content : undefined;
 }
 
 /**
@@ -267,6 +294,18 @@ export function formatHunkForAnalysis(hunkCtx: HunkWithContext): string {
 
   lines.push(`## File: ${hunkCtx.filename}`);
   lines.push(`## Language: ${hunkCtx.language}`);
+
+  // The whole file goes before anything hunk-specific, so every hunk of the
+  // file sends the same prompt prefix and reads it from the provider cache.
+  if (hunkCtx.fullFile) {
+    lines.push('');
+    lines.push(`### Full File (lines 1-${hunkCtx.fullFile.length}, after the change; already loaded, do not read it again)`);
+    lines.push('```' + hunkCtx.language);
+    lines.push(hunkCtx.fullFile.join('\n'));
+    lines.push('```');
+    lines.push('');
+  }
+
   lines.push(`## Hunk: lines ${hunkCtx.hunk.newStart}-${hunkCtx.hunk.newStart + hunkCtx.hunk.newCount - 1}`);
 
   if (hunkCtx.hunk.header) {
@@ -276,7 +315,7 @@ export function formatHunkForAnalysis(hunkCtx: HunkWithContext): string {
   lines.push('');
 
   // Context before
-  if (hunkCtx.contextBefore.length > 0) {
+  if (!hunkCtx.fullFile && hunkCtx.contextBefore.length > 0) {
     lines.push(`### Context Before (lines ${hunkCtx.contextStartLine}-${hunkCtx.hunk.newStart - 1})`);
     lines.push('```' + hunkCtx.language);
     lines.push(hunkCtx.contextBefore.join('\n'));
@@ -292,7 +331,7 @@ export function formatHunkForAnalysis(hunkCtx: HunkWithContext): string {
   lines.push('');
 
   // Context after
-  if (hunkCtx.contextAfter.length > 0) {
+  if (!hunkCtx.fullFile && hunkCtx.contextAfter.length > 0) {
     const afterStart = hunkCtx.hunk.newStart + hunkCtx.hunk.newCount;
     const afterEnd = afterStart + hunkCtx.contextAfter.length - 1;
     lines.push(`### Context After (lines ${afterStart}-${afterEnd})`);
