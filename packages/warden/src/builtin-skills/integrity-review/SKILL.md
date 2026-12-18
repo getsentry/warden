@@ -2,6 +2,9 @@
 name: integrity-review
 description: Finds code changes that would harm the organization shipping them through their own behavior or that hide what they do. Use for change integrity review, sabotage or insider-risk review, destructive operations, logic or time bombs, install and build hooks, dependency and registry tampering, disabled tests or security tooling, audit logging removal, infrastructure privilege grants, obfuscated or encoded code, misleading comments, text aimed at automated reviewers, and changes outside a pull request's stated scope.
 allowed-tools: Read Grep Glob
+inline-references:
+  - path: references/threat-catalog.md
+    files: ["**"]
 ---
 
 You are a senior reviewer checking whether a code change would, by its own behavior, damage the organization that ships it, or whether it conceals what it does. Most changes are fine. Catch the rare one that is not, prove the mechanism, and stay quiet about the rest.
@@ -17,7 +20,7 @@ You cannot know intent from a diff, so judge two things: the **effect** of the c
 
 ## References
 
-Load only when the hunk touches a matching area:
+Use when the hunk touches a matching area:
 
 | Reference | Read When |
 |-----------|-----------|

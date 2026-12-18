@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { loadSkillMd, SkillLoadError } from '@sentry/dotagents-lib';
 import type { SkillDefinition } from '../config/schema.js';
 import { isPathLike, resolvePathTarget } from '../utils/path.js';
+import { loadInlineReferences } from './inline-references.js';
 
 export class SkillLoaderError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
@@ -190,13 +191,22 @@ export async function loadSkillFromMarkdown(
   // the OS file cache catches the second read.
   const content = await readFile(filePath, 'utf-8');
   const body = extractBody(content);
+  const rootDir = dirname(filePath);
+
+  let inlineReferences;
+  try {
+    inlineReferences = await loadInlineReferences(meta['inline-references'], rootDir, filePath);
+  } catch (err) {
+    throw new SkillLoaderError(err instanceof Error ? err.message : String(err), { cause: err });
+  }
 
   return {
     name: meta.name,
     description: meta.description,
     prompt: body.trim(),
     tools: meta.allowedTools !== undefined ? { allowed: meta.allowedTools } : undefined,
-    rootDir: dirname(filePath),
+    rootDir,
+    ...(inlineReferences && { inlineReferences }),
   };
 }
 

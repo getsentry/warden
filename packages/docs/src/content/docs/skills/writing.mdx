@@ -62,7 +62,25 @@ Focus on issues in the changed code. For each issue found, report:
     </dt>
     <dd>Space-separated tool names.</dd>
   </div>
+  <div>
+    <dt>
+      <code>inline-references</code>
+      <span class="sentry-property-meta">list</span>
+    </dt>
+    <dd>
+      References Warden puts in the prompt when the reviewed file matches one of
+      their <code>files</code> globs, so the agent does not spend a turn reading
+      them. Each entry has a <code>path</code> under <code>references/</code>
+      (32 KB at most) and a <code>files</code> list.
+    </dd>
+  </div>
 </dl>
+
+```yaml title="Inline a language reference"
+inline-references:
+  - path: references/python.md
+    files: ["**/*.py"]
+```
 
 ## Tools
 

@@ -34,7 +34,7 @@ Out of scope:
 - Required first actions:
   - Identify whether changed files are production code, public API, shipped workflow, test/tooling code, generated/vendor/example code, or non-runtime docs.
   - Read the changed file and any callers, guards, schemas, tests, serializers, migrations, workflow-loaded scripts, or downstream consumers needed to prove the bug.
-  - Load only the matching reference when it materially improves the review.
+  - Use the matching reference. Warden puts the one that matches the file path in the prompt (`inline-references` frontmatter); read others only when they materially improve the review.
 - Required outputs:
   - Warden findings only for high-confidence correctness bugs.
   - Empty findings when a concrete failure is not proven.

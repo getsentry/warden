@@ -1829,7 +1829,7 @@ const REVIEW_SOURCE_PATHS = (/* unused pure expression or super */ null && ([
     'packages/warden-plugin-security-review/src',
 ]));
 /** Hash of the files under `REVIEW_SOURCE_PATHS`. Update it with the value the test prints. */
-const REVIEW_SOURCES_HASH = 'fc754a49a3eb7d666cc4ef9cbd08ae2d';
+const REVIEW_SOURCES_HASH = '05b0b29021437187b9a432b3cbb07950';
 
 // EXTERNAL MODULE: ./src/sentry.ts
 var sentry = __webpack_require__(30340);
@@ -11051,6 +11051,7 @@ function resolveLayeredSkillConfigs(layered, cliModel, skillRootsByName) {
 // EXPORTS
 __webpack_require__.d(__webpack_exports__, {
   H0: () => (/* binding */ DEFAULT_SCAN_LIMITS),
+  Cl: () => (/* binding */ InlineReferenceSchema),
   Tx: () => (/* binding */ ServiceConfigSchema),
   kV: () => (/* binding */ WardenConfigSchema),
   fS: () => (/* binding */ bundledPluginDir),
@@ -11107,6 +11108,14 @@ const ToolConfigSchema = schemas/* object */.Ikc({
     denied: schemas/* array */.YOg(ToolNameSchema).optional(),
 });
 // Skill definition
+/** A skill reference that Warden puts in the prompt when the reviewed file matches `files`. */
+const InlineReferenceSchema = schemas/* object */.Ikc({
+    /** Path relative to the skill directory, under references/ */
+    path: schemas/* string */.YjP().min(1),
+    /** Globs matched against the reviewed file path */
+    files: schemas/* array */.YOg(schemas/* string */.YjP().min(1)).min(1),
+    content: schemas/* string */.YjP(),
+});
 const SkillDefinitionSchema = schemas/* object */.Ikc({
     name: schemas/* string */.YjP().min(1),
     description: schemas/* string */.YjP(),
@@ -11114,6 +11123,8 @@ const SkillDefinitionSchema = schemas/* object */.Ikc({
     tools: ToolConfigSchema.optional(),
     /** Directory where the skill was loaded from, for resolving resources (scripts/, references/, assets/) */
     rootDir: schemas/* string */.YjP().optional(),
+    /** References from the `inline-references` frontmatter, loaded with their content */
+    inlineReferences: schemas/* array */.YOg(InlineReferenceSchema).optional(),
 });
 // Schedule-specific configuration
 const ScheduleConfigSchema = schemas/* object */.Ikc({
@@ -14871,7 +14882,7 @@ async function analyzeHunk(skill, hunkCtx, repoPath, options, callbacks, prConte
         const { abortController, retry } = options;
         const runtimeName = options.runtime ?? 'pi';
         const traceRecorder = options.captureTraces ? (0,_sentry_trace_js__WEBPACK_IMPORTED_MODULE_9__/* .startTraceRecorder */ .qr)(span) : undefined;
-        const systemPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkSystemPrompt */ .qE)(skill);
+        const systemPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkSystemPrompt */ .qE)(skill, hunkCtx.filename);
         const userPrompt = (0,_prompt_js__WEBPACK_IMPORTED_MODULE_6__/* .buildHunkUserPrompt */ ._R)(skill, hunkCtx, prContext, options.historicalEvidence);
         // Report prompt size information
         const systemChars = systemPrompt.length;
@@ -16876,8 +16887,10 @@ function formatIndexedFindingsForPrompt(findings, options = {}) {
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(76760);
 /* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_1__);
 /* harmony import */ var _skills_resources_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(18771);
-/* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(96497);
-/* harmony import */ var _prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(49893);
+/* harmony import */ var _skills_inline_references_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(71032);
+/* harmony import */ var _diff_index_js__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(96497);
+/* harmony import */ var _prompt_sections_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(49893);
+
 
 
 
@@ -16886,15 +16899,17 @@ function formatIndexedFindingsForPrompt(findings, options = {}) {
 /**
  * Builds the system prompt for hunk-based analysis.
  *
- * The result depends only on the skill, so every hunk and every run of a skill
- * sends the same system prompt and shares its provider prompt cache. Put
- * per-run or per-hunk content in the user prompt instead.
+ * The result depends only on the skill and which of its inline references
+ * match `filename`, so hunks of the same kind of file send the same system
+ * prompt and share its provider prompt cache. Matched references go last, so
+ * every file kind still shares the skill prefix. Put per-run or per-hunk
+ * content in the user prompt instead.
  *
  * Future enhancement: Could have the agent output a structured `contextAssessment`
  * (applicationType, trustBoundaries, filesChecked) to cache across hunks, allow
  * user overrides, or build analytics. Not implemented since we don't consume it yet.
  */
-function buildHunkSystemPrompt(skill) {
+function buildHunkSystemPrompt(skill, filename) {
     const sections = [
         `<role>
 You are a code analysis agent for Warden. You evaluate code changes against specific skill criteria and report findings ONLY when the code violates or conflicts with those criteria. You do not perform general code review or report issues outside the skill's scope.
@@ -16912,7 +16927,7 @@ The following defines the ONLY criteria you should evaluate. Do not report findi
 
 ${skill.prompt}
 </skill_instructions>`,
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__/* .buildJsonOutputSection */ .j2)(`
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_5__/* .buildJsonOutputSection */ .j2)(`
 Example response format:
 {"findings": [{"id": "example-1", "severity": "medium", "confidence": "high", "title": "Issue title", "description": "Description", "location": {"path": "file.ts", "startLine": 10}, "verification": "- \`startRun()\` passes the changed value into \`finishRun()\`.\\n- The caller does not guard this case before calling \`startRun()\`."}]}
 
@@ -16952,7 +16967,21 @@ Requirements:
     const resources = buildSkillResourcesSection(skill);
     if (resources)
         sections.push(resources);
+    const references = filename ? buildInlineReferencesSection(skill, filename) : undefined;
+    if (references)
+        sections.push(references);
     return sections.join('\n\n');
+}
+function buildInlineReferencesSection(skill, filename) {
+    const references = (0,_skills_inline_references_js__WEBPACK_IMPORTED_MODULE_3__/* .matchInlineReferences */ .z)(skill, filename);
+    if (references.length === 0)
+        return undefined;
+    const bodies = references.map((reference) => `<reference path="${reference.path}">\n${reference.content}\n</reference>`);
+    return `<loaded_references>
+These skill references match the file under review and are already loaded. Do not read them again.
+
+${bodies.join('\n\n')}
+</loaded_references>`;
 }
 /** Advertise resolved skill resources consistently to analysis and verification. */
 function buildSkillResourcesSection(skill) {
@@ -16972,14 +17001,14 @@ You can read files from ${dirList} subdirectories using the Read tool with the f
  * Builds the user prompt for a single hunk.
  */
 function buildHunkUserPrompt(skill, hunkCtx, prContext, historicalEvidence) {
-    return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__/* .joinPromptSections */ .hZ)([
+    return (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_5__/* .joinPromptSections */ .hZ)([
         `<task>
 Analyze this code change according to the "${skill.name}" skill criteria.
 </task>`,
         historicalEvidence,
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__/* .buildPullRequestContextSection */ .Dg)(prContext),
-        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_4__/* .buildChangedFilesSection */ .Pq)(prContext, hunkCtx.filename),
-        (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_3__/* .formatHunkForAnalysis */ .xP)(hunkCtx),
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_5__/* .buildPullRequestContextSection */ .Dg)(prContext),
+        (0,_prompt_sections_js__WEBPACK_IMPORTED_MODULE_5__/* .buildChangedFilesSection */ .Pq)(prContext, hunkCtx.filename),
+        (0,_diff_index_js__WEBPACK_IMPORTED_MODULE_4__/* .formatHunkForAnalysis */ .xP)(hunkCtx),
         `<scope_reminder>
 Only report findings that are explicitly covered by the skill instructions. Do not report general code quality issues, bugs, or improvements unless the skill specifically asks for them. Return an empty findings array if no issues match the skill's criteria.
 </scope_reminder>`,
@@ -20150,6 +20179,69 @@ const ServiceDataProfileSchema = (/* unused pure expression or super */ null && 
 
 /***/ }),
 
+/***/ 71032:
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   A: () => (/* binding */ loadInlineReferences),
+/* harmony export */   z: () => (/* binding */ matchInlineReferences)
+/* harmony export */ });
+/* harmony import */ var node_fs_promises__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(51455);
+/* harmony import */ var node_fs_promises__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_fs_promises__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(76760);
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_1__);
+/* harmony import */ var zod__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(51737);
+/* harmony import */ var _config_schema_js__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(96120);
+/* harmony import */ var _triggers_matcher_js__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(49431);
+
+
+
+
+
+/** Largest reference file a skill can inline into its prompt. */
+const MAX_INLINE_REFERENCE_BYTES = 32 * 1024;
+const InlineReferencesFrontmatterSchema = zod__WEBPACK_IMPORTED_MODULE_4__/* .array */ .YOg(_config_schema_js__WEBPACK_IMPORTED_MODULE_2__/* .InlineReferenceSchema */ .Cl.omit({ content: true }).strict());
+/**
+ * Load the `inline-references` frontmatter of a SKILL.md: references under
+ * the skill's `references/` directory that Warden puts in the prompt when the
+ * reviewed file matches one of their `files` globs, so the agent does not
+ * spend a turn reading them. Returns undefined when the field is absent.
+ *
+ * Throws on a malformed field or an unreadable reference, so a skill that
+ * declares references never runs without them.
+ */
+async function loadInlineReferences(raw, rootDir, skillPath) {
+    if (raw === undefined || raw === null)
+        return undefined;
+    const parsed = InlineReferencesFrontmatterSchema.safeParse(raw);
+    if (!parsed.success) {
+        throw new Error(`Invalid 'inline-references' in ${skillPath}: expected a list of { path, files } entries`);
+    }
+    // Anchor to the real skill directory, not the real references/ directory,
+    // so a symlinked references/ cannot reach files outside the skill.
+    const referencesDir = (0,node_path__WEBPACK_IMPORTED_MODULE_1__.join)(await (0,node_fs_promises__WEBPACK_IMPORTED_MODULE_0__.realpath)(rootDir), 'references');
+    return Promise.all(parsed.data.map(async ({ path, files }) => {
+        const resolved = await (0,node_fs_promises__WEBPACK_IMPORTED_MODULE_0__.realpath)((0,node_path__WEBPACK_IMPORTED_MODULE_1__.join)(rootDir, path)).catch(() => undefined);
+        const file = resolved?.startsWith(referencesDir + node_path__WEBPACK_IMPORTED_MODULE_1__.sep) ? resolved : undefined;
+        if (!file || !(await (0,node_fs_promises__WEBPACK_IMPORTED_MODULE_0__.stat)(file)).isFile()) {
+            throw new Error(`Inline reference ${path} in ${skillPath} is not a file under references/`);
+        }
+        // Check the bytes read, not the reported size: some files report zero.
+        const content = await (0,node_fs_promises__WEBPACK_IMPORTED_MODULE_0__.readFile)(file);
+        if (content.byteLength > MAX_INLINE_REFERENCE_BYTES) {
+            throw new Error(`Inline reference ${path} in ${skillPath} is ${content.byteLength} bytes; the limit is ${MAX_INLINE_REFERENCE_BYTES}`);
+        }
+        return { path, files, content: content.toString('utf-8').trim() };
+    }));
+}
+/** The skill's inline references whose `files` globs match `filename`. */
+function matchInlineReferences(skill, filename) {
+    return (skill.inlineReferences ?? []).filter((reference) => reference.files.some((pattern) => (0,_triggers_matcher_js__WEBPACK_IMPORTED_MODULE_3__/* .matchGlob */ .sB)(pattern, filename)));
+}
+
+
+/***/ }),
+
 /***/ 34691:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
@@ -20172,6 +20264,8 @@ const ServiceDataProfileSchema = (/* unused pure expression or super */ null && 
 /* harmony import */ var node_url__WEBPACK_IMPORTED_MODULE_3___default = /*#__PURE__*/__webpack_require__.n(node_url__WEBPACK_IMPORTED_MODULE_3__);
 /* harmony import */ var _sentry_dotagents_lib__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(9263);
 /* harmony import */ var _utils_path_js__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(60702);
+/* harmony import */ var _inline_references_js__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(71032);
+
 
 
 
@@ -20322,12 +20416,21 @@ async function loadSkillFromMarkdown(filePath, options) {
     // the OS file cache catches the second read.
     const content = await (0,node_fs_promises__WEBPACK_IMPORTED_MODULE_0__.readFile)(filePath, 'utf-8');
     const body = extractBody(content);
+    const rootDir = (0,node_path__WEBPACK_IMPORTED_MODULE_1__.dirname)(filePath);
+    let inlineReferences;
+    try {
+        inlineReferences = await (0,_inline_references_js__WEBPACK_IMPORTED_MODULE_6__/* .loadInlineReferences */ .A)(meta['inline-references'], rootDir, filePath);
+    }
+    catch (err) {
+        throw new SkillLoaderError(err instanceof Error ? err.message : String(err), { cause: err });
+    }
     return {
         name: meta.name,
         description: meta.description,
         prompt: body.trim(),
         tools: meta.allowedTools !== undefined ? { allowed: meta.allowedTools } : undefined,
-        rootDir: (0,node_path__WEBPACK_IMPORTED_MODULE_1__.dirname)(filePath),
+        rootDir,
+        ...(inlineReferences && { inlineReferences }),
     };
 }
 /**

@@ -34,7 +34,7 @@ Out of scope:
 - Required first actions:
   - Identify whether changed files are production code or test/generated/vendor/example code.
   - Read the target file and any guards, helpers, middleware, validators, serializers, or sibling handlers needed to prove the path.
-  - Load only the matching language reference when it materially improves the review.
+  - Use the matching language reference. Warden puts the one that matches the file path in the prompt (`inline-references` frontmatter); read others only when they materially improve the review.
 - Required finding evidence:
   - attacker-controlled source
   - vulnerable sink or missing guard

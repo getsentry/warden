@@ -41,7 +41,7 @@ Out of scope:
 - Required first actions:
   - Compare the hunk and the changed-file list against the pull request title and body supplied in `pull_request_context`.
   - Classify the hunk against the category table; skip hunks that match no category.
-  - Read `references/threat-catalog.md` only for hunks that match a category.
+  - Use `references/threat-catalog.md` for hunks that match a category. Warden puts it in the prompt for every hunk (`inline-references` frontmatter), so the agent does not spend a turn reading it.
 - Required finding evidence:
   - mechanism: what the code does
   - trigger: when it runs
